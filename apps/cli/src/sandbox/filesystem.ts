@@ -30,7 +30,8 @@ export const PI_STATE_FILES = [
   "models-store.json",
   "litellm-models-dev.json",
 ] as const;
-export const PI_STATE_DIRECTORIES = ["sessions", "pi-org-telemetry"] as const;
+// Agent definitions are user-owned persistent data, not executable extension packages.
+export const PI_STATE_DIRECTORIES = ["sessions", "pi-org-telemetry", "agents"] as const;
 export type FilesystemOperation = "allow-read" | "allow-write" | "deny" | "revoke" | "mode";
 
 const pathList = z.array(z.string().min(1).max(4096)).max(64);

@@ -5,7 +5,10 @@ import axonAuthExtensionAsset from "../harnesses/pi/resources/extensions/axon-au
 import compactionExtensionAsset from "../harnesses/pi/resources/extensions/compaction.ts" with {
   type: "file",
 };
-import gitAiExtensionAsset from "../harnesses/pi/resources/extensions/git-ai.ts" with {
+import customAgentsExtensionAsset from "../harnesses/pi/resources/extensions/custom-agents.ts" with {
+  type: "file",
+};
+import gitAiExtensionAsset from "../harnesses/pi/resources/extensions/git-ai.mjs" with {
   type: "file",
 };
 import managedConfigExtensionAsset from "../harnesses/pi/resources/extensions/managed-config.ts" with {
@@ -18,6 +21,9 @@ import piOrgTelemetryExtensionAsset from "../harnesses/pi/resources/extensions/p
   type: "file",
 };
 import sessionBackupExtensionAsset from "../harnesses/pi/resources/extensions/session-backup.mjs" with {
+  type: "file",
+};
+import subagentProviderExtensionAsset from "../harnesses/pi/resources/extensions/subagent-provider.ts" with {
   type: "file",
 };
 
@@ -43,7 +49,7 @@ import {
 const GIT_AI_RESOURCE = Object.freeze({
   id: "git-ai",
   type: "extension",
-  destination: "pi/extensions/git-ai.ts",
+  destination: "pi/extensions/git-ai.mjs",
 }) satisfies PiResourceManifestEntry;
 
 const SESSION_BACKUP_RESOURCE = Object.freeze({
@@ -88,6 +94,18 @@ const COMPACTION_RESOURCE = Object.freeze({
   destination: "pi/extensions/compaction.ts",
 }) satisfies PiResourceManifestEntry;
 
+const CUSTOM_AGENTS_RESOURCE = Object.freeze({
+  id: "custom-agents",
+  type: "extension",
+  destination: "pi/extensions/custom-agents.ts",
+}) satisfies PiResourceManifestEntry;
+
+const SUBAGENT_PROVIDER_RESOURCE = Object.freeze({
+  id: "subagent-provider",
+  type: "extension",
+  destination: "pi/extensions/subagent-provider.ts",
+}) satisfies PiResourceManifestEntry;
+
 const WEB_SEARCH_RESOURCE = Object.freeze({
   id: "web-search",
   type: "extension",
@@ -113,7 +131,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "20",
+  revision: "22",
   pi: {
     packages: [
       {
@@ -131,6 +149,13 @@ export const AXON_MANIFEST = parseAxonManifest({
         install: { action: "pi.install" },
       },
       {
+        id: "pi-subagents",
+        source: "npm:pi-subagents",
+        required: true,
+        versionPolicy: { kind: "exact", version: "0.84.0" },
+        install: { action: "pi.install" },
+      },
+      {
         id: "pi-review",
         source: "git:github.com/earendil-works/pi-review",
         required: true,
@@ -145,6 +170,8 @@ export const AXON_MANIFEST = parseAxonManifest({
       MANAGED_CONFIG_RESOURCE,
       AXON_CORE_RESOURCE,
       AXON_AUTH_RESOURCE,
+      CUSTOM_AGENTS_RESOURCE,
+      SUBAGENT_PROVIDER_RESOURCE,
       MODEL_RECOMMENDER_RESOURCE,
       SESSION_BACKUP_RESOURCE,
       // Close telemetry after backup shutdown has emitted its final outcomes.
@@ -181,6 +208,14 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
   Object.freeze({
     ...PI_ORG_TELEMETRY_RESOURCE,
     sourcePath: piOrgTelemetryExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...CUSTOM_AGENTS_RESOURCE,
+    sourcePath: customAgentsExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...SUBAGENT_PROVIDER_RESOURCE,
+    sourcePath: subagentProviderExtensionAsset as unknown as string,
   }),
   Object.freeze({
     ...MODEL_RECOMMENDER_RESOURCE,

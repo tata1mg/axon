@@ -162,6 +162,12 @@ describe("Pi package manifest", () => {
         versionPolicy: { kind: "exact", version: "4.5.0" },
       },
       {
+        id: "pi-subagents",
+        installTarget: "npm:pi-subagents@0.84.0",
+        updateOwner: "axon",
+        versionPolicy: { kind: "exact", version: "0.84.0" },
+      },
+      {
         id: "pi-review",
         installTarget:
           "git:github.com/earendil-works/pi-review@f1de050504936046c0f85b21fec0e0a93ef394eb",
@@ -846,10 +852,12 @@ describe("package and resource locks", () => {
       "axon.ts",
       "axon-auth.ts",
       "pi-org-telemetry.mjs",
+      "custom-agents.ts",
+      "subagent-provider.ts",
       "model-recommender.ts",
       "session-backup.mjs",
       "web-search.ts",
-      "git-ai.ts",
+      "git-ai.mjs",
       "compaction.ts",
       "terminal-permissions.mjs",
       "axon-dark.json",
