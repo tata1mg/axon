@@ -529,17 +529,19 @@ export async function createSandboxLaunchSpec(
         throw sandboxFailure("Pi state files must remain inside the managed Pi directory");
       rules.push(pathRule("allow file-read* file-write*", `${trustPath}.lock`));
     }
-    // Pi requires writable auth/settings/trust/model files and their lock directories.
+    // Pi and Axon require writable state files and their lock directories.
     // This is Pi's own state, never the shared Axon/DeputyDev login credential.
     for (const path of purpose === "session" ? stateFiles : []) {
       if (dirname(path) !== piRoot)
         throw sandboxFailure("Pi state files must remain inside the managed Pi directory");
       rules.push(`(allow file-read* file-write* (literal ${quoted(path)}))`);
       rules.push(pathRule("allow file-read* file-write*", `${path}.lock`));
-      // The provider's public catalog uses <file>.<pid>.<timestamp>.tmp + rename.
+      // The provider uses <file>.<pid>.<timestamp>.tmp; Axon's changelog uses a UUID.
       // Permit only those sibling files, not writes to the whole agent directory.
       const escapedPath = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const temporaryPattern = `^${escapedPath}\\.[0-9]+\\.[0-9]+\\.tmp$`;
+      const temporaryIdPattern =
+        "([0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+      const temporaryPattern = `^${escapedPath}\\.[0-9]+\\.${temporaryIdPattern}\\.tmp$`;
       rules.push(`(allow file-read* file-write* (regex #${quoted(temporaryPattern)}))`);
     }
     const repositories = projectAccess

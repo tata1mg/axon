@@ -30,6 +30,7 @@ export const PI_STATE_FILES = [
   "models.json",
   "models-store.json",
   "litellm-models-dev.json",
+  "axon-changelog.json",
 ] as const;
 // Agent definitions are user-owned persistent data, not executable extension packages.
 export const PI_STATE_DIRECTORIES = ["sessions", "pi-org-telemetry", "agents"] as const;

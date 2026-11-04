@@ -140,7 +140,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "23",
+  revision: "24",
   pi: {
     packages: [
       {
@@ -155,6 +155,13 @@ export const AXON_MANIFEST = parseAxonManifest({
         source: "npm:pi-provider-litellm",
         required: true,
         versionPolicy: { kind: "exact", version: "4.7.2" },
+        install: { action: "pi.install" },
+      },
+      {
+        id: "pi-subagents",
+        source: "npm:pi-subagents",
+        required: true,
+        versionPolicy: { kind: "exact", version: "0.84.0" },
         install: { action: "pi.install" },
       },
       {
