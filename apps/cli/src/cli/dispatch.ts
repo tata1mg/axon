@@ -14,7 +14,7 @@ import { LAUNCHER_EXIT_STATUS } from "../launcher/exit-status.ts";
 import { launchRegisteredHarness } from "../launcher/launch-harness.ts";
 import { PRODUCT_IDENTITY } from "../product/identity.ts";
 import { resolveAxonPaths } from "../product/paths.ts";
-import { runStartupUpdate } from "../updater/startup.ts";
+import { runStartupUpdate, scheduleBackgroundUpdate } from "../updater/startup.ts";
 import { runBackgroundUpdate } from "../updater/update.ts";
 import { ensureAuthenticatedSession } from "./auth/ensure-session.ts";
 import { runLauncherProgram } from "./launcher-program.ts";
@@ -34,8 +34,26 @@ async function runDefaultHarness(): Promise<void> {
   await dispatch(["pi"]);
 }
 
-export async function dispatch(argumentsVector: readonly string[]): Promise<void> {
-  const [head, ...harnessArguments] = argumentsVector;
+export async function dispatch(
+  argumentsVector: readonly string[],
+  options: { readonly safehouseDisabled?: boolean } = {},
+): Promise<void> {
+  const [head, ...remainingArguments] = argumentsVector;
+  // Reserve the leading launcher flag; never scan prompt text or tokens after `--`.
+  if (head === "--no-safehouse") {
+    await dispatch(
+      remainingArguments[0] === "pi" ? remainingArguments : ["pi", ...remainingArguments],
+      { safehouseDisabled: true },
+    );
+    return;
+  }
+  const safehouseDisabled =
+    options.safehouseDisabled === true ||
+    (head === "pi" && remainingArguments[0] === "--no-safehouse");
+  const harnessArguments =
+    head === "pi" && remainingArguments[0] === "--no-safehouse"
+      ? remainingArguments.slice(1)
+      : remainingArguments;
   if (head === undefined) {
     await runDefaultHarness();
     return;
@@ -71,7 +89,10 @@ export async function dispatch(argumentsVector: readonly string[]): Promise<void
         },
       );
     }
+    // Interactive launches update in the foreground; RPC/JSON/scripted ones in a
+    // detached, throttled worker that takes effect on the next launch.
     await runStartupUpdate(harnessArguments);
+    await scheduleBackgroundUpdate(harnessArguments);
     const paths = resolveAxonPaths();
     const invocationKind = classifyPiInvocation(harnessArguments);
     // No Pi command may resolve, install, or launch its executable before verification.
@@ -85,6 +106,7 @@ export async function dispatch(argumentsVector: readonly string[]): Promise<void
     if (authentication === "cancelled") return;
     await launchRegisteredHarness(registration, harnessArguments, {
       authenticationDeferred: authentication === "deferred",
+      ...(safehouseDisabled ? { safehouseDisabled: true } : {}),
     });
     return;
   }

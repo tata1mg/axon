@@ -8,6 +8,8 @@ export interface LaunchContext {
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly paths: AxonPaths;
+  /** Explicit per-invocation opt-out; never inferred from a missing session owner. */
+  readonly safehouseDisabled?: boolean;
   /** Owned by Axon for the entire invocation, before any Pi executable runs. */
   readonly axonSafehouse?: AxonSafehouseSession;
   /** Global RPC discovery has no project and must never execute project operations. */
@@ -35,8 +37,6 @@ export interface LaunchSpec {
   readonly cwd: string;
   /** Explicit invocation offline state, not a telemetry environment preference. */
   readonly offline?: boolean;
-  /** Backend-authorized session lease; no local setting may extend it. */
-  readonly expiresAt?: number;
   /** Revocation of a compiled filesystem profile requires terminating its process group. */
   readonly revoked?: AbortSignal;
   /** Preserve invocation-owned resources only while replacing a revoked child. */
@@ -60,6 +60,8 @@ export interface AxonSafehouseCommandResult {
 }
 
 export interface AxonSafehouseSession {
+  /** True only when backend config, a launcher flag or the environment disabled sandboxing. */
+  readonly disabled?: boolean;
   /** Revalidate settings against fresh authentication and this invocation's compiled boundary. */
   configurationPolicy(): Promise<AxonSafehousePolicy>;
   /** Reuse startup configuration only while the verified credential is unchanged. */

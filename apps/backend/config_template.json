@@ -33,6 +33,10 @@
       "PRIVATE_KEY": ""
     },
     "LATEST_VERSION": "",
+    "CHANNELS": {
+      "stable": { "VERSION": "", "PAUSED": false },
+      "beta": { "VERSION": "", "PAUSED": false }
+    },
     "VERSIONS": {
     }
   },
@@ -119,20 +123,10 @@
     "SEARCH_CONTEXT_SIZE": null
   },
   "AXON_SAFEHOUSE": {
+    "ENABLED": true,
     "POLICY_ID": "safehouse-v1",
-    "MAX_SESSION_SECONDS": 14400,
-    "LOCAL_GIT": "read-only",
-    "REMOTE_GIT": false,
-    "REMOTE_GIT_HOSTS": [],
     "ALLOW_ADDITIONAL_READ_PATHS": true,
     "ALLOW_ADDITIONAL_WRITE_PATHS": true,
-    "PACKAGE_REGISTRY_HOSTS": [
-      "registry.npmjs.org",
-      "registry.yarnpkg.com",
-      "pypi.org",
-      "files.pythonhosted.org"
-    ],
-    "PACKAGE_GIT_HOSTS": ["github.com"],
     "PROTECTED_PATHS": []
   },
   "TERMINAL_PERMISSIONS": {
@@ -189,7 +183,9 @@
   },
   "SENTRY": {
     "DSN": "",
-    "SERVICE_NAME": "axon-backend"
+    "ENVIRONMENT": "Local",
+    "SERVICE_NAME": "axon-backend",
+    "CAPTURE_WARNING": false
   },
   "OPEN_TELEMETRY": {
     "ENABLED": false,

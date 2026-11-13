@@ -9,6 +9,8 @@ import type {
   LaunchContext,
   LaunchSpec,
 } from "../launcher/contracts.ts";
+import { isTrue } from "../launcher/debug-preview.ts";
+import { createHarnessEnvironment } from "../launcher/environment.ts";
 import { filesystemPreferencesRevision, watchFilesystemPreferences } from "./filesystem.ts";
 import { createAxonSafehouseLaunchSpec, createAxonSafehouseResources } from "./launch.ts";
 import {
@@ -57,27 +59,37 @@ async function readCommandOutput(
   );
 }
 
-/** One authorization, runtime verification, baseline and proxy for the whole Axon invocation. */
+/** One authorization, runtime verification and baseline for the whole Axon invocation. */
 export async function createAxonSafehouseSession(
   context: LaunchContext,
   suppliedAuthorization?: AxonSafehouseAuthorization,
 ): Promise<AxonSafehouseSession> {
-  assertAxonSafehouseSupported();
-  const authorization = suppliedAuthorization ?? (await authorizeAxonSafehouse(context.paths));
-  const resources = await createAxonSafehouseResources(
-    context.paths,
-    context.environment,
-    authorization,
-  );
+  const locallyDisabled =
+    context.safehouseDisabled === true || isTrue(context.environment["AXON_DISABLE_SAFEHOUSE"]);
+  // Explicit local opt-outs must not depend on a Safehouse policy service or runtime.
+  const authorization = locallyDisabled
+    ? undefined
+    : (suppliedAuthorization ?? (await authorizeAxonSafehouse(context.paths)));
+  const disabled = locallyDisabled || authorization?.policy.required === false;
+  if (!disabled) assertAxonSafehouseSupported();
+  const resources = disabled
+    ? undefined
+    : await createAxonSafehouseResources(context.paths, context.environment);
+  if (disabled)
+    console.error(
+      "axon: warning: Safehouse is disabled for this invocation; sandbox filesystem and network protections are not applied.",
+    );
   const profiles = new Map<string, Promise<LaunchSpec>>();
   const activeCommands = new Set<() => void>();
   const activeOperations = new Set<() => void>();
-  const stopWatching = watchFilesystemPreferences(context.paths, () => {
-    for (const stop of activeOperations) stop();
-    profiles.clear();
-    // A settings change rescans package roots, picking up links created since.
-    resources.packageScans.clear();
-  });
+  const stopWatching = resources
+    ? watchFilesystemPreferences(context.paths, (requiresRestart) => {
+        if (requiresRestart) for (const stop of activeOperations) stop();
+        profiles.clear();
+        // A settings change rescans package roots, picking up links created since.
+        resources.packageScans.clear();
+      })
+    : () => {};
   let disposed = false;
   let operationAuthorization: AxonSafehouseAuthorization | undefined;
   let pendingAuthorization: Promise<AxonSafehouseAuthorization> | undefined;
@@ -85,7 +97,7 @@ export async function createAxonSafehouseSession(
   // The login UI and setup may use the public boundary, but project operations may not.
   // A fresh authenticated policy must match the already-compiled boundary exactly.
   const authorizeOperation = async (): Promise<void> => {
-    if (!authorization.bootstrap) return;
+    if (!authorization?.bootstrap) return;
     const session = await loadEncryptedSession(context.paths);
     if (!session)
       throw axonSafehouseFailure("Sign in to Axon before running Axon Safehouse operations");
@@ -106,18 +118,14 @@ export async function createAxonSafehouseSession(
     }
     if (
       !operationAuthorization ||
-      Date.now() >= operationAuthorization.expiresAt ||
       (await loadEncryptedSession(context.paths)) !== operationAuthorization.session
     ) {
-      throw axonSafehouseFailure(
-        "Axon Safehouse identity changed or authorization expired; retry after signing in",
-      );
+      throw axonSafehouseFailure("Axon Safehouse identity changed; retry after signing in");
     }
   };
 
   const assertActive = (): void => {
-    if (disposed || Date.now() >= authorization.expiresAt)
-      throw axonSafehouseFailure("Axon Safehouse authorization expired or was closed");
+    if (disposed) throw axonSafehouseFailure("Axon Safehouse session was closed");
   };
   const dispose = (): void => {
     if (disposed) return;
@@ -125,21 +133,23 @@ export async function createAxonSafehouseSession(
     for (const stop of activeCommands) stop();
     activeCommands.clear();
     stopWatching();
-    resources.dispose();
-    clearTimeout(expiry);
+    resources?.dispose();
   };
-  const expiry = setTimeout(dispose, Math.max(1, authorization.expiresAt - Date.now()));
-  expiry.unref();
 
   return {
+    disabled,
     dispose,
     async configurationPolicy() {
       assertActive();
+      if (disabled || !authorization)
+        throw axonSafehouseFailure(
+          "Safehouse is disabled; restart without the opt-out to edit permissions",
+        );
       if (context.catalogOnly)
         throw axonSafehouseFailure("RPC catalog probes cannot configure project permissions");
       const verified = await authorizeAxonSafehouse(context.paths);
       assertActive();
-      // A settings change cannot silently replace network/Git restrictions or renew the lease.
+      // A settings change cannot silently replace backend filesystem limits.
       // Changed backend boundaries require a new Axon invocation, not just a new Pi child.
       if (!isDeepStrictEqual(verified.policy, authorization.policy))
         throw axonSafehouseFailure(
@@ -154,14 +164,31 @@ export async function createAxonSafehouseSession(
     },
     clientConfig(session) {
       assertActive();
-      if (authorization.session !== undefined && authorization.session !== session)
+      if (authorization?.session !== undefined && authorization.session !== session)
         throw axonSafehouseFailure(
           "Axon identity changed during setup; restart for fresh authorization",
         );
-      return authorization.clientConfig;
+      return authorization?.clientConfig;
     },
     async wrap(specification, options) {
       assertActive();
+      if (!resources || !authorization) {
+        return {
+          ...specification,
+          // Never advertise sandboxing or route native tools to a disabled operation broker.
+          environment: createHarnessEnvironment(specification.environment, {
+            PI_AXON_SAFEHOUSE: undefined,
+            PI_AXON_SAFEHOUSE_OPERATIONS: undefined,
+          }),
+          dispose() {
+            try {
+              specification.dispose?.();
+            } finally {
+              dispose();
+            }
+          },
+        };
+      }
       const revision = filesystemPreferencesRevision(context.paths);
       const wrapped = await createAxonSafehouseLaunchSpec(
         specification,
@@ -191,7 +218,11 @@ export async function createAxonSafehouseSession(
       const brokered = specification.environment["PI_AXON_SAFEHOUSE_OPERATIONS"] === "1";
       const revocation = new AbortController();
       const stopWatchingSession = brokered
-        ? watchFilesystemPreferences(context.paths, () => revocation.abort())
+        ? watchFilesystemPreferences(context.paths, (requiresRestart) => {
+            // Brokered workers compile fresh profiles for added grants. The chat's older,
+            // narrower read-only profile remains safe until an actual revocation occurs.
+            if (requiresRestart) revocation.abort();
+          })
         : () => {};
       return {
         ...wrapped,
@@ -219,65 +250,79 @@ export async function createAxonSafehouseSession(
       }
       assertActive();
       options.signal?.throwIfAborted();
-      const revision = filesystemPreferencesRevision(context.paths);
-      const writePaths = [...new Set(options.writePaths ?? [])].sort();
-      // Probes/package administration never need a project's cwd or its configuration.
-      // npm ci alone keeps its explicitly writable staging directory as cwd.
-      const command = {
-        ...specification,
-        cwd:
-          options.purpose === "operation" ||
-          (options.purpose === "provision" && writePaths.includes(specification.cwd))
-            ? specification.cwd
-            : resources.temporary,
-      };
-      // Concurrent commands share compilation, but operation profiles are scoped to a settings revision.
-      const key = JSON.stringify([
-        options.purpose,
-        command.cwd,
-        specification.environment["PATH"],
-        specification.environment["PI_CODING_AGENT_DIR"],
-        writePaths,
-        options.purpose === "operation" ? revision : undefined,
-      ]);
-      let pending = profiles.get(key);
-      if (!pending) {
-        pending = createAxonSafehouseLaunchSpec(command, context.paths, authorization, {
-          purpose: options.purpose,
-          ...(options.purpose === "operation" ? { project: context.cwd } : {}),
+      const revision = disabled ? 0 : filesystemPreferencesRevision(context.paths);
+      let command = specification;
+      let commandVector = [specification.executable, ...specification.arguments];
+      let commandEnvironment = createHarnessEnvironment(specification.environment, {
+        PI_AXON_SAFEHOUSE: undefined,
+        PI_AXON_SAFEHOUSE_OPERATIONS: undefined,
+      });
+      if (resources && authorization) {
+        const writePaths = [...new Set(options.writePaths ?? [])].sort();
+        // Probes/package administration never need a project's cwd or its configuration.
+        // npm ci alone keeps its explicitly writable staging directory as cwd.
+        command = {
+          ...specification,
+          cwd:
+            options.purpose === "operation" ||
+            (options.purpose === "provision" && writePaths.includes(specification.cwd))
+              ? specification.cwd
+              : resources.temporary,
+        };
+        // Concurrent commands share compilation, but operation profiles are scoped to a settings revision.
+        const key = JSON.stringify([
+          options.purpose,
+          command.cwd,
+          specification.environment["PATH"],
+          specification.environment["PI_CODING_AGENT_DIR"],
           writePaths,
-          resources,
-        }).catch((error: unknown) => {
-          // Share in-flight compilation, not a failed attempt for the rest of the invocation.
-          if (profiles.get(key) === pending) profiles.delete(key);
-          throw error;
-        });
-        profiles.set(key, pending);
+          revision,
+        ]);
+        let pending = profiles.get(key);
+        if (!pending) {
+          pending = createAxonSafehouseLaunchSpec(command, context.paths, authorization, {
+            purpose: options.purpose,
+            // Every purpose inherits the user's optional host blocklist, not project file grants.
+            project: context.cwd,
+            writePaths,
+            resources,
+          }).catch((error: unknown) => {
+            // Share in-flight compilation, not a failed attempt for the rest of the invocation.
+            if (profiles.get(key) === pending) profiles.delete(key);
+            throw error;
+          });
+          profiles.set(key, pending);
+        }
+        const wrapped = await pending;
+        assertActive();
+        options.signal?.throwIfAborted();
+        if (
+          options.purpose === "operation" &&
+          revision !== filesystemPreferencesRevision(context.paths)
+        )
+          throw axonSafehouseFailure("Axon Safehouse settings changed; retry the operation");
+        const profile = wrapped.arguments[1];
+        if (!profile) throw axonSafehouseFailure("Missing Axon Safehouse command profile");
+        commandVector = [
+          wrapped.executable,
+          "-f",
+          profile,
+          specification.executable,
+          ...specification.arguments,
+        ];
+        commandEnvironment = wrapped.environment;
       }
-      const wrapped = await pending;
-      assertActive();
-      options.signal?.throwIfAborted();
-      if (
-        options.purpose === "operation" &&
-        revision !== filesystemPreferencesRevision(context.paths)
-      )
-        throw axonSafehouseFailure("Axon Safehouse settings changed; retry the operation");
-      const profile = wrapped.arguments[1];
-      if (!profile) throw axonSafehouseFailure("Missing Axon Safehouse command profile");
-      const child = Bun.spawn(
-        [wrapped.executable, "-f", profile, specification.executable, ...specification.arguments],
-        {
-          cwd: command.cwd,
-          env: wrapped.environment,
-          // Noninteractive helpers get their own process group, not the TUI's foreground group.
-          detached: true,
-          stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
-          stdout: options.inheritOutput ? "inherit" : "pipe",
-          stderr: options.inheritOutput ? "inherit" : "pipe",
-          // The session lease bounds all commands. Only explicit operation deadlines
-          // impose a shorter timeout; Pi's shell tool has no default deadline.
-        },
-      );
+      const child = Bun.spawn(commandVector, {
+        cwd: command.cwd,
+        env: commandEnvironment,
+        // Noninteractive helpers get their own process group, not the TUI's foreground group.
+        detached: true,
+        stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
+        stdout: options.inheritOutput ? "inherit" : "pipe",
+        stderr: options.inheritOutput ? "inherit" : "pipe",
+        // Explicit operation deadlines and invocation cleanup bound commands;
+        // Pi's shell tool has no default deadline.
+      });
       const signalGroup = (signal: NodeJS.Signals): void => {
         try {
           process.kill(-child.pid, signal);
@@ -297,7 +342,7 @@ export async function createAxonSafehouseSession(
         releaseGroup();
       };
       // Probes keep a safety deadline. Installs may legitimately take a long time on slow
-      // networks and are bounded by the session lease, like operations.
+      // networks; invocation cleanup still terminates their owned process groups.
       const timeoutMs = options.timeoutMs ?? (options.purpose === "probe" ? 300_000 : undefined);
       let timedOut = false;
       const timeout =
@@ -348,6 +393,7 @@ export async function createAxonSafehouseSession(
         assertActive();
         options.signal?.throwIfAborted();
         if (
+          !disabled &&
           options.purpose === "operation" &&
           revision !== filesystemPreferencesRevision(context.paths)
         )
