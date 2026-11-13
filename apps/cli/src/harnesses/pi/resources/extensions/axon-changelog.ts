@@ -18,6 +18,13 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.1.0-beta.0",
+    markdown: `## 1.1.0-beta.0
+
+### Changed
+- Added agents safehouse support.`,
+  },
+  {
     version: "1.0.4",
     markdown: `## 1.0.4
 
