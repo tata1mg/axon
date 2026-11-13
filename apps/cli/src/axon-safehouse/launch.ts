@@ -1,8 +1,10 @@
+import { X509Certificate } from "node:crypto";
 import { rmSync } from "node:fs";
 // writeFile stays: sandbox profiles and CA bundles need exclusive create ("wx") and mode 0o400.
 import { lstat, mkdtemp, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse } from "node:path";
+import { rootCertificates } from "node:tls";
 
 import { readCertificates } from "../launcher/certificates.ts";
 import type { LaunchSpec } from "../launcher/contracts.ts";
@@ -152,6 +154,36 @@ interface AxonSafehouseLaunchOptions {
   readonly resources?: AxonSafehouseResources;
 }
 
+// Every CA variable a sandboxed client may read. Git ignores the OpenSSL/curl
+// variables and honours only GIT_SSL_CAINFO (which also overrides http.sslCAInfo),
+// so without it a user's ~/.gitconfig CA path outside the sandbox breaks git clones.
+const SANDBOX_CA_VARIABLES = [
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "CURL_CA_BUNDLE",
+  "REQUESTS_CA_BUNDLE",
+  "GIT_SSL_CAINFO",
+] as const;
+
+/**
+ * Copy the configured company CAs into the sandbox and point every client at the copy.
+ * Public roots are included because several of these variables replace, rather than
+ * extend, the client's default trust store.
+ */
+export async function createSandboxCertificateEnvironment(
+  environment: NodeJS.ProcessEnv,
+  temporary: string,
+): Promise<NodeJS.ProcessEnv> {
+  const configuredCertificates = environment["NODE_EXTRA_CA_CERTS"];
+  if (!configuredCertificates) return {};
+  const certificates = await readCertificates(configuredCertificates);
+  const publicRoots = rootCertificates.map((cert) => new X509Certificate(cert).toString().trim());
+  const certificatePath = join(temporary, "ca-certificates.pem");
+  const pem = `${[...new Set([...publicRoots, ...certificates])].join("\n")}\n`;
+  await writeFile(certificatePath, pem, { mode: 0o400, flag: "wx" });
+  return Object.fromEntries(SANDBOX_CA_VARIABLES.map((name) => [name, certificatePath]));
+}
+
 /** Verify/download once and share the immutable baseline across an Axon invocation. */
 export async function createAxonSafehouseResources(
   paths: AxonPaths,
@@ -168,20 +200,10 @@ export async function createAxonSafehouseResources(
     const baseline = restrictSafehouseBaseline(
       await generateSafehousePolicy(runtime, await canonicalPath(homedir()), runDirectory),
     );
-    const certificateEnvironment: NodeJS.ProcessEnv = {};
-    const configuredCertificates = environment["NODE_EXTRA_CA_CERTS"];
-    if (configuredCertificates) {
-      const certificates = await readCertificates(configuredCertificates);
-      const certificatePath = join(temporary, "ca-certificates.pem");
-      await writeFile(certificatePath, `${certificates.join("\n")}\n`, { mode: 0o400, flag: "wx" });
-      for (const name of [
-        "NODE_EXTRA_CA_CERTS",
-        "SSL_CERT_FILE",
-        "CURL_CA_BUNDLE",
-        "REQUESTS_CA_BUNDLE",
-      ])
-        certificateEnvironment[name] = certificatePath;
-    }
+    const certificateEnvironment = await createSandboxCertificateEnvironment(
+      environment,
+      temporary,
+    );
     let disposed = false;
     return {
       baseline,
