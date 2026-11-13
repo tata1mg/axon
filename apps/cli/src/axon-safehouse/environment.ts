@@ -91,6 +91,20 @@ const PASSTHROUGH = [
   "OTEL_METRIC_EXPORT_INTERVAL",
 ] as const;
 
+// npm registry selection (default and per-scope), never auth. The registry fallback
+// sets these for its retry, and ~/.npmrc is unreadable inside the sandbox; dropping
+// them makes npm 12 reject the rebased lockfile URLs as remote tarballs (EALLOWREMOTE).
+const NPM_REGISTRY_VARIABLE = /^npm_config_(?:@[a-z0-9][\w.-]*:)?registry$/i;
+
+function isCredentialFreeUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 /** Sessions retain application/MCP credentials; installers and probes inherit only essentials. */
 export function axonSafehouseEnvironment(
   source: NodeJS.ProcessEnv,
@@ -110,6 +124,9 @@ export function axonSafehouseEnvironment(
   // Preserve normal Git identity, transport, config and credential-helper settings.
   for (const [name, value] of Object.entries(source)) {
     if (name.startsWith("GIT_") && value !== undefined) environment[name] = value;
+    if (NPM_REGISTRY_VARIABLE.test(name) && value !== undefined && isCredentialFreeUrl(value)) {
+      environment[name] = value;
+    }
   }
   environment["HOME"] = home;
   environment["PATH"] = (source["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
