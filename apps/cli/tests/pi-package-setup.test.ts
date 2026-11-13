@@ -238,10 +238,10 @@ describe("Pi package manifest", () => {
         versionPolicy: { kind: "exact", version: "4.7.3" },
       },
       {
-        id: "pi-subagents",
-        installTarget: "npm:pi-subagents@0.84.0",
+        id: "pi-extensible-workflows",
+        installTarget: "npm:pi-extensible-workflows@6.3.0",
         updateOwner: "axon",
-        versionPolicy: { kind: "exact", version: "0.84.0" },
+        versionPolicy: { kind: "exact", version: "6.3.0" },
       },
       {
         id: "pi-review",
@@ -1023,6 +1023,7 @@ describe("package and resource locks", () => {
       "axon-auth.ts",
       "pi-org-telemetry.mjs",
       "custom-agents.ts",
+      "custom-workflows.ts",
       "subagent-provider.ts",
       "model-recommender.ts",
       "session-backup.mjs",

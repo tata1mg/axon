@@ -66,6 +66,7 @@
     "@opentelemetry/semantic-conventions": "1.43.0",
     "@types/bun": "^1.4.4",
     "@types/proper-lockfile": "4.1.4",
+    "pi-extensible-workflows": "6.3.0",
     "pi-provider-litellm": "4.7.3",
     "typescript": "^7.0.2"
   }

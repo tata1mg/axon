@@ -11,6 +11,9 @@ import compactionExtensionAsset from "../harnesses/pi/resources/extensions/compa
 import customAgentsExtensionAsset from "../harnesses/pi/resources/extensions/custom-agents.ts" with {
   type: "file",
 };
+import customWorkflowsExtensionAsset from "../harnesses/pi/resources/extensions/custom-workflows.ts" with {
+  type: "file",
+};
 import gitAiExtensionAsset from "../harnesses/pi/resources/extensions/git-ai.mjs" with {
   type: "file",
 };
@@ -112,6 +115,12 @@ const CUSTOM_AGENTS_RESOURCE = Object.freeze({
   destination: "pi/extensions/custom-agents.ts",
 }) satisfies PiResourceManifestEntry;
 
+const CUSTOM_WORKFLOWS_RESOURCE = Object.freeze({
+  id: "custom-workflows",
+  type: "extension",
+  destination: "pi/extensions/custom-workflows.ts",
+}) satisfies PiResourceManifestEntry;
+
 const SUBAGENT_PROVIDER_RESOURCE = Object.freeze({
   id: "subagent-provider",
   type: "extension",
@@ -149,7 +158,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "25",
+  revision: "26",
   pi: {
     packages: [
       {
@@ -166,11 +175,11 @@ export const AXON_MANIFEST = parseAxonManifest({
         versionPolicy: { kind: "exact", version: "4.7.3" },
         install: { action: "pi.install" },
       },
-       {
-        id: "pi-subagents",
-        source: "npm:pi-subagents",
+      {
+        id: "pi-extensible-workflows",
+        source: "npm:pi-extensible-workflows",
         required: true,
-        versionPolicy: { kind: "exact", version: "0.84.0" },
+        versionPolicy: { kind: "exact", version: "6.3.0" },
         install: { action: "pi.install" },
       },
       {
@@ -190,6 +199,7 @@ export const AXON_MANIFEST = parseAxonManifest({
       AXON_CHANGELOG_RESOURCE,
       AXON_AUTH_RESOURCE,
       CUSTOM_AGENTS_RESOURCE,
+      CUSTOM_WORKFLOWS_RESOURCE,
       SUBAGENT_PROVIDER_RESOURCE,
       MODEL_RECOMMENDER_RESOURCE,
       SESSION_BACKUP_RESOURCE,
@@ -238,6 +248,10 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
     sourcePath: customAgentsExtensionAsset as unknown as string,
   }),
   Object.freeze({
+    ...CUSTOM_WORKFLOWS_RESOURCE,
+    sourcePath: customWorkflowsExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
     ...SUBAGENT_PROVIDER_RESOURCE,
     sourcePath: subagentProviderExtensionAsset as unknown as string,
   }),
@@ -267,7 +281,7 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
   }),
   Object.freeze({
     ...TERMINAL_PERMISSIONS_RESOURCE,
-    sourcePath: terminalPermissionsExtensionAsset,
+    sourcePath: terminalPermissionsExtensionAsset as unknown as string,
   }),
   Object.freeze({
     ...AXON_DARK_THEME_RESOURCE,

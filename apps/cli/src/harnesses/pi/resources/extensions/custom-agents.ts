@@ -1,8 +1,6 @@
 import { constants, type Stats } from "node:fs";
 import { link, lstat, mkdir, open, readdir, rename, rm, unlink } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
 import {
   type ExtensionAPI,
   type ExtensionCommandContext,
@@ -11,21 +9,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 
 const NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const DEFAULT_MODEL = "Use the current Pi / subagent default";
+const DEFAULT_MODEL = "Use the current Pi model";
 const READ_ONLY_TOOLS = "Read-only: read, grep, find, ls";
 const CODING_TOOLS = "Coding: read, write, edit, bash, grep, find, ls";
 const NO_TOOLS = "No tools: reasoning only";
-const DEFAULT_THINKING = "Use Pi / subagent default";
+const DEFAULT_THINKING = "Use the current Pi thinking level";
 const MAX_AGENT_FILE_BYTES = 128 * 1024;
-const SETUP_WARNING =
-  "Axon could not initialize protected subagents. Run axon setup pi --sync-packages, then /reload before delegating.";
-
-type RequiredChildRegistration = { dispose(): void };
-type RegisterRequiredChildExtensions = (input: {
-  sessionId: string;
-  extensions: { id: string; path: string }[];
-  requireForAllRunners: boolean;
-}) => RequiredChildRegistration;
+export type DefinitionKind = "agents" | "custom-workflows";
 
 interface AgentFrontmatter extends Record<string, unknown> {
   description?: unknown;
@@ -34,7 +24,7 @@ interface AgentFrontmatter extends Record<string, unknown> {
   thinking?: unknown;
 }
 
-interface AgentDraft {
+export interface AgentDraft {
   readonly name: string;
   readonly description: string;
   readonly systemPrompt: string;
@@ -44,7 +34,8 @@ interface AgentDraft {
   readonly frontmatter: AgentFrontmatter | undefined;
 }
 
-interface SavedAgent {
+export interface SavedAgent {
+  readonly kind: DefinitionKind;
   readonly name: string;
   readonly path: string;
   readonly content: string;
@@ -53,18 +44,18 @@ interface SavedAgent {
 
 type AgentAction = "create" | "edit" | "remove";
 
-class AgentManagementError extends Error {}
+export class AgentManagementError extends Error {}
 
-function isAgentName(name: string): boolean {
+export function isAgentName(name: string): boolean {
   return name.length <= 64 && NAME_PATTERN.test(name);
 }
 
-function isFileSystemError(error: unknown, code: string): boolean {
+export function isFileSystemError(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
 }
 
-async function agentDirectory(create = false): Promise<string> {
-  const directory = join(getAgentDir(), "agents");
+async function agentDirectory(create = false, kind: DefinitionKind = "agents"): Promise<string> {
+  const directory = join(getAgentDir(), kind);
   if (create) await mkdir(directory, { recursive: true, mode: 0o700 });
   const info = await lstat(directory);
   if (
@@ -73,7 +64,7 @@ async function agentDirectory(create = false): Promise<string> {
     (process.getuid && info.uid !== process.getuid())
   ) {
     throw new AgentManagementError(
-      "The custom agent directory must be a directory you own, not a symlink.",
+      "The custom definition directory must be a directory you own, not a symlink.",
     );
   }
   return directory;
@@ -81,25 +72,28 @@ async function agentDirectory(create = false): Promise<string> {
 
 function serializeAgent(draft: AgentDraft): string {
   const frontmatter: AgentFrontmatter = {
-    advertise: true,
-    systemPromptMode: "append",
-    inheritProjectContext: true,
-    inheritSkills: false,
-    // Detached children load the provider's lifecycle hooks and ambient extensions.
-    async: true,
     ...draft.frontmatter,
     name: draft.name,
     description: draft.description,
     tools: draft.tools.join(", "),
-    acceptanceRole: draft.tools.includes("write") ? "writer" : "read-only",
   };
   if (draft.model) frontmatter.model = draft.model;
   else delete frontmatter.model;
   if (draft.thinking) frontmatter.thinking = draft.thinking;
   else delete frontmatter.thinking;
 
-  // pi-subagents uses a restricted frontmatter reader, not a full YAML parser.
-  // It silently ignores quoted keys, so validate keys and write them unquoted.
+  // Retired runner settings have no meaning in Axon's workflow preparation hook.
+  for (const key of [
+    "advertise",
+    "async",
+    "acceptanceRole",
+    "systemPromptMode",
+    "inheritProjectContext",
+    "inheritSkills",
+  ]) {
+    delete frontmatter[key];
+  }
+  // Keep plain YAML keys and JSON-escaped values for interoperable definitions.
   const fields = Object.entries(frontmatter).map(([key, value]) => {
     if (!/^[A-Za-z_][\w-]*$/.test(key)) {
       throw new AgentManagementError(
@@ -111,12 +105,15 @@ function serializeAgent(draft: AgentDraft): string {
   return `---\n${fields.join("\n")}\n---\n\n${draft.systemPrompt}\n`;
 }
 
-async function readAgent(name: string): Promise<SavedAgent> {
+export async function readAgent(
+  name: string,
+  kind: DefinitionKind = "agents",
+): Promise<SavedAgent> {
   if (!isAgentName(name)) {
-    throw new AgentManagementError("Choose a valid personal agent name, not a file path.");
+    throw new AgentManagementError("Choose a valid definition name, not a file path.");
   }
-  const directory = await agentDirectory();
-  const path = join(directory, `${name}.md`);
+  const directory = await agentDirectory(false, kind);
+  const path = join(directory, `${name}.${kind === "agents" ? "md" : "json"}`);
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
@@ -127,21 +124,21 @@ async function readAgent(name: string): Promise<SavedAgent> {
       (process.getuid && info.uid !== process.getuid())
     ) {
       throw new AgentManagementError(
-        "Only regular personal agent files you own, without hard links and at most 128 KiB, can be managed.",
+        "Only regular definition files you own, without hard links and at most 128 KiB, can be managed.",
       );
     }
     const content = await handle.readFile("utf8");
     if (Buffer.byteLength(content, "utf8") > MAX_AGENT_FILE_BYTES) {
-      throw new AgentManagementError("The personal agent file exceeds 128 KiB.");
+      throw new AgentManagementError("The definition file exceeds 128 KiB.");
     }
-    return { name, path, content, info };
+    return { kind, name, path, content, info };
   } finally {
     await handle.close();
   }
 }
 
-async function assertAgentUnchanged(existing: SavedAgent): Promise<void> {
-  const current = await readAgent(existing.name);
+export async function assertAgentUnchanged(existing: SavedAgent): Promise<void> {
+  const current = await readAgent(existing.name, existing.kind);
   if (
     current.info.dev !== existing.info.dev ||
     current.info.ino !== existing.info.ino ||
@@ -150,7 +147,7 @@ async function assertAgentUnchanged(existing: SavedAgent): Promise<void> {
     current.content !== existing.content
   ) {
     throw new AgentManagementError(
-      "This agent changed while the dialog was open. Nothing was changed; reopen /custom-agent to use the latest version.",
+      "This definition changed while the dialog was open. Nothing was changed; reopen the dialog to use the latest version.",
     );
   }
 }
@@ -159,16 +156,20 @@ async function saveAgent(draft: AgentDraft, existing?: SavedAgent): Promise<stri
   return writeAgentFile(draft.name, serializeAgent(draft), existing);
 }
 
-async function writeAgentFile(
+export async function writeAgentFile(
   name: string,
   content: string,
   existing?: SavedAgent,
+  kind: DefinitionKind = "agents",
 ): Promise<string> {
-  const directory = await agentDirectory(!existing);
-  if (Buffer.byteLength(content, "utf8") > MAX_AGENT_FILE_BYTES) {
-    throw new AgentManagementError("The personal agent definition must be at most 128 KiB.");
+  if (!isAgentName(name) || (existing && (existing.name !== name || existing.kind !== kind))) {
+    throw new AgentManagementError("Invalid definition name or scope.");
   }
-  const destination = join(directory, `${name}.md`);
+  const directory = await agentDirectory(!existing, kind);
+  if (Buffer.byteLength(content, "utf8") > MAX_AGENT_FILE_BYTES) {
+    throw new AgentManagementError("The definition must be at most 128 KiB.");
+  }
+  const destination = join(directory, `${name}.${kind === "agents" ? "md" : "json"}`);
   const temporary = join(directory, `.${name}.${crypto.randomUUID()}.tmp`);
   const handle = await open(temporary, "wx", 0o600);
   try {
@@ -192,40 +193,34 @@ async function writeAgentFile(
   return destination;
 }
 
-async function repairQuotedAgentHeaders(): Promise<string[]> {
-  let entries: string[];
+export async function listDefinitions(kind: DefinitionKind = "agents"): Promise<string[]> {
   try {
-    entries = await readdir(await agentDirectory());
+    const entries = await readdir(await agentDirectory(false, kind), { withFileTypes: true });
+    const suffix = kind === "agents" ? ".md" : ".json";
+    return entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith(suffix))
+      .map((entry) => entry.name.slice(0, -suffix.length))
+      .filter(isAgentName)
+      .sort();
   } catch (error) {
     if (isFileSystemError(error, "ENOENT")) return [];
-    return [
-      "Could not inspect personal agent definitions. Check Axon's Pi agents directory permissions.",
-    ];
+    throw error;
   }
+}
 
-  const warnings: string[] = [];
-  for (const entry of entries) {
-    if (!entry.endsWith(".md")) continue;
-    const name = entry.slice(0, -3);
-    if (!isAgentName(name)) continue;
-    try {
-      const existing = await readAgent(name);
-      if (!/^---\r?\n/.test(existing.content)) continue;
-      const headerEnd = existing.content.indexOf("\n---", 3);
-      if (headerEnd === -1) continue;
-      const header = existing.content.slice(0, headerEnd);
-      const repairedHeader = header.replace(/^"([A-Za-z_][\w-]*)":/gm, "$1:");
-      if (repairedHeader === header) continue;
-      // Change only field-name quoting. Preserve every value and the prompt byte-for-byte.
-      // Finish before session_start so pi-subagents snapshots the repaired definitions.
-      await writeAgentFile(name, repairedHeader + existing.content.slice(headerEnd), existing);
-    } catch {
-      warnings.push(
-        `Could not repair personal agent ${name}. Use /custom-agent edit ${name}, save it, then /reload.`,
-      );
-    }
-  }
-  return warnings;
+export async function availableAgents(onInvalid?: (name: string) => void): Promise<AgentDraft[]> {
+  const agents = await Promise.all(
+    (await listDefinitions()).map(async (name) => {
+      try {
+        return agentDraft(await readAgent(name));
+      } catch {
+        // One broken personal definition must not disable all other agents or chat.
+        onInvalid?.(name);
+        return undefined;
+      }
+    }),
+  );
+  return agents.filter((agent): agent is AgentDraft => agent !== undefined);
 }
 
 async function selectAgent(
@@ -264,7 +259,7 @@ async function selectAgent(
   return readAgent(name);
 }
 
-function agentDraft(existing: SavedAgent): AgentDraft {
+export function agentDraft(existing: SavedAgent): AgentDraft {
   let frontmatter: AgentFrontmatter;
   let body: string;
   try {
@@ -291,6 +286,20 @@ function agentDraft(existing: SavedAgent): AgentDraft {
   } else {
     throw new AgentManagementError("The agent's tools must be a comma-separated string or a list.");
   }
+  if (!body.trim()) {
+    throw new AgentManagementError(`Agent ${existing.name} has an empty system prompt.`);
+  }
+  if (tools.some((tool) => !/^[A-Za-z][A-Za-z0-9_-]*$/.test(tool))) {
+    throw new AgentManagementError(
+      `Agent ${existing.name} must list exact tool names, not selectors.`,
+    );
+  }
+  if (
+    frontmatter.thinking != null &&
+    !["off", "minimal", "low", "medium", "high", "xhigh"].includes(String(frontmatter.thinking))
+  ) {
+    throw new AgentManagementError(`Agent ${existing.name} has an invalid thinking level.`);
+  }
   return {
     name: existing.name,
     description: typeof frontmatter.description === "string" ? frontmatter.description : "",
@@ -312,7 +321,7 @@ async function collectAgent(
   ctx: ExtensionCommandContext,
   existing?: AgentDraft,
 ): Promise<AgentDraft | undefined> {
-  // Keep the name stable while editing so references from prompts and chains still work.
+  // Keep the name stable while editing so saved workflow references still work.
   const name = (
     existing?.name ||
     initialName ||
@@ -420,13 +429,13 @@ async function manageAgent(
       `Remove ${existing.name}?`,
       [
         `Permanently delete this personal definition: ${existing.path}`,
-        "This cannot be undone. Builtin, package and project agents are not deleted; a same-name definition in another scope may still be available.",
+        "This cannot be undone. Workflows referencing this agent will fail validation until you update them or recreate the agent.",
       ].join("\n"),
     );
     if (!confirmed) return;
     await assertAgentUnchanged(existing);
     await unlink(existing.path);
-    ctx.ui.notify(`Removed personal agent ${existing.name}. Reloading agents.`, "info");
+    ctx.ui.notify(`Removed personal agent ${existing.name}.`, "info");
     return existing.path;
   }
 
@@ -440,89 +449,49 @@ async function manageAgent(
       `Tools: ${draft.tools.join(", ") || "none"}`,
       `Thinking: ${draft.thinking ?? DEFAULT_THINKING}`,
       `Save to: ${join(getAgentDir(), "agents", `${draft.name}.md`)}`,
-      "This personal definition overrides a same-name builtin. A project definition or settings override may take precedence.",
+      "This personal agent is available across projects and in /custom-workflow.",
     ].join("\n"),
   );
   if (!confirmed) return;
   const savedPath = await saveAgent(draft, existing);
   ctx.ui.notify(
-    `${existing ? "Updated" : "Created"} ${draft.name} at ${savedPath}. Reloading agents. Ask Pi: Use ${draft.name} to <task>.`,
+    `${existing ? "Updated" : "Created"} ${draft.name} at ${savedPath}. Use /custom-workflow to add it to a workflow, or ask Pi: Use ${draft.name} to <task>.`,
     "info",
   );
   return savedPath;
 }
 
-export default async function customAgents(pi: ExtensionAPI): Promise<void> {
-  const repairWarnings = await repairQuotedAgentHeaders();
-  let registration: RequiredChildRegistration | undefined;
-  let protectedSubagentsReady = false;
+export default function customAgents(pi: ExtensionAPI): void {
   let managingAgent = false;
 
-  pi.on("session_start", async (_event, ctx) => {
-    protectedSubagentsReady = false;
-    registration?.dispose();
-    registration = undefined;
-    for (const warning of repairWarnings) {
-      if (ctx.hasUI) ctx.ui.notify(warning, "warning");
-      else process.stderr.write(`${warning}\n`);
-    }
+  pi.on("before_agent_start", async (event, ctx) => {
+    let agents: AgentDraft[];
     try {
-      // Resolve against Axon's managed installation, not the current project's packages
-      // or the embedded asset's content-addressed location. No build-time dependency is needed.
-      const managedRequire = createRequire(join(getAgentDir(), "npm", "package.json"));
-      const apiPath = managedRequire.resolve("pi-subagents/required-child-extensions");
-      const api: { registerRequiredChildExtensions?: unknown } = await import(
-        pathToFileURL(apiPath).href
-      );
-      if (typeof api.registerRequiredChildExtensions !== "function") {
-        throw new Error("Required child extension API is unavailable");
-      }
-      const register = api.registerRequiredChildExtensions as RegisterRequiredChildExtensions;
-      registration = register({
-        sessionId: ctx.sessionManager.getSessionId(),
-        extensions: [
-          {
-            id: "axon-core",
-            path: join(dirname(fileURLToPath(import.meta.url)), "axon.ts"),
-          },
-          {
-            id: "axon-litellm-provider",
-            path: join(dirname(fileURLToPath(import.meta.url)), "subagent-provider.ts"),
-          },
-          {
-            id: "axon-terminal-permissions",
-            path: join(dirname(fileURLToPath(import.meta.url)), "terminal-permissions.mjs"),
-          },
-        ],
-        // External runners cannot load Axon's mandatory guards. Refuse rather than bypass them.
-        requireForAllRunners: true,
+      agents = await availableAgents((name) => {
+        ctx.ui.notify(
+          `Skipping invalid custom agent ${name}. Edit or remove it with /custom-agent.`,
+          "warning",
+        );
       });
-      protectedSubagentsReady = true;
     } catch {
-      if (ctx.hasUI) ctx.ui.notify(SETUP_WARNING, "warning");
-      else process.stderr.write(`${SETUP_WARNING}\n`);
+      ctx.ui.notify(
+        "Could not read custom agents. Check your personal agents directory permissions.",
+        "warning",
+      );
+      return;
     }
-  });
-
-  pi.on("session_shutdown", () => {
-    protectedSubagentsReady = false;
-    registration?.dispose();
-    registration = undefined;
-  });
-
-  pi.on("tool_call", (event) => {
-    if (event.toolName === "subagent" && !protectedSubagentsReady) {
-      return { block: true, reason: SETUP_WARNING };
-    }
-    return undefined;
+    if (agents.length === 0) return;
+    return {
+      systemPrompt: `${event.systemPrompt}\n\nAxon personal custom agents:\n${agents.map((agent) => `- ${agent.name}: ${agent.description}`).join("\n")}\nDelegate with the workflow tool: agent(task, { axonAgent: "<name>" }). The Axon preparation hook applies that agent's system prompt, model and tool ceiling. Never imitate an agent in the parent conversation. Use /custom-agent to manage definitions and /custom-workflow to compose them.`,
+    };
   });
 
   pi.registerCommand("custom-agent", {
-    description: "Create, edit or remove personal custom subagents (/custom-agent)",
+    description: "Create, list, edit or remove personal custom agents (/custom-agent)",
     handler: async (args, ctx) => {
       if (args.trim() === "help" || args.trim() === "--help") {
         ctx.ui.notify(
-          "Use /custom-agent for the Create / Edit / Remove menu, /custom-agent create [name], /custom-agent edit [name], or /custom-agent remove [name]. /custom-agent [name] still creates an agent. Only personal definitions under Axon's Pi agents directory are managed; they are shared across projects. Ask Pi: Use <name> to <task>.",
+          "Use /custom-agent for the Create / Edit / Remove menu, /custom-agent list, /custom-agent create [name], /custom-agent edit [name], or /custom-agent remove [name]. Definitions are shared across projects. Use /custom-workflow to compose agents, or ask Pi: Use <name> to <task>.",
           "info",
         );
         return;
@@ -531,21 +500,23 @@ export default async function customAgents(pi: ExtensionAPI): Promise<void> {
         ctx.ui.notify("Manage custom agents in an interactive Axon Pi session.", "warning");
         return;
       }
-      if (!protectedSubagentsReady) {
-        ctx.ui.notify(SETUP_WARNING, "warning");
-        return;
-      }
       if (managingAgent) return;
       if (!ctx.isIdle() || ctx.hasPendingMessages()) {
         ctx.ui.notify("Wait for the current turn to finish, then run /custom-agent.", "warning");
         return;
       }
       managingAgent = true;
-      let changedPath: string;
       try {
-        const path = await manageAgent(args, ctx);
-        if (!path) return;
-        changedPath = path;
+        if (args.trim() === "list") {
+          const agents = await availableAgents();
+          ctx.ui.notify(
+            agents.map((agent) => `${agent.name}: ${agent.description}`).join("\n") ||
+              "No custom agents yet. Use /custom-agent create.",
+            "info",
+          );
+          return;
+        }
+        await manageAgent(args, ctx);
       } catch (error) {
         const message =
           error instanceof AgentManagementError
@@ -560,17 +531,7 @@ export default async function customAgents(pi: ExtensionAPI): Promise<void> {
       } finally {
         managingAgent = false;
       }
-
-      // pi-subagents snapshots advertised agent files at start/reload, not on each turn.
-      // Reload invalidates ctx and pi, even if it fails after replacing the session.
-      // Keep it outside management's catch so no error path reuses the stale context.
-      try {
-        await ctx.reload();
-      } catch {
-        process.stderr.write(
-          `Changes to the personal agent at ${changedPath} are already applied. Run /reload to refresh Pi; automatic reload failed.\n`,
-        );
-      }
+      // Definitions are read at preparation time; saving never tears down the session.
     },
   });
 }
