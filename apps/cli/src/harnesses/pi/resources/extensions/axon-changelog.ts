@@ -22,7 +22,8 @@ export const AXON_RELEASES = [
     markdown: `## 1.1.0-beta.1
 
 ### Fixed
-- Git package installs (such as pi-review) no longer fail with "error setting certificate verify locations" when ~/.gitconfig points http.sslCAInfo at a CA file outside the sandbox.`,
+- Git package installs (such as pi-review) no longer fail with "error setting certificate verify locations" when ~/.gitconfig points http.sslCAInfo at a CA file outside the sandbox.
+- The npm registry fallback works again with npm 12 (Node.js 26) instead of failing with EALLOWREMOTE.`,
   },
   {
     version: "1.1.0-beta.0",
