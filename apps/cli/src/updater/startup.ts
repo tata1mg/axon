@@ -28,8 +28,11 @@ interface StartupUpdateOptions {
   readonly environment?: NodeJS.ProcessEnv;
   readonly invocation?: PiInvocationEnvironment;
   readonly restart?: (context: UpdateContext, argumentsVector: readonly string[]) => Promise<void>;
+  readonly info?: (message: string) => void;
   readonly warn?: (message: string) => void;
   readonly progress?: UpdateProgressView;
+  /** The launch opted out with --no-safehouse; the restarted launcher must too. */
+  readonly safehouseDisabled?: boolean;
 }
 
 /** Check every eligible launch, independently of the old background-check throttle. */
@@ -49,6 +52,7 @@ export async function runStartupUpdate(
   }
 
   const context = options.context ?? updateContext();
+  const info = options.info ?? console.log;
   const warn = options.warn ?? console.error;
   try {
     // Metadata must fail quickly on an unavailable service. Downloads retain their
@@ -64,7 +68,7 @@ export async function runStartupUpdate(
       options.progress ?? updateProgressView(),
     );
     if (!installed) return;
-    warn(`axon: updated to ${installed}; continuing with the new version.`);
+    info(`axon: updated to ${installed}; continuing with the new version.`);
   } catch (error) {
     // Another updater holds the lock and will finish on its own; this is not a failure.
     if (error instanceof Error && error.cause instanceof FileLockTimeoutError) return;
@@ -76,7 +80,12 @@ export async function runStartupUpdate(
 
   try {
     const restart = options.restart ?? restartUpdatedLauncher;
-    await restart(context, ["pi", ...argumentsVector]);
+    // dispatch() strips --no-safehouse from the Pi arguments, so restore it here.
+    await restart(context, [
+      "pi",
+      ...(options.safehouseDisabled ? ["--no-safehouse"] : []),
+      ...argumentsVector,
+    ]);
   } catch {
     warn(
       "axon: could not start the updated launcher; continuing with the current version. Restart axon to retry.",
