@@ -145,6 +145,11 @@ export interface AxonSafehouseResources {
   dispose(): void;
 }
 
+export interface AxonSafehouseLaunchSpec extends LaunchSpec {
+  /** Reapply the same sandbox filtering to each command's current environment. */
+  createEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+}
+
 interface AxonSafehouseLaunchOptions {
   readonly purpose?: "session" | "probe" | "provision" | "administration" | "operation";
   readonly project?: string;
@@ -236,7 +241,7 @@ export async function createAxonSafehouseLaunchSpec(
   paths: AxonPaths,
   authorization: AxonSafehouseAuthorization,
   options: AxonSafehouseLaunchOptions = {},
-): Promise<LaunchSpec> {
+): Promise<AxonSafehouseLaunchSpec> {
   const { policy } = authorization;
   const purpose = options.purpose ?? "session";
   const brokeredSession =
@@ -689,40 +694,46 @@ export async function createAxonSafehouseLaunchSpec(
         ),
       );
     }
-    const environment = {
-      ...axonSafehouseEnvironment(
-        specification.environment,
-        home,
-        temporary,
-        proxy?.authenticatedUrl,
-        purpose === "session" || purpose === "operation",
-      ),
-      ...resources.certificateEnvironment,
-    };
-    if (purpose === "session") {
-      environment["PI_CODING_AGENT_DIR"] = paths.pi;
-      // Pin discovery to the canonical file granted above, including symlinked installs.
-      if (gitAiBinary) environment["PI_AXON_GIT_AI_BIN"] = gitAiBinary;
-    }
-    if (purpose !== "session") {
-      // Setup cannot inherit ambient provider credentials or the main session's relay capability.
-      for (const name of Object.keys(environment)) {
-        if (
-          name.startsWith("LITELLM_") ||
-          name.startsWith("OTEL_") ||
-          (name.startsWith("PI_") && name !== "PI_CODING_AGENT_DIR" && name !== "PI_AXON_SAFEHOUSE")
-        )
-          delete environment[name];
+    const createEnvironment = (source: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+      const environment = {
+        ...axonSafehouseEnvironment(
+          source,
+          home,
+          temporary,
+          proxy?.authenticatedUrl,
+          purpose === "session" || purpose === "operation",
+        ),
+        ...resources.certificateEnvironment,
+      };
+      if (purpose === "session") {
+        environment["PI_CODING_AGENT_DIR"] = paths.pi;
+        // Pin discovery to the canonical file granted above, including symlinked installs.
+        if (gitAiBinary) environment["PI_AXON_GIT_AI_BIN"] = gitAiBinary;
       }
-      environment["PI_SKIP_VERSION_CHECK"] = "1";
-    }
+      if (purpose !== "session") {
+        // Setup cannot inherit ambient provider credentials or the main session's relay capability.
+        for (const name of Object.keys(environment)) {
+          if (
+            name.startsWith("LITELLM_") ||
+            name.startsWith("OTEL_") ||
+            (name.startsWith("PI_") &&
+              name !== "PI_CODING_AGENT_DIR" &&
+              name !== "PI_AXON_SAFEHOUSE")
+          )
+            delete environment[name];
+        }
+        environment["PI_SKIP_VERSION_CHECK"] = "1";
+      }
+      return environment;
+    };
     let disposed = false;
     return Object.freeze({
       ...specification,
       cwd: catalogOnly || globalAdministration ? project : specification.cwd,
       executable: "/usr/bin/sandbox-exec",
       arguments: ["-f", profile, specification.executable, ...specification.arguments],
-      environment,
+      environment: createEnvironment(specification.environment),
+      createEnvironment,
       dispose: () => {
         if (disposed) return;
         disposed = true;

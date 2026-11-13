@@ -118,7 +118,7 @@ export async function createAxonSafehouseSession(
     console.error(
       "axon: warning: Safehouse is disabled for this invocation; sandbox filesystem and network protections are not applied.",
     );
-  const profiles = new Map<string, Promise<LaunchSpec>>();
+  const profiles = new Map<string, ReturnType<typeof createAxonSafehouseLaunchSpec>>();
   const activeCommands = new Set<() => void>();
   const activeOperations = new Set<() => void>();
   const stopWatching = resources
@@ -359,7 +359,8 @@ export async function createAxonSafehouseSession(
           specification.executable,
           ...specification.arguments,
         ];
-        commandEnvironment = wrapped.environment;
+        // Cache the profile, not a previous command's registry selection or credentials.
+        commandEnvironment = wrapped.createEnvironment(specification.environment);
       }
       const child = Bun.spawn(commandVector, {
         cwd: command.cwd,

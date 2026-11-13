@@ -18,6 +18,13 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.1.0-beta.2",
+    markdown: `## 1.1.0-beta.2
+
+### Fixed
+- Pi and npm extension installs now retain the fallback registry when reusing a Safehouse sandbox profile, fixing EALLOWREMOTE with npm 12 (Node.js 26) after a registry connection failure.`,
+  },
+  {
     version: "1.1.0-beta.1",
     markdown: `## 1.1.0-beta.1
 
