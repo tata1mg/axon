@@ -77,8 +77,7 @@ export function createPiAdapter(): HarnessAdapter {
             context.paths,
             resolveConfiguredPiVersion(context.environment),
           );
-          if (context.paths.projectDirectory === undefined)
-            await applyPiProviderDefaults(context.paths);
+          await applyPiProviderDefaults(context.paths);
         } catch (error) {
           // Lock timeouts in `cause` are rendered with owner details by the top-level handler.
           throw new LauncherError(
@@ -163,9 +162,6 @@ export function createPiAdapter(): HarnessAdapter {
             }
           }
         }
-        // Initialize provider fallbacks after first-run defaults so they cannot mask them.
-        if (context.paths.projectDirectory !== undefined)
-          await applyPiProviderDefaults(context.paths);
         const axonSafehouse = context.axonSafehouse;
         if (!axonSafehouse) throw axonSafehouseFailure("Axon Safehouse is required");
         relay = startAuthenticatedRequestRelay(context.paths, {

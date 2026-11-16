@@ -1,10 +1,6 @@
 import { confirm, isCancel } from "@clack/prompts";
 import { Command, CommanderError } from "commander";
-import {
-  canonicalPath,
-  isBlockedProjectDirectory,
-  readFilesystemPreferences,
-} from "../axon-safehouse/filesystem.ts";
+import { canonicalPath, readFilesystemPreferences } from "../axon-safehouse/filesystem.ts";
 import { BUILD_INFO } from "../build-info.ts";
 import { currentPiInvocationEnvironment } from "../harnesses/pi/setup/packages/invocation.ts";
 import { resolveHarnessRegistration } from "../harnesses/registry.ts";
@@ -12,7 +8,6 @@ import { LauncherError } from "../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../launcher/exit-status.ts";
 import { PRODUCT_IDENTITY } from "../product/identity.ts";
 import { resolveAxonPaths } from "../product/paths.ts";
-import { resolveProjectAxonPaths } from "../product/project-paths.ts";
 import {
   describeReleaseChannel,
   isReleaseChannel,
@@ -36,13 +31,6 @@ import { printPaths } from "./commands/paths.ts";
 import { runSessions, runSessionsInteractive } from "./commands/sessions.ts";
 import { runSetup, type SetupOptions } from "./commands/setup.ts";
 import { runUninstall, type UninstallOptions } from "./commands/uninstall.ts";
-
-async function resolveCurrentProjectPaths(environment: NodeJS.ProcessEnv = process.env) {
-  const paths = resolveAxonPaths(environment);
-  return (await isBlockedProjectDirectory(paths, process.cwd()))
-    ? paths
-    : resolveProjectAxonPaths(paths, process.cwd());
-}
 
 function setExitStatus(status: number): void {
   if (status !== 0) {
@@ -76,7 +64,7 @@ function createLauncherProgram(): Command {
     .command("paths")
     .description("show managed Axon paths")
     .action(async () => {
-      printPaths(await resolveCurrentProjectPaths());
+      printPaths(resolveAxonPaths());
     });
 
   const configureSafehouse = (): never => {
@@ -191,7 +179,7 @@ function createLauncherProgram(): Command {
         {
           cwd: process.cwd(),
           environment,
-          paths: await resolveCurrentProjectPaths(environment),
+          paths: resolveAxonPaths(environment),
         },
         harness,
       );

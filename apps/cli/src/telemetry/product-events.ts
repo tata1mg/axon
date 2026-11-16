@@ -154,6 +154,7 @@ const reasons = new Set([
   "grantable",
   "protected",
   "policy_disallows",
+  "already_allowed",
   "unresolved",
   "allow_read",
   "allow_write",

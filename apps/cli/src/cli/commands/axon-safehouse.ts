@@ -82,17 +82,21 @@ export function formatFilesystemPermissions(
       "",
     );
   }
+  // The blocklist and its proxy caveats only matter once a host is configured.
+  if (preferences.blockedHosts.length) {
+    lines.push(
+      colors.bold(colors.cyan("Network host blocklist (HTTP/HTTPS, best-effort)")),
+      ...preferences.blockedHosts.map((host) => `  ${colors.red(host)}`),
+      colors.dim(
+        "Domains include subdomains. Only clients using the HTTP/HTTPS proxy are filtered.",
+      ),
+      colors.dim(
+        "Direct sockets, SSH, UDP and clients ignoring proxy settings can bypass this list.",
+      ),
+      "",
+    );
+  }
   lines.push(
-    colors.bold(colors.cyan("Network host blocklist (HTTP/HTTPS, best-effort)")),
-    ...(preferences.blockedHosts.length
-      ? preferences.blockedHosts.map((host) => `  ${colors.red(host)}`)
-      : [colors.dim("  (none — all networking allowed)")]),
-    colors.dim("Domains include subdomains. Only clients using the HTTP/HTTPS proxy are filtered."),
-    colors.dim(
-      "Direct sockets, SSH, UDP and clients ignoring proxy settings can bypass this list.",
-    ),
-    colors.dim("Local and remote Git have no separate restrictions; filesystem rules still apply."),
-    "",
     colors.bold(colors.cyan("Rules and safeguards")),
     colors.dim("Read-only: The agent can read files, but cannot change them."),
     colors.dim("Read/write: The agent can read, edit, create and delete files."),
@@ -101,7 +105,6 @@ export function formatFilesystemPermissions(
       "Read-only rules override write grants; blocked/protected directories/files are excluded.",
     ),
     colors.dim("DeputyDev data, cloud credentials and Keychain are protected."),
-    colors.dim("Git uses your normal configuration, credential helpers, SSH keys and SSH agent."),
     "",
     colors.bold(colors.cyan("Notes")),
     colors.dim(

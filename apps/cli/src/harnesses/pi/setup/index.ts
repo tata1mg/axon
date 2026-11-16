@@ -9,6 +9,7 @@ import {
   classifyPiInvocation,
   currentPiInvocationEnvironment,
   isPiOffline,
+  isPiRpcMode,
   type PiInvocationKind,
 } from "./packages/invocation.ts";
 import { synchronizePiPackages } from "./packages/sync.ts";
@@ -114,9 +115,11 @@ export async function preparePiSetup(
     return { invocationKind, offline };
   }
 
+  // RPC clients (Paseo) have no terminal to run the remediation, so they provision too.
+  // Installer output is captured and progress goes to stderr, keeping the JSONL stdout clean.
   const materialization = await prepareRequiredResources(
     context,
-    invocationKind === "interactive" && !offline,
+    (invocationKind === "interactive" || isPiRpcMode(userArguments)) && !offline,
     debug,
   );
 

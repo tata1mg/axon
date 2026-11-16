@@ -30,7 +30,6 @@ import { installedPackagePaths, PACKAGE_WRITE_FILTERS, type PackageScanCache } f
 import { type AxonSafehouseAuthorization, axonSafehouseFailure } from "./policy.ts";
 import { restrictFilesystemGrants, restrictSafehouseBaseline } from "./profile.ts";
 import { ensureSafehouseRuntime, generateSafehousePolicy } from "./runtime.ts";
-import { projectSessionDirectory } from "./session-paths.ts";
 import { recordSafehouseEvent } from "./telemetry.ts";
 
 const SYSTEM_READ_PATHS = [
@@ -472,8 +471,7 @@ export async function createAxonSafehouseLaunchSpec(
     // Every launch purpose can read/write the entire managed home, including
     // shared helpers, project Pi state, atomic-write siblings and runtime packages.
     const writableDirectories = [axonHome, temporary, ...SYSTEM_WRITE_PATHS, tmpdir()];
-    if (purpose === "session" && !catalogOnly)
-      await privateDirectory(projectSessionDirectory(paths, launchDirectory));
+    if (purpose === "session" && !catalogOnly) await privateDirectory(paths.piSessions);
     for (const path of new Set(
       await Promise.all(writableDirectories.map((path) => canonicalPath(path))),
     )) {

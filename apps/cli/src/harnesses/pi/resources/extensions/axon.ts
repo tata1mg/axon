@@ -51,6 +51,21 @@ const TERMINAL_LABELS = {
 } as const;
 type TerminalHeaderState = keyof typeof TERMINAL_LABELS;
 type ThemeColor = Parameters<Theme["fg"]>[0];
+const AXON_SAFEHOUSE_LABELS = {
+  on: "enabled",
+  off: "off (not sandboxed)",
+} as const;
+type AxonSafehouseState = keyof typeof AXON_SAFEHOUSE_LABELS;
+
+/**
+ * The launcher sets PI_AXON_SAFEHOUSE only for sandboxed Pi processes and clears it
+ * otherwise, while every Axon-launched Pi gets PI_AXON_CLI_VERSION (same rule as
+ * pi-org-telemetry). Outside Axon there is no Safehouse to report.
+ */
+function axonSafehouseState(): AxonSafehouseState | undefined {
+  if (process.env["PI_AXON_SAFEHOUSE"] === "safehouse") return "on";
+  return process.env["PI_AXON_CLI_VERSION"] ? "off" : undefined;
+}
 
 /** Below this width the header drops the card and logo for plain stacked lines. */
 const CARD_MIN_WIDTH = 56;
@@ -142,11 +157,14 @@ function createAxonHeader(
   };
 
   const axonSafehouseBadge = (): string | undefined => {
-    if (process.env["PI_AXON_SAFEHOUSE"] !== "safehouse") return undefined;
+    const state = axonSafehouseState();
+    if (state === undefined) return undefined;
+    // An unsandboxed Axon session must stand out, not just lose its badge.
+    const color: ThemeColor = state === "on" ? "success" : "error";
     return (
-      theme.fg("success", "●") +
+      theme.fg(color, state === "on" ? "●" : "○") +
       theme.fg("dim", " Axon Safehouse: ") +
-      theme.fg("success", "enabled")
+      theme.fg(color, AXON_SAFEHOUSE_LABELS[state])
     );
   };
 
@@ -170,23 +188,33 @@ function createAxonHeader(
       theme.bold(theme.fg("accent", "Axon")) + theme.fg("dim", ` by DeputyDev${version}`);
     const backup = backupBadge();
     const terminal = terminalBadge();
-    const axonSafehouse = axonSafehouseBadge();
-    const badges = [backup, terminal, axonSafehouse].filter(
-      (badge): badge is string => badge !== undefined,
-    );
-    const combined = badges.join(separator);
+    const combined = [backup, terminal]
+      .filter((badge): badge is string => badge !== undefined)
+      .join(separator);
     if (width - visibleWidth(combined) - 2 >= 4) {
       return { title: withBadge(title, width, 4, combined || undefined), overflow: [] };
     }
-    const runtimeBadges = [terminal, axonSafehouse]
-      .filter((badge): badge is string => badge !== undefined)
-      .join(separator);
-    const overflow = runtimeBadges
-      ? wrapTextWithAnsi(runtimeBadges, width).map(
-          (line) => " ".repeat(Math.max(0, width - visibleWidth(line))) + line,
-        )
-      : [];
+    const overflow = terminal ? rightAligned(terminal, width) : [];
     return { title: withBadge(title, width, 4, backup), overflow };
+  };
+
+  const rightAligned = (badge: string, width: number): string[] =>
+    wrapTextWithAnsi(badge, width).map(
+      (line) => " ".repeat(Math.max(0, width - visibleWidth(line))) + line,
+    );
+
+  /**
+   * Safehouse on/off is fixed for the session, so its badge rides the static tagline row
+   * (or its own line when narrow). Live badge changes then never shift the header height,
+   * and the off warning is never dropped for lack of space.
+   */
+  const taglineRows = (tagline: string, width: number): { row: string; extra: string[] } => {
+    const row = theme.fg("muted", truncateToWidth(tagline, width));
+    const badge = axonSafehouseBadge();
+    if (badge === undefined) return { row, extra: [] };
+    const gap = width - visibleWidth(tagline) - visibleWidth(badge);
+    if (gap >= 2) return { row: row + " ".repeat(gap) + badge, extra: [] };
+    return { row, extra: rightAligned(badge, width) };
   };
 
   /** Join shortcuts with separators, wrapping between items rather than inside them. */
@@ -239,11 +267,13 @@ function createAxonHeader(
     const inner = width - 6;
     const textWidth = inner - LOGO_WIDTH - 2;
     const { title, overflow } = heading(textWidth);
+    const tagline = taglineRows(TAGLINE, textWidth);
     const rows = [
       title,
-      theme.fg("muted", truncateToWidth(TAGLINE, textWidth)),
+      tagline.row,
       directory === undefined ? "" : theme.fg("dim", truncatePathStart(directory, textWidth)),
       ...overflow,
+      ...tagline.extra,
     ];
     const mark = logo();
     const body = rows.map((row, index) => {
@@ -261,10 +291,12 @@ function createAxonHeader(
 
   const compact = (width: number): string[] => {
     const { title, overflow } = heading(width);
+    const tagline = taglineRows("TATA 1mg", width);
     return [
       title,
       ...overflow,
-      theme.fg("muted", truncateToWidth("TATA 1mg", width)),
+      tagline.row,
+      ...tagline.extra,
       theme.fg("dim", truncateToWidth(`Powered by Pi v${VERSION}`, width)),
     ];
   };
@@ -452,13 +484,16 @@ function createAxonSafehouseScopeDisplay(ctx: ExtensionContext) {
               pathsSummary(scope.denyPaths),
               scope.denyPaths.length ? "error" : "dim",
             ),
-            settingLine(
-              "Blocked hosts (HTTP/S only, best-effort)",
-              scope.blockedHosts.length ? scope.blockedHosts.join(", ") : "(none — all allowed)",
-              scope.blockedHosts.length ? "error" : "dim",
-            ),
-            settingLine("Git", "local/remote allowed · filesystem rules still apply", "dim"),
           );
+          if (scope.blockedHosts.length) {
+            lines.push(
+              settingLine(
+                "Blocked hosts (HTTP/S only, best-effort)",
+                scope.blockedHosts.join(", "),
+                "error",
+              ),
+            );
+          }
         }
         lines.push(
           theme.fg("accent", "  /safehouse") +
@@ -539,20 +574,36 @@ function createAxonSafehouseScopeDisplay(ctx: ExtensionContext) {
   };
 }
 
+/** The parent's decision; `summary` names exactly which paths were allowed or remain blocked. */
+export interface AxonSafehouseAccessReview {
+  readonly saved: boolean;
+  readonly summary?: string;
+}
+
+const NOT_REVIEWED: AxonSafehouseAccessReview = Object.freeze({ saved: false });
+
+function accessReview(value: { saved?: unknown; summary?: unknown }): AxonSafehouseAccessReview {
+  if (value.saved !== true) return NOT_REVIEWED;
+  // Parent-written, but keep the model note bounded and free of control characters.
+  return typeof value.summary === "string"
+    ? { saved: true, summary: value.summary.replace(/\p{Cc}/gu, " ").slice(0, 2000) }
+    : { saved: true };
+}
+
 /** Both standalone extension bundles use the same bus to serialize in-chat reviews. */
 export function reviewAxonSafehouseAccessRequest(
   pi: ExtensionAPI,
   id: string,
   ctx: ExtensionContext,
   signal = ctx.signal,
-): Promise<boolean> {
-  if (!ctx.hasUI || signal?.aborted) return Promise.resolve(false);
+): Promise<AxonSafehouseAccessReview> {
+  if (!ctx.hasUI || signal?.aborted) return Promise.resolve(NOT_REVIEWED);
   return new Promise((resolve) => {
-    const finish = (saved: boolean) => {
+    const finish = (review: AxonSafehouseAccessReview) => {
       signal?.removeEventListener("abort", cancel);
-      resolve(saved);
+      resolve(review);
     };
-    const cancel = () => finish(false);
+    const cancel = () => finish(NOT_REVIEWED);
     signal?.addEventListener("abort", cancel, { once: true });
     pi.events.emit("axon:safehouse-access-request", { id, ctx, signal, finish });
   });
@@ -562,9 +613,9 @@ async function openFilesystemAccessReview(
   id: string,
   ctx: ExtensionContext,
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<AxonSafehouseAccessReview> {
   const config = authRelayConfiguration();
-  if (!config || !ctx.hasUI || signal?.aborted) return false;
+  if (!config || !ctx.hasUI || signal?.aborted) return NOT_REVIEWED;
   const request = () =>
     fetch(new URL("/_axon/axon-safehouse/access", config.origin), {
       method: "POST",
@@ -579,18 +630,17 @@ async function openFilesystemAccessReview(
     });
   if (ctx.mode === "rpc") {
     const response = await request();
-    if (!response.ok) return false;
-    const result = (await response.json()) as { saved?: unknown };
-    return result.saved === true;
+    if (!response.ok) return NOT_REVIEWED;
+    return accessReview((await response.json()) as { saved?: unknown; summary?: unknown });
   }
-  if (ctx.mode !== "tui") return false;
-  return ctx.ui.custom<boolean>((tui, theme, _keybindings, done) => {
+  if (ctx.mode !== "tui") return NOT_REVIEWED;
+  return ctx.ui.custom<AxonSafehouseAccessReview>((tui, theme, _keybindings, done) => {
     const component = new Text(theme.fg("warning", "Reviewing blocked filesystem access…"), 1, 1);
     // Release only terminal input, not the TUI renderer or the active agent turn. The
     // parent reads actual keystrokes and streams display state; the child cannot approve.
     tui.terminal.stop();
     void (async () => {
-      let saved = false;
+      let review = NOT_REVIEWED;
       try {
         const response = await request();
         if (!response.ok || !response.body) return;
@@ -608,11 +658,12 @@ async function openFilesystemAccessReview(
                 title?: string;
                 choices?: string[];
                 selected?: number;
-                saved?: boolean;
+                saved?: unknown;
+                summary?: unknown;
               };
               buffer = buffer.slice(newline + 1);
               newline = buffer.indexOf("\n");
-              if (record.type === "complete") saved = record.saved === true;
+              if (record.type === "complete") review = accessReview(record);
               if (record.type === "dialog" && record.title && Array.isArray(record.choices)) {
                 component.setText(
                   [
@@ -637,7 +688,7 @@ async function openFilesystemAccessReview(
         // Dismissal, cancellation and failed reviews never grant access or abort the chat.
       } finally {
         tui.start();
-        done(saved);
+        done(review);
         tui.requestRender();
       }
     })();
@@ -650,7 +701,7 @@ async function requestAxonSafehouseOperation(
   input: unknown,
   cwd: string,
   signal?: AbortSignal,
-  onAccessRequest?: (id: string) => Promise<boolean>,
+  onAccessRequest?: (id: string) => Promise<AxonSafehouseAccessReview>,
 ): Promise<unknown> {
   const config = authRelayConfiguration();
   if (!config) throw new Error("The parent-owned Axon Safehouse operation relay is unavailable");
@@ -672,16 +723,25 @@ async function requestAxonSafehouseOperation(
   } | null;
   let review: string | undefined;
   if (typeof result?.accessRequest === "string" && /^[a-f0-9-]{36}$/.test(result.accessRequest)) {
-    const saved = (await onAccessRequest?.(result.accessRequest).catch(() => false)) === true;
+    const decision =
+      (await onAccessRequest?.(result.accessRequest).catch(() => NOT_REVIEWED)) ?? NOT_REVIEWED;
+    const saved = decision.saved;
     signal?.throwIfAborted();
     // Only idempotent inspection tools can be transparently retried. Shell commands,
     // writes and edits may already have side effects before reporting a denied path.
     if (saved && ["read", "grep", "find", "ls"].includes(tool))
       return requestAxonSafehouseOperation(tool, input, cwd, signal);
     review = saved
-      ? "[Safehouse access review: granted for this session. Continue the task. The failed operation was not replayed; inspect any partial effects before retrying a command or edit.]"
-      : "[Safehouse access review: not granted. Keep this path blocked and continue with permitted work; do not retry the denied path.]";
-    if (tool === "denial") return { ...result, accessGranted: saved };
+      ? `[Safehouse access review: ${decision.summary ?? "allowed (saved for this project)"}. ` +
+        "The failed operation was not replayed: retry it now to use the new access, after checking any partial effects. " +
+        "Paths listed as still blocked stay blocked; do not retry them.]"
+      : "[Safehouse access review: not granted. Keep these paths blocked and continue with permitted work; do not retry them.]";
+    if (tool === "denial")
+      return {
+        ...result,
+        accessGranted: saved,
+        ...(decision.summary ? { accessSummary: decision.summary } : {}),
+      };
   }
   if (!response.ok)
     throw new Error(
@@ -697,7 +757,7 @@ async function requestAxonSafehouseOperation(
 /** Shared by the bundled terminal guard; approvals still run before any shell operation. */
 export function createAxonSafehouseShellOperations(
   shellPath?: string,
-  onAccessRequest?: (id: string) => Promise<boolean>,
+  onAccessRequest?: (id: string) => Promise<AxonSafehouseAccessReview>,
 ): BashOperations | undefined {
   if (process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] !== "1") return undefined;
   return {
@@ -756,12 +816,15 @@ export default function axonExtension(pi: ExtensionAPI): void {
   pi.on("before_agent_start", (event) => {
     event.systemPromptOptions.sections["axon"] =
       "You are running through Axon Pi, not Pi directly. " +
-      "Use PI_CODING_AGENT_DIR (Axon's local project configuration directory), not ~/.pi/agent, for configuration: " +
+      "Use PI_CODING_AGENT_DIR (Axon's shared user-level configuration directory), not ~/.pi/agent, for user-level configuration: " +
       "MCP servers in mcp.json, skills in skills/, and extensions in extensions/. " +
-      "Project-local configuration still uses .pi/. " +
-      "When Safehouse blocks filesystem access, the tool waits for the user's in-chat permission review. " +
-      "After approval, continue the same task using the granted access. After denial, continue only with permitted work. " +
-      "Do not retry the same path through another tool or command to bypass the restriction.";
+      "Project-local configuration still uses .pi/." +
+      // Only brokered (Safehouse-enforced) sessions can block access or show a review.
+      (process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] === "1"
+        ? " When Safehouse blocks filesystem access, the tool waits for the user's in-chat permission review. " +
+          "After approval, continue the same task using the granted access. After denial, continue only with permitted work. " +
+          "Do not retry the same path through another tool or command to bypass the restriction."
+        : "");
   });
 
   registerAxonSafehouseFileTools(pi);
@@ -775,22 +838,22 @@ export default function axonExtension(pi: ExtensionAPI): void {
       id: string;
       ctx: ExtensionContext;
       signal?: AbortSignal;
-      finish: (saved: boolean) => void;
+      finish: (review: AxonSafehouseAccessReview) => void;
     };
     if (!request || typeof request.id !== "string" || typeof request.finish !== "function") return;
     accessReviews = accessReviews.then(async () => {
-      let saved = false;
+      let review = NOT_REVIEWED;
       try {
         if (!axonSafehouseEditorOpen && !request.signal?.aborted) {
           pi.events.emit(AXON_SAFEHOUSE_EDITOR_CHANNEL, true);
-          saved = await openFilesystemAccessReview(request.id, request.ctx, request.signal);
+          review = await openFilesystemAccessReview(request.id, request.ctx, request.signal);
         }
       } catch {
         // A failed review is a denial, not a reason to abort the active task.
       } finally {
         pi.events.emit(AXON_SAFEHOUSE_EDITOR_CHANNEL, false);
         await axonSafehouseDisplay?.refresh();
-        request.finish(saved);
+        request.finish(review);
       }
     });
   });
@@ -816,7 +879,9 @@ export default function axonExtension(pi: ExtensionAPI): void {
           ctx.cwd,
           ctx.signal,
           (id) => reviewAxonSafehouseAccessRequest(pi, id, ctx),
-        ).catch(() => undefined)) as { accessGranted?: boolean } | undefined;
+        ).catch(() => undefined)) as
+          | { accessGranted?: boolean; accessSummary?: string }
+          | undefined;
         if (typeof review?.accessGranted === "boolean")
           return {
             content: [
@@ -824,8 +889,10 @@ export default function axonExtension(pi: ExtensionAPI): void {
               {
                 type: "text" as const,
                 text: review.accessGranted
-                  ? "[Safehouse access review: granted. Continue the task; use the brokered file or shell tools for the newly allowed path. Check partial effects before retrying commands or edits.]"
-                  : "[Safehouse access review: not granted. Continue only with permitted work; do not retry this path.]",
+                  ? `[Safehouse access review: ${review.accessSummary ?? "allowed (saved for this project)"}. ` +
+                    "Retry with the brokered file or shell tools to use the new access, after checking any partial effects. " +
+                    "Paths listed as still blocked stay blocked; do not retry them.]"
+                  : "[Safehouse access review: not granted. Continue only with permitted work; do not retry these paths.]",
               },
             ],
           };
@@ -907,9 +974,14 @@ export default function axonExtension(pi: ExtensionAPI): void {
         published.set(key, value);
         ctx.ui.setStatus(key, value);
       };
+      const safehouseState = axonSafehouseState();
       refreshHeader = () => {
         publish("axon-backup", backupState && `Backup: ${BACKUP_LABELS[backupState]}`);
         publish("axon-terminal", terminalState && `Terminal: ${TERMINAL_LABELS[terminalState]}`);
+        publish(
+          "axon-safehouse",
+          safehouseState && `Axon Safehouse: ${AXON_SAFEHOUSE_LABELS[safehouseState]}`,
+        );
       };
       refreshHeader();
     }

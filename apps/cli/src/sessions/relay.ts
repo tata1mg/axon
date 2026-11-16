@@ -23,11 +23,9 @@ export function createBackupRelay(paths: AxonPaths) {
     new BackupApi(paths, BUILD_INFO.serviceOrigin),
     emitProductEvent,
   );
-  // Accept exactly the directory Pi writes to (PI_CODING_AGENT_SESSION_DIR). Blocked
-  // directories such as home use the flat root, so only its direct children are
-  // accepted there: other projects' histories live in its subdirectories.
-  const root = paths.piSessionDirectory ?? paths.piSessions;
-  const flatRoot = paths.piSessionDirectory === undefined;
+  // Accept exactly the flat directory Pi writes to (PI_CODING_AGENT_SESSION_DIR): only its
+  // direct children, never older per-project subdirectories.
+  const root = paths.piSessions;
   return async (request: Request, url: URL): Promise<Response | undefined> => {
     if (!url.pathname.startsWith("/_axon/backups/")) return undefined;
     const reply = (value: unknown, status = 200) =>
@@ -53,7 +51,7 @@ export function createBackupRelay(paths: AxonPaths) {
       if (capture.source) {
         if (!isAbsolute(capture.source) || !capture.source.endsWith(".jsonl"))
           throw new Error("Invalid session path");
-        if (flatRoot && dirname(resolve(capture.source)) !== resolve(root))
+        if (dirname(resolve(capture.source)) !== resolve(root))
           throw new Error("Session is outside managed storage");
         await assertInside(root, capture.source);
         if ((await lstat(capture.source)).nlink !== 1) throw new Error("Linked session file");

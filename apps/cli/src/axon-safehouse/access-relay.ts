@@ -5,10 +5,14 @@ import { z } from "zod";
 
 import type { AxonSafehouseMenuUI } from "../cli/commands/axon-safehouse.ts";
 import type { AxonPaths } from "../product/paths.ts";
-import { hasFilesystemAccessRequest, runFilesystemAccessPrompt } from "./access-requests.ts";
+import {
+  type AccessDecision,
+  hasFilesystemAccessRequest,
+  runFilesystemAccessPrompt,
+} from "./access-requests.ts";
 import type { AxonSafehousePolicy } from "./policy.ts";
 
-type AccessReviewer = (id: string, signal: AbortSignal) => Promise<boolean>;
+type AccessReviewer = (id: string, signal: AbortSignal) => Promise<AccessDecision>;
 const rpcReviewers = new Map<string, AccessReviewer>();
 const accessSchema = z.strictObject({ accessRequest: z.uuid() });
 
@@ -59,7 +63,7 @@ export function createFilesystemAccessRelay(
         if (reviewer) {
           busy = true;
           try {
-            return reply({ saved: await reviewer(accessRequest, signal) });
+            return reply(await reviewer(accessRequest, signal));
           } finally {
             busy = false;
           }
@@ -155,13 +159,13 @@ export function createFilesystemAccessRelay(
             };
             void (async () => {
               try {
-                const saved = await runFilesystemAccessPrompt(paths, cwd, accessRequest, ui, {
+                const decision = await runFilesystemAccessPrompt(paths, cwd, accessRequest, ui, {
                   signal: reviewSignal,
                   authorize,
                   liveGrant: true,
                   source: "tui",
                 });
-                send({ type: "complete", saved });
+                send({ type: "complete", ...decision });
               } catch {
                 send({ type: "complete", saved: false });
               } finally {

@@ -10,7 +10,6 @@ import { createHarnessEnvironment } from "../src/launcher/environment.ts";
 import { SERVICE_ENDPOINTS } from "../src/product/endpoints.ts";
 import { AXON_MANIFEST } from "../src/product/manifest.ts";
 import { resolveAxonPaths } from "../src/product/paths.ts";
-import { resolveProjectAxonPaths } from "../src/product/project-paths.ts";
 import { writePiPackageFixture } from "./fixtures/pi-packages.ts";
 
 const projectRoot = resolve(import.meta.dir, "..");
@@ -145,10 +144,7 @@ afterAll(async () => {
 });
 
 async function installEmbeddedPiPackages(axonHome: string): Promise<void> {
-  const { pi: piAgentDirectory } = await resolveProjectAxonPaths(
-    resolveAxonPaths({ AXON_HOME: axonHome }),
-    projectRoot,
-  );
+  const { pi: piAgentDirectory } = resolveAxonPaths({ AXON_HOME: axonHome });
   const packages = normalizeManifestPackages(AXON_MANIFEST);
 
   for (const packageEntry of packages) {
@@ -317,9 +313,7 @@ describe("launcher dispatch", () => {
       arguments: userArguments,
       axonEnvironment: {},
       harnessEnvironment: {
-        PI_CODING_AGENT_DIR: (
-          await resolveProjectAxonPaths(resolveAxonPaths({ AXON_HOME: axonHome }), projectRoot)
-        ).pi,
+        PI_CODING_AGENT_DIR: resolveAxonPaths({ AXON_HOME: axonHome }).pi,
         PI_SKIP_VERSION_CHECK: "1",
         LITELLM_DISPLAY_NAME: "Company AI Gateway",
         OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel.example",
@@ -383,10 +377,7 @@ describe("launcher dispatch", () => {
     expect(stdout.arguments[1]).not.toContain("/current/");
     expect(stdout.arguments[3]).not.toContain("/current/");
     expect(stdout.arguments[5]).not.toContain("/current/");
-    const paths = await resolveProjectAxonPaths(
-      resolveAxonPaths({ AXON_HOME: axonHome }),
-      projectRoot,
-    );
+    const paths = resolveAxonPaths({ AXON_HOME: axonHome });
     expect((await Bun.file(join(paths.pi, "settings.json")).json()).lastChangelogVersion).toBe(
       PI_INSTALL_VERSION,
     );
@@ -405,9 +396,8 @@ describe("launcher dispatch", () => {
     expect(initialStderr).toBe("");
     expect(initialStatus).toBe(0);
 
-    // Interactive launches from a project hold that project's lock, not the shared one.
-    const lockPath = (await resolveProjectAxonPaths(resolveAxonPaths(environment), projectRoot))
-      .piPackageLock;
+    // Every project shares the release channel's Pi package lock.
+    const lockPath = resolveAxonPaths(environment).piPackageLock;
     await mkdir(lockPath);
     const owner = {
       createdAt: Date.now(),
