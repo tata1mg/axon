@@ -329,6 +329,8 @@ export async function createAxonSafehouseLaunchSpec(
   const piRoot = await canonicalPath(paths.pi);
   const runtimeRoot = await canonicalPath(paths.piRuntime);
   const provisionTargets = new Set([
+    // Pi's fd downloader shares helpers across projects within the release channel.
+    await canonicalPath(join(dirname(paths.piRuntime), "pi", "bin")),
     join(piRoot, "npm"),
     join(piRoot, "git"),
     join(piRoot, "settings.json"),
@@ -391,6 +393,15 @@ export async function createAxonSafehouseLaunchSpec(
       // in sessions, workers, probes and package setup alike.
       "(allow network*)",
       "(allow system-socket)",
+      // Apple ships ps/top as setuid binaries, which Seatbelt cannot execute while
+      // inheriting a sandbox. Only these SIP-protected diagnostics may run outside
+      // it (with normal host argv/environment visibility); never shells or sudo.
+      '(allow process-exec (literal "/bin/ps") (literal "/usr/bin/top") (with no-sandbox))',
+      // Process lookup (for example pgrep) needs sysmond and host PID metadata.
+      // As with ps, this exposes argv/environment, not just process names. Keep
+      // upstream restrictions on host signals and debugger task ports intact.
+      '(allow mach-lookup (global-name "com.apple.sysmond"))',
+      "(allow process-info-pidinfo)",
       "(deny lsopen)",
     ];
     if (purpose === "session" && !catalogOnly) {

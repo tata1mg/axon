@@ -14,6 +14,7 @@ import {
 } from "./packages/invocation.ts";
 import { synchronizePiPackages } from "./packages/sync.ts";
 import { materializePiResources, type PiResourceMaterializationResult } from "./resources.ts";
+import { preparePiFd } from "./tools.ts";
 
 const DEBUG_ENVIRONMENT_VARIABLE = "AXON_DEBUG";
 
@@ -37,6 +38,10 @@ interface PiSetupCheck {
 // Best-effort organization defaults. They run only for interactive, online
 // launches so scripted, piped, CI, and offline sessions never wait on the network.
 const PI_INTERACTIVE_SETUP_CHECKS: readonly PiSetupCheck[] = Object.freeze([
+  {
+    id: "fd",
+    run: preparePiFd,
+  },
   {
     id: "mcp-config",
     async run(context) {
