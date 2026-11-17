@@ -246,6 +246,7 @@ export function createAxonSafehouseRpcTransport(options: {
         signal: reviewSignal,
         authorize: () => options.axonSafehouse.configurationPolicy(),
         liveGrant: true,
+        source: "rpc",
       });
     } finally {
       reviewingAccess = false;
@@ -283,6 +284,9 @@ export function createAxonSafehouseRpcTransport(options: {
         signal,
         requireTerminal: false,
         authorize: () => options.axonSafehouse.configurationPolicy(),
+        ...(options.axonSafehouse.startupPolicy
+          ? { displayPolicy: options.axonSafehouse.startupPolicy }
+          : {}),
         async beforeSave() {
           signal.throwIfAborted();
           const current = await readIdleState();

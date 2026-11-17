@@ -18,6 +18,40 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.1.0-beta.3",
+    markdown: `## 1.1.0-beta.3
+
+### Changed
+- Pi settings, installed extensions, and the saved /yolo preference are shared across projects within each release channel. Safehouse filesystem permissions remain project-scoped.
+- The header explicitly shows when Safehouse is off (not sandboxed), including in narrow terminals.
+- Safehouse access reviews clearly report which paths were allowed and which remain blocked.
+
+### Fixed
+- Prepare the fd file-search helper inside Safehouse before online interactive startup instead of downloading it after the UI appears. Existing fd or fdfind installations are reused, and helper downloads write only to the release channel's managed bin directory.`,
+  },
+  {
+    version: "1.1.0-beta.2",
+    markdown: `## 1.1.0-beta.2
+
+### Fixed
+- Pi and npm extension installs now retain the fallback registry when reusing a Safehouse sandbox profile, fixing EALLOWREMOTE with npm 12 (Node.js 26) after a registry connection failure.`,
+  },
+  {
+    version: "1.1.0-beta.1",
+    markdown: `## 1.1.0-beta.1
+
+### Fixed
+- Git package installs (such as pi-review) no longer fail with "error setting certificate verify locations" when ~/.gitconfig points http.sslCAInfo at a CA file outside the sandbox.
+- The npm registry fallback works again with npm 12 (Node.js 26) instead of failing with EALLOWREMOTE.`,
+  },
+  {
+    version: "1.1.0-beta.0",
+    markdown: `## 1.1.0-beta.0
+
+### Changed
+- Added agents safehouse support.`,
+  },
+  {
     version: "1.0.4",
     markdown: `## 1.0.4
 

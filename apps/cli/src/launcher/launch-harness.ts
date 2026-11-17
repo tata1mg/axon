@@ -4,6 +4,7 @@ import { canonicalPath, isBlockedProjectDirectory } from "../axon-safehouse/file
 import { authorizeAxonSafehouseBootstrap, axonSafehouseFailure } from "../axon-safehouse/policy.ts";
 import { createAxonSafehouseRpcTransport } from "../axon-safehouse/rpc-configuration.ts";
 import { withAxonSafehouseSession } from "../axon-safehouse/session.ts";
+import { measureSafehouseAuthorization } from "../axon-safehouse/telemetry.ts";
 import { piRestartArguments } from "../harnesses/pi/restart.ts";
 import {
   isPiOffline,
@@ -12,7 +13,6 @@ import {
 } from "../harnesses/pi/setup/packages/invocation.ts";
 import { loadHarnessAdapter } from "../harnesses/registry.ts";
 import { resolveAxonPaths } from "../product/paths.ts";
-import { resolveProjectAxonPaths } from "../product/project-paths.ts";
 import { emitProductEvent } from "../telemetry/product-events.ts";
 import type {
   AxonSafehouseResumeSession,
@@ -41,21 +41,18 @@ export async function launchRegisteredHarness(
 ): Promise<never> {
   const cwd = process.cwd();
   const inheritedEnvironment = process.env;
-  const sharedPaths = resolveAxonPaths(inheritedEnvironment);
-  const paths = (await isBlockedProjectDirectory(sharedPaths, cwd))
-    ? sharedPaths
-    : await resolveProjectAxonPaths(sharedPaths, cwd);
-  const locallyDisabled =
+  const paths = resolveAxonPaths(inheritedEnvironment);
+  // Only a request: the backend policy decides whether it may skip the sandbox.
+  const optOutRequested =
     options.safehouseDisabled === true || isTrue(inheritedEnvironment["AXON_DISABLE_SAFEHOUSE"]);
-  if (!locallyDisabled && isPiOffline(inheritedEnvironment, userArguments)) {
+  if (isPiOffline(inheritedEnvironment, userArguments)) {
     throw axonSafehouseFailure(
       "Offline Pi launches are disabled: fresh backend Axon Safehouse authorization is required",
     );
   }
-  const authorization =
-    options.authenticationDeferred && !locallyDisabled
-      ? await authorizeAxonSafehouseBootstrap()
-      : undefined;
+  const authorization = options.authenticationDeferred
+    ? await measureSafehouseAuthorization(authorizeAxonSafehouseBootstrap)
+    : undefined;
   // Paseo's global catalog starts in homedir(), not a user-selected project.
   // Give that process only a private temporary cwd, never a grant to the home directory.
   const catalogOnly =
@@ -70,7 +67,7 @@ export async function launchRegisteredHarness(
       cwd,
       environment: inheritedEnvironment,
       paths,
-      ...(locallyDisabled ? { safehouseDisabled: true } : {}),
+      ...(optOutRequested ? { safehouseOptOutRequested: true } : {}),
       ...(catalogOnly ? { catalogOnly: true } : {}),
     },
     (context) =>

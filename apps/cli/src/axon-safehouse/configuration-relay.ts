@@ -9,7 +9,11 @@ import type { AxonSafehouseResumeSession } from "../launcher/contracts.ts";
 import type { AxonPaths } from "../product/paths.ts";
 import { assertInside } from "../sessions/files.ts";
 import { createFilesystemAccessRelay } from "./access-relay.ts";
-import { canonicalPath, readFilesystemPreferences } from "./filesystem.ts";
+import {
+  canonicalPath,
+  readFilesystemPreferences,
+  resolveFilesystemProject,
+} from "./filesystem.ts";
 import type { AxonSafehousePolicy } from "./policy.ts";
 
 const configurationSchema = z.strictObject({
@@ -53,6 +57,8 @@ export function createAxonSafehouseConfigurationRelay(
   /** The invocation's compiled boundary; saves must never validate against a newer policy. */
   authorize: () => Promise<AxonSafehousePolicy>,
   prepareRestart?: (session: AxonSafehouseResumeSession) => () => void,
+  /** The startup policy, shown in the editor without another backend request. */
+  displayPolicy?: AxonSafehousePolicy,
 ) {
   const shutdown = new AbortController();
   const access = createFilesystemAccessRelay(paths, cwd, authorize);
@@ -71,7 +77,7 @@ export function createAxonSafehouseConfigurationRelay(
       ) {
         try {
           const preferences = await readFilesystemPreferences(paths, cwd);
-          return reply({ project: cwd, ...preferences });
+          return reply({ project: await resolveFilesystemProject(paths, cwd), ...preferences });
         } catch {
           return reply({ error: "Current Axon Safehouse settings are unavailable" }, 503);
         }
@@ -117,6 +123,7 @@ export function createAxonSafehouseConfigurationRelay(
         const saved = await runAxonSafehouseMenu(paths, cwd, prompts, {
           signal,
           authorize,
+          ...(displayPolicy ? { displayPolicy } : {}),
           beforeSave,
         });
         return reply({ opened: true, saved });

@@ -1,10 +1,6 @@
 import { confirm, isCancel } from "@clack/prompts";
 import { Command, CommanderError } from "commander";
-import {
-  canonicalPath,
-  isBlockedProjectDirectory,
-  readFilesystemPreferences,
-} from "../axon-safehouse/filesystem.ts";
+import { canonicalPath, readFilesystemPreferences } from "../axon-safehouse/filesystem.ts";
 import { BUILD_INFO } from "../build-info.ts";
 import { currentPiInvocationEnvironment } from "../harnesses/pi/setup/packages/invocation.ts";
 import { resolveHarnessRegistration } from "../harnesses/registry.ts";
@@ -12,7 +8,6 @@ import { LauncherError } from "../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../launcher/exit-status.ts";
 import { PRODUCT_IDENTITY } from "../product/identity.ts";
 import { resolveAxonPaths } from "../product/paths.ts";
-import { resolveProjectAxonPaths } from "../product/project-paths.ts";
 import {
   describeReleaseChannel,
   isReleaseChannel,
@@ -36,13 +31,6 @@ import { printPaths } from "./commands/paths.ts";
 import { runSessions, runSessionsInteractive } from "./commands/sessions.ts";
 import { runSetup, type SetupOptions } from "./commands/setup.ts";
 import { runUninstall, type UninstallOptions } from "./commands/uninstall.ts";
-
-async function resolveCurrentProjectPaths(environment: NodeJS.ProcessEnv = process.env) {
-  const paths = resolveAxonPaths(environment);
-  return (await isBlockedProjectDirectory(paths, process.cwd()))
-    ? paths
-    : resolveProjectAxonPaths(paths, process.cwd());
-}
 
 function setExitStatus(status: number): void {
   if (status !== 0) {
@@ -76,7 +64,7 @@ function createLauncherProgram(): Command {
     .command("paths")
     .description("show managed Axon paths")
     .action(async () => {
-      printPaths(await resolveCurrentProjectPaths());
+      printPaths(resolveAxonPaths());
     });
 
   const configureSafehouse = (): never => {
@@ -191,7 +179,7 @@ function createLauncherProgram(): Command {
         {
           cwd: process.cwd(),
           environment,
-          paths: await resolveCurrentProjectPaths(environment),
+          paths: resolveAxonPaths(environment),
         },
         harness,
       );
@@ -245,7 +233,7 @@ function createLauncherProgram(): Command {
         }
         const accepted = await confirm({
           message:
-            "Return to stable? This may downgrade Axon. Stable settings are preserved separately from beta.",
+            "Return to stable? This may downgrade Axon. Stable settings are preserved separately from beta; chats are shared.",
         });
         if (isCancel(accepted) || !accepted) return;
       }
@@ -312,7 +300,7 @@ function createLauncherProgram(): Command {
 
   program.addHelpText(
     "after",
-    `\nHarnesses:\n  ${PRODUCT_IDENTITY.command} pi [pi arguments...]\n  ${PRODUCT_IDENTITY.command} --no-safehouse [pi arguments...]\n  ${PRODUCT_IDENTITY.command} pi --no-safehouse [pi arguments...]\n\nSafehouse is enabled by default. Disable it for an invocation with the leading --no-safehouse flag, or set AXON_DISABLE_SAFEHOUSE=1 (also accepts true or yes). Administrators can set AXON_SAFEHOUSE.ENABLED=false in backend config.\n\nExcept for a leading --no-safehouse, everything after a harness ID is passed to that harness without launcher parsing.`,
+    `\nHarnesses:\n  ${PRODUCT_IDENTITY.command} pi [pi arguments...]\n  ${PRODUCT_IDENTITY.command} --no-safehouse [pi arguments...]\n  ${PRODUCT_IDENTITY.command} pi --no-safehouse [pi arguments...]\n\nSafehouse is enabled by default. When the backend allows local opt-out (AXON_SAFEHOUSE.ALLOW_LOCAL_OPT_OUT=true), disable it for an invocation with the leading --no-safehouse flag, or set AXON_DISABLE_SAFEHOUSE=1 (also accepts true or yes); otherwise both are ignored. Administrators can set AXON_SAFEHOUSE.ENABLED=false in backend config to disable it for everyone.\n\nExcept for a leading --no-safehouse, everything after a harness ID is passed to that harness without launcher parsing.`,
   );
 
   return program;

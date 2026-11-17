@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  createFilesystemAccessRequest,
+  runFilesystemAccessPrompt,
+} from "../src/axon-safehouse/access-requests.ts";
+import type { AxonSafehousePolicy } from "../src/axon-safehouse/contracts.ts";
+import {
+  readFilesystemPreferences,
+  saveFilesystemPreferences,
+} from "../src/axon-safehouse/filesystem.ts";
+import type { AxonSafehouseMenuUI } from "../src/cli/commands/axon-safehouse.ts";
+import { resolveAxonPaths } from "../src/product/paths.ts";
+
+const policy: AxonSafehousePolicy = {
+  schemaVersion: 1,
+  required: true,
+  engine: "safehouse",
+  policyId: "test",
+  allowAdditionalReadPaths: true,
+  allowAdditionalWritePaths: true,
+  protectedPaths: [],
+  readPaths: [],
+  writePaths: [],
+};
+
+let root: string;
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "axon-access-prompt-")));
+});
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+test("asks once, in plain language, and keeps the path blocked on No", async () => {
+  const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+  const project = join(root, "project");
+  const outside = join(root, "shared");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await mkdir(outside, { recursive: true });
+  const file = join(outside, "notes.txt");
+  await writeFile(file, "x");
+
+  const id = await createFilesystemAccessRequest({
+    paths,
+    project,
+    cwd: project,
+    tool: "read",
+    input: { path: file },
+    diagnostic: `EACCES: permission denied, open '${file}'`,
+    authorize: async () => policy,
+  });
+  if (!id) throw new Error("expected a reviewable access request");
+
+  const shown: string[] = [];
+  const offered: string[] = [];
+  const ui = {
+    intro: (message?: string) => shown.push(message ?? ""),
+    note: (message?: string, title?: string) => shown.push(`${title}\n${message}`),
+    outro: (message?: string) => shown.push(message ?? ""),
+    select: async (settings: { message: string; options: { label?: string }[] }) => {
+      shown.push(settings.message);
+      offered.push(...settings.options.map((option) => option.label ?? ""));
+      return "no";
+    },
+  } as unknown as AxonSafehouseMenuUI;
+
+  const granted = await runFilesystemAccessPrompt(paths, project, id, ui, {
+    signal: new AbortController().signal,
+    authorize: async () => policy,
+    liveGrant: true,
+  });
+
+  expect(granted).toEqual({ saved: false });
+  const text = shown.join("\n");
+  expect(text).toContain("The agent tried to read a file:");
+  expect(text).toContain(file);
+  expect(text).toContain("Saved for this project. Remove it anytime with /safehouse.");
+  expect(text).toContain("Allow it?");
+  expect(text).toContain("Kept blocked. Nothing changed.");
+  // Live grants continue in place, so the restart note and the old repeated question are gone.
+  expect(text).not.toContain("restarts");
+  expect(text).not.toContain("Safehouse policy?");
+  expect(offered).toEqual(["No, keep it blocked", "Allow read-only", "Allow read and write"]);
+});
+
+test("never prompts for a scope the project can already write (bare `ls ..` entries)", async () => {
+  const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+  const project = join(root, "project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  // `ls -la ..` reports sibling names without the `..`, so they resolve inside the project.
+  const id = await createFilesystemAccessRequest({
+    paths,
+    project,
+    cwd: project,
+    tool: "shell",
+    input: { command: "ls -la .." },
+    diagnostic: [
+      "ls: 1mg_web: Operation not permitted",
+      "ls: fts_read: Operation not permitted",
+    ].join("\n"),
+    authorize: async () => policy,
+  });
+  expect(id).toBeUndefined();
+});
+
+test("offers only access that expands a read-only project, never a downgrade", async () => {
+  const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+  const project = join(root, "project");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await writeFile(join(project, "notes.txt"), "x");
+  const original = await readFilesystemPreferences(paths, project);
+  await saveFilesystemPreferences(
+    paths,
+    project,
+    { ...original, projectMode: "read-only" },
+    original,
+    policy,
+  );
+
+  const id = await createFilesystemAccessRequest({
+    paths,
+    project,
+    cwd: project,
+    tool: "write",
+    input: { path: join(project, "notes.txt") },
+    diagnostic: `EPERM: operation not permitted, open '${join(project, "notes.txt")}'`,
+    authorize: async () => policy,
+  });
+  if (!id) throw new Error("expected a reviewable access request");
+  const offered: string[] = [];
+  const ui = {
+    intro: () => {},
+    note: () => {},
+    outro: () => {},
+    select: async (settings: { options: { label?: string }[] }) => {
+      offered.push(...settings.options.map((option) => option.label ?? ""));
+      return "no";
+    },
+  } as unknown as AxonSafehouseMenuUI;
+  await runFilesystemAccessPrompt(paths, project, id, ui, {
+    signal: new AbortController().signal,
+    authorize: async () => policy,
+    liveGrant: true,
+  });
+  expect(offered).toEqual(["No, keep it blocked", "Allow read and write"]);
+});
+
+test("one review covers every blocked path in a command, and tells the model exactly what changed", async () => {
+  const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+  const workspace = join(root, "1mg");
+  const project = join(workspace, "deputydev-cli");
+  await mkdir(join(project, ".git"), { recursive: true });
+  const siblings = [
+    "deputydev-auth",
+    "deputydev-binary",
+    "deputydev-core",
+    "deputydev-extension-backend",
+    "deputydev-quality-core",
+    "deputydev-ui",
+    "deputydev-vcs-review",
+    "deputydev-vcs-review-1",
+    "deputydev-vscode-extension",
+  ].map((name) => join(workspace, name));
+  for (const sibling of siblings) await mkdir(sibling);
+
+  const id = await createFilesystemAccessRequest({
+    paths,
+    project,
+    cwd: project,
+    tool: "shell",
+    input: { command: "ls -ld ../deputydev-*" },
+    diagnostic: siblings.map((path) => `ls: ${path}: Operation not permitted`).join("\n"),
+    authorize: async () => policy,
+  });
+  if (!id) throw new Error("expected a reviewable access request");
+
+  const shown: string[] = [];
+  const offered: string[] = [];
+  const ui = {
+    intro: () => {},
+    note: (message?: string) => shown.push(message ?? ""),
+    outro: (message?: string) => shown.push(message ?? ""),
+    select: async (settings: { message: string; options: { label?: string }[] }) => {
+      shown.push(settings.message);
+      offered.push(...settings.options.map((option) => option.label ?? ""));
+      return "allow-read";
+    },
+  } as unknown as AxonSafehouseMenuUI;
+  const decision = await runFilesystemAccessPrompt(paths, project, id, ui, {
+    signal: new AbortController().signal,
+    authorize: async () => policy,
+    liveGrant: true,
+  });
+
+  const text = shown.join("\n");
+  expect(text).toContain("blocked from 9 paths");
+  expect(text).toContain("+1 more");
+  expect(text).toContain("Allow them?");
+  expect(text).toContain("Allowed 9 paths.");
+  expect(offered).toEqual([
+    "No, keep them blocked",
+    "Allow read-only for all 9",
+    "Allow read and write for all 9",
+  ]);
+  // Every folder is saved by the single approval, not just the first one in the error.
+  const saved = await readFilesystemPreferences(paths, project);
+  expect([...saved.readPaths].sort()).toEqual([...siblings].sort());
+  expect(decision.saved).toBe(true);
+  expect(decision.summary).toContain("allowed read-only for");
+  expect(decision.summary).toContain("(saved for this project)");
+  expect(decision.summary).not.toContain("still blocked");
+});

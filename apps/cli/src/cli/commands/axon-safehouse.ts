@@ -1,6 +1,7 @@
 import * as prompts from "@clack/prompts";
 import colors from "picocolors";
 import {
+  canonicalPath,
   editFilesystemPreferences,
   type FilesystemOperation,
   type FilesystemPreferences,
@@ -10,6 +11,7 @@ import {
 } from "../../axon-safehouse/filesystem.ts";
 import { blockedHostsSchema } from "../../axon-safehouse/network.ts";
 import { type AxonSafehousePolicy, authorizeAxonSafehouse } from "../../axon-safehouse/policy.ts";
+import { recordSafehouseSettingsChanges } from "../../axon-safehouse/telemetry.ts";
 import { currentPiInvocationEnvironment } from "../../harnesses/pi/setup/packages/invocation.ts";
 import { LauncherError } from "../../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../../launcher/exit-status.ts";
@@ -51,12 +53,22 @@ function formatFilesystemAccess(access: string | undefined): string {
 export function formatFilesystemPermissions(
   project: string,
   preferences: FilesystemPreferences,
+  policy?: Pick<AxonSafehousePolicy, "readPaths" | "writePaths">,
 ): string {
   const lines = [
     `${colors.bold("Project")}      ${colors.cyan(formatHomePath(project))} (${formatFilesystemAccess(preferences.projectMode)})`,
     colors.dim("Required runtime access is not listed."),
     "",
   ];
+  if (policy && (policy.readPaths.length > 0 || policy.writePaths.length > 0)) {
+    lines.push(
+      colors.bold(colors.cyan("Managed by your administrator")),
+      ...policy.readPaths.map((path) => `  ${colors.green(path)} ${colors.dim("(read-only)")}`),
+      ...policy.writePaths.map((path) => `  ${colors.yellow(path)} ${colors.dim("(read/write)")}`),
+      colors.dim("  Your blocked directories/files still apply to these grants."),
+      "",
+    );
+  }
   for (const [label, entries, color] of [
     ["Additional read-only directories/files", preferences.readPaths, colors.green],
     ["Additional read/write directories/files", preferences.writePaths, colors.yellow],
@@ -70,17 +82,21 @@ export function formatFilesystemPermissions(
       "",
     );
   }
+  // The blocklist and its proxy caveats only matter once a host is configured.
+  if (preferences.blockedHosts.length) {
+    lines.push(
+      colors.bold(colors.cyan("Network host blocklist (HTTP/HTTPS, best-effort)")),
+      ...preferences.blockedHosts.map((host) => `  ${colors.red(host)}`),
+      colors.dim(
+        "Domains include subdomains. Only clients using the HTTP/HTTPS proxy are filtered.",
+      ),
+      colors.dim(
+        "Direct sockets, SSH, UDP and clients ignoring proxy settings can bypass this list.",
+      ),
+      "",
+    );
+  }
   lines.push(
-    colors.bold(colors.cyan("Network host blocklist (HTTP/HTTPS, best-effort)")),
-    ...(preferences.blockedHosts.length
-      ? preferences.blockedHosts.map((host) => `  ${colors.red(host)}`)
-      : [colors.dim("  (none — all networking allowed)")]),
-    colors.dim("Domains include subdomains. Only clients using the HTTP/HTTPS proxy are filtered."),
-    colors.dim(
-      "Direct sockets, SSH, UDP and clients ignoring proxy settings can bypass this list.",
-    ),
-    colors.dim("Local and remote Git have no separate restrictions; filesystem rules still apply."),
-    "",
     colors.bold(colors.cyan("Rules and safeguards")),
     colors.dim("Read-only: The agent can read files, but cannot change them."),
     colors.dim("Read/write: The agent can read, edit, create and delete files."),
@@ -89,7 +105,6 @@ export function formatFilesystemPermissions(
       "Read-only rules override write grants; blocked/protected directories/files are excluded.",
     ),
     colors.dim("DeputyDev data, cloud credentials and Keychain are protected."),
-    colors.dim("Git uses your normal configuration, credential helpers, SSH keys and SSH agent."),
     "",
     colors.bold(colors.cyan("Notes")),
     colors.dim(
@@ -147,6 +162,8 @@ export async function runAxonSafehouseMenu(
     /** Only the parent-owned RPC transport may provide a nonterminal UI. */
     readonly requireTerminal?: boolean;
     readonly authorize?: () => Promise<AxonSafehousePolicy>;
+    /** Already-fetched startup policy, shown as administrator grants; never used to save. */
+    readonly displayPolicy?: Pick<AxonSafehousePolicy, "readPaths" | "writePaths">;
     readonly beforeSave?: () => Promise<void>;
   } = {},
 ): Promise<boolean> {
@@ -168,16 +185,29 @@ export async function runAxonSafehouseMenu(
     );
   }
   const project = await validateFilesystemProject(paths, cwd);
+  // The project can be the enclosing Git checkout; typed relative paths still mean
+  // "relative to where I launched", so a block on .env lands on the intended file.
+  const launchDirectory = await canonicalPath(cwd);
   const original = await readFilesystemPreferences(paths, project);
   let draft = structuredClone(original);
   const changed = () => JSON.stringify(draft) !== JSON.stringify(original);
+  // Telemetry: unsaved edits that were abandoned, by kind of change.
+  const discarded = () => {
+    if (changed())
+      recordSafehouseSettingsChanges(original, draft, "menu", "cancelled", "discarded");
+  };
+  let saving = false;
   function cancelled(value: unknown): value is symbol {
     if (!prompts.isCancel(value)) return false;
+    discarded();
     ui.cancel("Safehouse editor cancelled. No changes saved.");
     return true;
   }
   ui.intro("Axon Safehouse · settings");
-  ui.note(formatFilesystemPermissions(project, original), "Current Safehouse settings");
+  ui.note(
+    formatFilesystemPermissions(project, original, options.displayPolicy),
+    "Current Safehouse settings",
+  );
   while (!signal?.aborted) {
     const action = await ui.select<MenuAction>({
       ...cancellation,
@@ -259,12 +289,19 @@ export async function runAxonSafehouseMenu(
           if (entry === "back") break;
           const selected = await ui.text({
             ...cancellation,
-            message: "Enter a directory/file (leave empty to go back)",
+            message: `Enter a directory/file, relative to ${formatHomePath(launchDirectory)} (leave empty to go back)`,
             placeholder: "~/projects/another-repository",
           });
           if (cancelled(selected)) return false;
           if (!selected.trim()) continue;
-          draft = await editFilesystemPreferences(paths, project, draft, action, selected);
+          const resolved = await canonicalPath(selected, launchDirectory);
+          draft = await editFilesystemPreferences(paths, project, draft, action, resolved);
+          ui.note(
+            `${formatHomePath(resolved)}: ${formatFilesystemAccess(
+              action === "deny" ? "blocked" : action === "allow-read" ? "read-only" : "read/write",
+            )}`,
+            "Rule added (unsaved)",
+          );
         }
       } else if (action === "manage") {
         const entries = [
@@ -359,6 +396,7 @@ export async function runAxonSafehouseMenu(
           });
           if (cancelled(discard)) return false;
           if (discard === "back") continue;
+          discarded();
         }
         ui.outro("No changes saved.");
         return false;
@@ -387,13 +425,20 @@ export async function runAxonSafehouseMenu(
         signal?.throwIfAborted();
         await options.beforeSave?.();
         signal?.throwIfAborted();
+        saving = true;
         await saveFilesystemPreferences(paths, project, draft, original, currentPolicy);
+        saving = false;
+        recordSafehouseSettingsChanges(original, draft, "menu", "success");
         ui.outro(
           "Axon Safehouse permissions saved locally for this project. Restarting Pi to resume your chat safely.",
         );
         return true;
       }
     } catch (error) {
+      if (saving) {
+        saving = false;
+        recordSafehouseSettingsChanges(original, draft, "menu", "failed", "unavailable");
+      }
       ui.note(errorMessage(error), "No changes saved");
     }
   }

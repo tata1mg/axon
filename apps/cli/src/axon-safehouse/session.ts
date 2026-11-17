@@ -11,6 +11,7 @@ import type {
 } from "../launcher/contracts.ts";
 import { isTrue } from "../launcher/debug-preview.ts";
 import { createHarnessEnvironment } from "../launcher/environment.ts";
+import { setProductTelemetrySafehouse } from "../telemetry/client.ts";
 import { filesystemPreferencesRevision, watchFilesystemPreferences } from "./filesystem.ts";
 import { createAxonSafehouseLaunchSpec, createAxonSafehouseResources } from "./launch.ts";
 import {
@@ -19,6 +20,12 @@ import {
   authorizeAxonSafehouse,
   axonSafehouseFailure,
 } from "./policy.ts";
+import {
+  measureSafehouseAuthorization,
+  recordSafehouseEvent,
+  recordSafehousePolicySeen,
+  safehouseFailureReason,
+} from "./telemetry.ts";
 
 async function readCommandOutput(
   stream: ReadableStream<Uint8Array> | undefined,
@@ -64,22 +71,54 @@ export async function createAxonSafehouseSession(
   context: LaunchContext,
   suppliedAuthorization?: AxonSafehouseAuthorization,
 ): Promise<AxonSafehouseSession> {
-  const locallyDisabled =
-    context.safehouseDisabled === true || isTrue(context.environment["AXON_DISABLE_SAFEHOUSE"]);
-  // Explicit local opt-outs must not depend on a Safehouse policy service or runtime.
-  const authorization = locallyDisabled
-    ? undefined
-    : (suppliedAuthorization ?? (await authorizeAxonSafehouse(context.paths)));
-  const disabled = locallyDisabled || authorization?.policy.required === false;
-  if (!disabled) assertAxonSafehouseSupported();
-  const resources = disabled
-    ? undefined
-    : await createAxonSafehouseResources(context.paths, context.environment);
+  const optOutSource: "flag" | "env" | undefined =
+    context.safehouseOptOutRequested === true
+      ? "flag"
+      : isTrue(context.environment["AXON_DISABLE_SAFEHOUSE"])
+        ? "env"
+        : undefined;
+  // A local opt-out is only a request: the backend policy is always fetched and decides it.
+  const authorization =
+    suppliedAuthorization ??
+    (await measureSafehouseAuthorization(() => authorizeAxonSafehouse(context.paths)));
+  const { policy } = authorization;
+  // Best effort and self-contained (it swallows its own errors): never delay the launch on it.
+  void recordSafehousePolicySeen(context.paths, policy);
+  const policyVersion = { policyVersion: policy.policyId };
+  let disabled = false;
+  if (!policy.required) {
+    disabled = true;
+    recordSafehouseEvent("opt_out", "skipped", { reason: "policy_disabled", ...policyVersion });
+  } else if (optOutSource && policy.allowLocalOptOut === true) {
+    disabled = true;
+    recordSafehouseEvent("opt_out", "skipped", { reason: optOutSource, ...policyVersion });
+  } else if (optOutSource) {
+    recordSafehouseEvent("opt_out", "blocked", { reason: "policy_disallows", ...policyVersion });
+    console.error(
+      `axon: warning: ${optOutSource === "flag" ? "--no-safehouse" : "AXON_DISABLE_SAFEHOUSE"} is ignored: your administrator does not allow disabling Safehouse locally.`,
+    );
+  }
+  setProductTelemetrySafehouse(disabled ? "disabled" : "enabled");
+  let resources: Awaited<ReturnType<typeof createAxonSafehouseResources>> | undefined;
+  if (!disabled) {
+    const startedAt = Date.now();
+    try {
+      assertAxonSafehouseSupported();
+      resources = await createAxonSafehouseResources(context.paths, context.environment);
+      recordSafehouseEvent("prepare", "success", { durationMs: Date.now() - startedAt });
+    } catch (error) {
+      recordSafehouseEvent("prepare", "failed", {
+        reason: safehouseFailureReason(error),
+        durationMs: Date.now() - startedAt,
+      });
+      throw error;
+    }
+  }
   if (disabled)
     console.error(
       "axon: warning: Safehouse is disabled for this invocation; sandbox filesystem and network protections are not applied.",
     );
-  const profiles = new Map<string, Promise<LaunchSpec>>();
+  const profiles = new Map<string, ReturnType<typeof createAxonSafehouseLaunchSpec>>();
   const activeCommands = new Set<() => void>();
   const activeOperations = new Set<() => void>();
   const stopWatching = resources
@@ -107,6 +146,10 @@ export async function createAxonSafehouseSession(
       try {
         const verified = await pending;
         if (!isDeepStrictEqual(verified.policy, authorization.policy)) {
+          recordSafehouseEvent("policy", "blocked", {
+            reason: "restart_required",
+            policyVersion: verified.policy.policyId,
+          });
           throw axonSafehouseFailure(
             "Axon Safehouse policy changed after login; restart the agent for fresh authorization",
           );
@@ -139,6 +182,7 @@ export async function createAxonSafehouseSession(
   return {
     disabled,
     dispose,
+    ...(disabled ? {} : { startupPolicy: policy }),
     async configurationPolicy() {
       assertActive();
       if (disabled || !authorization)
@@ -151,10 +195,15 @@ export async function createAxonSafehouseSession(
       assertActive();
       // A settings change cannot silently replace backend filesystem limits.
       // Changed backend boundaries require a new Axon invocation, not just a new Pi child.
-      if (!isDeepStrictEqual(verified.policy, authorization.policy))
+      if (!isDeepStrictEqual(verified.policy, authorization.policy)) {
+        recordSafehouseEvent("policy", "blocked", {
+          reason: "restart_required",
+          policyVersion: verified.policy.policyId,
+        });
         throw axonSafehouseFailure(
           "Backend Axon Safehouse policy changed; restart the agent before editing permissions",
         );
+      }
       if ((await loadEncryptedSession(context.paths)) !== verified.session)
         throw axonSafehouseFailure(
           "Axon identity changed while validating Axon Safehouse permissions",
@@ -310,7 +359,8 @@ export async function createAxonSafehouseSession(
           specification.executable,
           ...specification.arguments,
         ];
-        commandEnvironment = wrapped.environment;
+        // Cache the profile, not a previous command's registry selection or credentials.
+        commandEnvironment = wrapped.createEnvironment(specification.environment);
       }
       const child = Bun.spawn(commandVector, {
         cwd: command.cwd,

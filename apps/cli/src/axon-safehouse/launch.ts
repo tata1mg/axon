@@ -1,7 +1,10 @@
+import { X509Certificate } from "node:crypto";
 import { rmSync } from "node:fs";
+// writeFile stays: sandbox profiles and CA bundles need exclusive create ("wx") and mode 0o400.
 import { lstat, mkdtemp, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse } from "node:path";
+import { rootCertificates } from "node:tls";
 
 import { readCertificates } from "../launcher/certificates.ts";
 import type { LaunchSpec } from "../launcher/contracts.ts";
@@ -27,7 +30,7 @@ import { installedPackagePaths, PACKAGE_WRITE_FILTERS, type PackageScanCache } f
 import { type AxonSafehouseAuthorization, axonSafehouseFailure } from "./policy.ts";
 import { restrictFilesystemGrants, restrictSafehouseBaseline } from "./profile.ts";
 import { ensureSafehouseRuntime, generateSafehousePolicy } from "./runtime.ts";
-import { projectSessionDirectory } from "./session-paths.ts";
+import { recordSafehouseEvent } from "./telemetry.ts";
 
 const SYSTEM_READ_PATHS = [
   "/usr",
@@ -89,6 +92,14 @@ function ancestorRules(
   }
 }
 
+/** Canonical backend grants; the backend validates too, but never trust a grant of "/" or home. */
+async function policyGrantPaths(entries: readonly string[], home: string): Promise<string[]> {
+  const grants = await Promise.all(entries.map((entry) => canonicalPath(entry)));
+  if (grants.some((path) => path === parse(path).root || isWithin(path, home)))
+    throw axonSafehouseFailure("Backend policy grants the filesystem root or home directory");
+  return [...new Set(grants)];
+}
+
 async function readGrant(path: string): Promise<string[]> {
   const canonical = await canonicalPath(path);
   return [...ancestorRules(canonical), pathRule("allow file-read*", canonical)];
@@ -133,6 +144,11 @@ export interface AxonSafehouseResources {
   dispose(): void;
 }
 
+export interface AxonSafehouseLaunchSpec extends LaunchSpec {
+  /** Reapply the same sandbox filtering to each command's current environment. */
+  createEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+}
+
 interface AxonSafehouseLaunchOptions {
   readonly purpose?: "session" | "probe" | "provision" | "administration" | "operation";
   readonly project?: string;
@@ -140,6 +156,36 @@ interface AxonSafehouseLaunchOptions {
   readonly runtimeReadPaths?: readonly string[];
   readonly catalogOnly?: boolean;
   readonly resources?: AxonSafehouseResources;
+}
+
+// Every CA variable a sandboxed client may read. Git ignores the OpenSSL/curl
+// variables and honours only GIT_SSL_CAINFO (which also overrides http.sslCAInfo),
+// so without it a user's ~/.gitconfig CA path outside the sandbox breaks git clones.
+const SANDBOX_CA_VARIABLES = [
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "CURL_CA_BUNDLE",
+  "REQUESTS_CA_BUNDLE",
+  "GIT_SSL_CAINFO",
+] as const;
+
+/**
+ * Copy the configured company CAs into the sandbox and point every client at the copy.
+ * Public roots are included because several of these variables replace, rather than
+ * extend, the client's default trust store.
+ */
+export async function createSandboxCertificateEnvironment(
+  environment: NodeJS.ProcessEnv,
+  temporary: string,
+): Promise<NodeJS.ProcessEnv> {
+  const configuredCertificates = environment["NODE_EXTRA_CA_CERTS"];
+  if (!configuredCertificates) return {};
+  const certificates = await readCertificates(configuredCertificates);
+  const publicRoots = rootCertificates.map((cert) => new X509Certificate(cert).toString().trim());
+  const certificatePath = join(temporary, "ca-certificates.pem");
+  const pem = `${[...new Set([...publicRoots, ...certificates])].join("\n")}\n`;
+  await writeFile(certificatePath, pem, { mode: 0o400, flag: "wx" });
+  return Object.fromEntries(SANDBOX_CA_VARIABLES.map((name) => [name, certificatePath]));
 }
 
 /** Verify/download once and share the immutable baseline across an Axon invocation. */
@@ -158,20 +204,10 @@ export async function createAxonSafehouseResources(
     const baseline = restrictSafehouseBaseline(
       await generateSafehousePolicy(runtime, await canonicalPath(homedir()), runDirectory),
     );
-    const certificateEnvironment: NodeJS.ProcessEnv = {};
-    const configuredCertificates = environment["NODE_EXTRA_CA_CERTS"];
-    if (configuredCertificates) {
-      const certificates = await readCertificates(configuredCertificates);
-      const certificatePath = join(temporary, "ca-certificates.pem");
-      await writeFile(certificatePath, `${certificates.join("\n")}\n`, { mode: 0o400, flag: "wx" });
-      for (const name of [
-        "NODE_EXTRA_CA_CERTS",
-        "SSL_CERT_FILE",
-        "CURL_CA_BUNDLE",
-        "REQUESTS_CA_BUNDLE",
-      ])
-        certificateEnvironment[name] = certificatePath;
-    }
+    const certificateEnvironment = await createSandboxCertificateEnvironment(
+      environment,
+      temporary,
+    );
     let disposed = false;
     return {
       baseline,
@@ -204,7 +240,7 @@ export async function createAxonSafehouseLaunchSpec(
   paths: AxonPaths,
   authorization: AxonSafehouseAuthorization,
   options: AxonSafehouseLaunchOptions = {},
-): Promise<LaunchSpec> {
+): Promise<AxonSafehouseLaunchSpec> {
   const { policy } = authorization;
   const purpose = options.purpose ?? "session";
   const brokeredSession =
@@ -233,6 +269,11 @@ export async function createAxonSafehouseLaunchSpec(
     : purpose === "session" || purpose === "operation" || purpose === "administration"
       ? await validateFilesystemProject(paths, options.project ?? specification.cwd)
       : await canonicalPath(specification.cwd);
+  // Pi keys project-local .pi and its session directory by the launch directory,
+  // which may be a subdirectory of the granted Git checkout.
+  const launchDirectory = isolatedDirectory
+    ? project
+    : await canonicalPath(options.project ?? specification.cwd);
   const home = await canonicalPath(homedir());
   // Provisioning never inherits user project grants or grants access to project contents.
   const preferences: FilesystemPreferences = projectAccess
@@ -288,6 +329,8 @@ export async function createAxonSafehouseLaunchSpec(
   const piRoot = await canonicalPath(paths.pi);
   const runtimeRoot = await canonicalPath(paths.piRuntime);
   const provisionTargets = new Set([
+    // Pi's fd downloader shares helpers across projects within the release channel.
+    await canonicalPath(join(dirname(paths.piRuntime), "pi", "bin")),
     join(piRoot, "npm"),
     join(piRoot, "git"),
     join(piRoot, "settings.json"),
@@ -295,7 +338,7 @@ export async function createAxonSafehouseLaunchSpec(
   ]);
   if (purpose === "administration" && !globalAdministration) {
     for (const entry of ["npm", "git", "settings.json", "settings.json.lock"])
-      provisionTargets.add(await canonicalPath(join(project, ".pi", entry)));
+      provisionTargets.add(await canonicalPath(join(launchDirectory, ".pi", entry)));
   }
   for (const path of writePaths) {
     if (
@@ -350,6 +393,15 @@ export async function createAxonSafehouseLaunchSpec(
       // in sessions, workers, probes and package setup alike.
       "(allow network*)",
       "(allow system-socket)",
+      // Apple ships ps/top as setuid binaries, which Seatbelt cannot execute while
+      // inheriting a sandbox. Only these SIP-protected diagnostics may run outside
+      // it (with normal host argv/environment visibility); never shells or sudo.
+      '(allow process-exec (literal "/bin/ps") (literal "/usr/bin/top") (with no-sandbox))',
+      // Process lookup (for example pgrep) needs sysmond and host PID metadata.
+      // As with ps, this exposes argv/environment, not just process names. Keep
+      // upstream restrictions on host signals and debugger task ports intact.
+      '(allow mach-lookup (global-name "com.apple.sysmond"))',
+      "(allow process-info-pidinfo)",
       "(deny lsopen)",
     ];
     if (purpose === "session" && !catalogOnly) {
@@ -430,8 +482,7 @@ export async function createAxonSafehouseLaunchSpec(
     // Every launch purpose can read/write the entire managed home, including
     // shared helpers, project Pi state, atomic-write siblings and runtime packages.
     const writableDirectories = [axonHome, temporary, ...SYSTEM_WRITE_PATHS, tmpdir()];
-    if (purpose === "session" && !catalogOnly)
-      await privateDirectory(projectSessionDirectory(paths, project));
+    if (purpose === "session" && !catalogOnly) await privateDirectory(paths.piSessions);
     for (const path of new Set(
       await Promise.all(writableDirectories.map((path) => canonicalPath(path))),
     )) {
@@ -454,9 +505,15 @@ export async function createAxonSafehouseLaunchSpec(
     // Shared agent configuration and user tools are session defaults, not
     // provisioning grants. Explicit denials and brokered write restrictions still win.
     const userWritePaths = projectAccess ? USER_WRITE_PATHS.map((path) => join(home, path)) : [];
+    // Backend grants share that scope and downgrade; they never revoke other access.
+    const policyReadPaths = projectAccess ? await policyGrantPaths(policy.readPaths, home) : [];
+    const policyWritePaths = projectAccess ? await policyGrantPaths(policy.writePaths, home) : [];
     for (const [entries, operation] of [
-      [preferences.readPaths, "allow file-read*"],
-      [[...userWritePaths, ...preferences.writePaths], "allow file-read* file-write*"],
+      [[...policyReadPaths, ...preferences.readPaths], "allow file-read*"],
+      [
+        [...userWritePaths, ...policyWritePaths, ...preferences.writePaths],
+        "allow file-read* file-write*",
+      ],
     ] as const) {
       for (const entry of entries) {
         const path = await canonicalPath(entry);
@@ -470,7 +527,15 @@ export async function createAxonSafehouseLaunchSpec(
       }
     }
     const repositories = projectAccess
-      ? [project, ...preferences.readPaths, ...preferences.writePaths]
+      ? [
+          ...new Set([
+            project,
+            ...policyReadPaths,
+            ...policyWritePaths,
+            ...preferences.readPaths,
+            ...preferences.writePaths,
+          ]),
+        ]
       : [];
     const metadataEntries = (
       await Promise.all(
@@ -479,7 +544,7 @@ export async function createAxonSafehouseLaunchSpec(
             const writable =
               path === project
                 ? preferences.projectMode === "read-write"
-                : preferences.writePaths.includes(path);
+                : policyWritePaths.includes(path) || preferences.writePaths.includes(path);
             return (await stat(path)).isDirectory()
               ? (await gitMetadata(path)).map((metadataPath) => ({ path: metadataPath, writable }))
               : [];
@@ -564,7 +629,7 @@ export async function createAxonSafehouseLaunchSpec(
     ]);
     if (purpose === "administration" && !globalAdministration) {
       // Local installs may create .pi itself, not arbitrary siblings or project files.
-      const localRoot = await canonicalPath(join(project, ".pi"));
+      const localRoot = await canonicalPath(join(launchDirectory, ".pi"));
       provisioningRules.push(
         `(allow file-read-metadata file-write-create (literal ${quoted(localRoot)}))`,
       );
@@ -579,7 +644,9 @@ export async function createAxonSafehouseLaunchSpec(
     const deniedWritePaths = [
       ...deniedReadPaths,
       ...preferences.readPaths,
-      ...(brokeredSession ? [project, ...preferences.writePaths, ...metadata] : []),
+      ...(brokeredSession
+        ? [project, ...policyWritePaths, ...preferences.writePaths, ...metadata]
+        : []),
       ...(projectAccess && preferences.projectMode === "read-only" ? [project] : []),
       ...managedWriteDenials,
       ...metadataWriteDenials,
@@ -626,47 +693,56 @@ export async function createAxonSafehouseLaunchSpec(
       new Response(probe.stderr).text(),
       probe.exited,
     ]);
-    if (probeExit !== 0)
+    if (probeExit !== 0) {
+      // Diagnostics stay in the error; telemetry gets only the fixed reason.
+      recordSafehouseEvent("prepare", "failed", { reason: "probe_failed" });
       throw axonSafehouseFailure(
         "Generated Safehouse policy failed its working-directory startup check",
         new Error(
           `exit=${probeExit}; signal=${probe.signalCode ?? "none"}; ${probeDiagnostics.slice(0, 8192)}`,
         ),
       );
-    const environment = {
-      ...axonSafehouseEnvironment(
-        specification.environment,
-        home,
-        temporary,
-        proxy?.authenticatedUrl,
-        purpose === "session" || purpose === "operation",
-      ),
-      ...resources.certificateEnvironment,
-    };
-    if (purpose === "session") {
-      environment["PI_CODING_AGENT_DIR"] = paths.pi;
-      // Pin discovery to the canonical file granted above, including symlinked installs.
-      if (gitAiBinary) environment["PI_AXON_GIT_AI_BIN"] = gitAiBinary;
     }
-    if (purpose !== "session") {
-      // Setup cannot inherit ambient provider credentials or the main session's relay capability.
-      for (const name of Object.keys(environment)) {
-        if (
-          name.startsWith("LITELLM_") ||
-          name.startsWith("OTEL_") ||
-          (name.startsWith("PI_") && name !== "PI_CODING_AGENT_DIR" && name !== "PI_AXON_SAFEHOUSE")
-        )
-          delete environment[name];
+    const createEnvironment = (source: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+      const environment = {
+        ...axonSafehouseEnvironment(
+          source,
+          home,
+          temporary,
+          proxy?.authenticatedUrl,
+          purpose === "session" || purpose === "operation",
+        ),
+        ...resources.certificateEnvironment,
+      };
+      if (purpose === "session") {
+        environment["PI_CODING_AGENT_DIR"] = paths.pi;
+        // Pin discovery to the canonical file granted above, including symlinked installs.
+        if (gitAiBinary) environment["PI_AXON_GIT_AI_BIN"] = gitAiBinary;
       }
-      environment["PI_SKIP_VERSION_CHECK"] = "1";
-    }
+      if (purpose !== "session") {
+        // Setup cannot inherit ambient provider credentials or the main session's relay capability.
+        for (const name of Object.keys(environment)) {
+          if (
+            name.startsWith("LITELLM_") ||
+            name.startsWith("OTEL_") ||
+            (name.startsWith("PI_") &&
+              name !== "PI_CODING_AGENT_DIR" &&
+              name !== "PI_AXON_SAFEHOUSE")
+          )
+            delete environment[name];
+        }
+        environment["PI_SKIP_VERSION_CHECK"] = "1";
+      }
+      return environment;
+    };
     let disposed = false;
     return Object.freeze({
       ...specification,
       cwd: catalogOnly || globalAdministration ? project : specification.cwd,
       executable: "/usr/bin/sandbox-exec",
       arguments: ["-f", profile, specification.executable, ...specification.arguments],
-      environment,
+      environment: createEnvironment(specification.environment),
+      createEnvironment,
       dispose: () => {
         if (disposed) return;
         disposed = true;
