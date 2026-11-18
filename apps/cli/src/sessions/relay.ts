@@ -53,8 +53,16 @@ export function createBackupRelay(paths: AxonPaths) {
           throw new Error("Invalid session path");
         if (dirname(resolve(capture.source)) !== resolve(root))
           throw new Error("Session is outside managed storage");
-        await assertInside(root, capture.source);
-        if ((await lstat(capture.source)).nlink !== 1) throw new Error("Linked session file");
+        try {
+          await assertInside(root, capture.source);
+          if ((await lstat(capture.source)).nlink !== 1) throw new Error("Linked session file");
+        } catch (error) {
+          // Pi assigns a filename before the first conversation message persists it.
+          // Match capturePiSession's missing-file handling, but still reject unsafe files.
+          if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+            throw error;
+          delete capture.source;
+        }
       }
       if (url.pathname.endsWith("/leaf")) {
         await backups.recordLeaf(capture.source, capture.nativeId, capture.resume);
