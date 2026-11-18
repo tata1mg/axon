@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { loadEncryptedSession } from "../cli/auth/session.ts";
@@ -12,6 +11,7 @@ import type {
 import { isTrue } from "../launcher/debug-preview.ts";
 import { createHarnessEnvironment } from "../launcher/environment.ts";
 import { setProductTelemetrySafehouse } from "../telemetry/client.ts";
+import { createAxonSafehouseHelperEnvironment } from "./environment.ts";
 import { filesystemPreferencesRevision, watchFilesystemPreferences } from "./filesystem.ts";
 import { createAxonSafehouseLaunchSpec, createAxonSafehouseResources } from "./launch.ts";
 import {
@@ -221,14 +221,18 @@ export async function createAxonSafehouseSession(
     },
     async wrap(specification, options) {
       assertActive();
-      if (!resources || !authorization) {
+      // Explicit CLI package administration is user-owned setup, not an agent operation.
+      // Lifecycle scripts and custom package managers need normal user permissions too.
+      if (!resources || !authorization || options?.packageAdministration) {
         return {
           ...specification,
-          // Never advertise sandboxing or route native tools to a disabled operation broker.
-          environment: createHarnessEnvironment(specification.environment, {
-            PI_AXON_SAFEHOUSE: undefined,
-            PI_AXON_SAFEHOUSE_OPERATIONS: undefined,
-          }),
+          // Never advertise sandboxing or expose application credentials to installers.
+          environment: options?.packageAdministration
+            ? createAxonSafehouseHelperEnvironment(specification.environment)
+            : createHarnessEnvironment(specification.environment, {
+                PI_AXON_SAFEHOUSE: undefined,
+                PI_AXON_SAFEHOUSE_OPERATIONS: undefined,
+              }),
           dispose() {
             try {
               specification.dispose?.();
@@ -247,16 +251,6 @@ export async function createAxonSafehouseSession(
           resources,
           ...(context.catalogOnly ? { catalogOnly: true } : {}),
           ...(options?.runtimeReadPaths ? { runtimeReadPaths: options.runtimeReadPaths } : {}),
-          ...(options?.packageAdministration
-            ? {
-                purpose: "administration" as const,
-                writePaths: [context.paths.pi, join(context.cwd, ".pi")].flatMap((root) =>
-                  ["npm", "git", "settings.json", "settings.json.lock"].map((entry) =>
-                    join(root, entry),
-                  ),
-                ),
-              }
-            : {}),
         },
       );
       assertActive();
@@ -306,17 +300,33 @@ export async function createAxonSafehouseSession(
         PI_AXON_SAFEHOUSE: undefined,
         PI_AXON_SAFEHOUSE_OPERATIONS: undefined,
       });
-      if (resources && authorization) {
+      if (options.purpose === "provision") {
+        // Only launcher-owned prerequisite installers use this purpose. Do not route
+        // agent requests here: those always retain their operation sandbox below.
+        commandEnvironment = createAxonSafehouseHelperEnvironment(specification.environment);
+        if (resources) {
+          command = {
+            ...specification,
+            // npm ci needs its staging cwd; other setup must not load project config.
+            cwd: options.writePaths?.includes(specification.cwd)
+              ? specification.cwd
+              : resources.temporary,
+          };
+          commandEnvironment = {
+            ...commandEnvironment,
+            ...resources.certificateEnvironment,
+            TMPDIR: resources.temporary,
+            TMP: resources.temporary,
+            TEMP: resources.temporary,
+          };
+        }
+      } else if (resources && authorization) {
         const writePaths = [...new Set(options.writePaths ?? [])].sort();
         // Probes/package administration never need a project's cwd or its configuration.
         // npm ci alone keeps its explicitly writable staging directory as cwd.
         command = {
           ...specification,
-          cwd:
-            options.purpose === "operation" ||
-            (options.purpose === "provision" && writePaths.includes(specification.cwd))
-              ? specification.cwd
-              : resources.temporary,
+          cwd: options.purpose === "operation" ? specification.cwd : resources.temporary,
         };
         // Concurrent commands share compilation, but operation profiles are scoped to a settings revision.
         const key = JSON.stringify([

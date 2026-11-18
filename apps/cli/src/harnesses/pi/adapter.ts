@@ -173,7 +173,8 @@ export function createPiAdapter(): HarnessAdapter {
                   {
                     executable: context.executable,
                     arguments: [],
-                    environment: context.environment,
+                    // Workers must see the same provisioned fd/rg helpers as Pi.
+                    environment: createPiEnvironment(context.environment, context.paths),
                     cwd: context.cwd,
                   },
                   context.paths,
@@ -280,9 +281,9 @@ export function createPiAdapter(): HarnessAdapter {
           PI_ORG_OTEL_MANAGED_ENDPOINT: undefined,
           PI_ORG_OTEL_MANAGED_HOME: undefined,
         };
-        // Safehouse runs non-package administration (mcp, config, list, --help) with the
-        // session profile, which requires a loopback relay origin. Package commands use the
-        // administration profile, which strips relay variables, so they need no relay.
+        // Non-package administration (mcp, config, list, --help) uses the session
+        // profile and needs a relay origin. Explicit package commands run as setup
+        // with normal user permissions and no relay or application credentials.
         const packageAdministration = ["install", "remove", "uninstall", "update"].includes(
           userArguments[0] ?? "",
         );
