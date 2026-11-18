@@ -18,6 +18,13 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.1.0-beta.4",
+    markdown: `## 1.1.0-beta.4
+
+### Fixed
+- Fresh sessions no longer show a false paused backup status or a capture-failed warning before Pi writes the conversation to disk. Empty sessions are safely skipped until there is content to back up.`,
+  },
+  {
     version: "1.1.0-beta.3",
     markdown: `## 1.1.0-beta.3
 
