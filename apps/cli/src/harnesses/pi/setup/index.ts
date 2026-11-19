@@ -9,12 +9,11 @@ import {
   classifyPiInvocation,
   currentPiInvocationEnvironment,
   isPiOffline,
-  isPiRpcMode,
   type PiInvocationKind,
 } from "./packages/invocation.ts";
 import { synchronizePiPackages } from "./packages/sync.ts";
 import { materializePiResources, type PiResourceMaterializationResult } from "./resources.ts";
-import { preparePiFd } from "./tools.ts";
+import { preparePiTools } from "./tools.ts";
 
 const DEBUG_ENVIRONMENT_VARIABLE = "AXON_DEBUG";
 
@@ -38,10 +37,6 @@ interface PiSetupCheck {
 // Best-effort organization defaults. They run only for interactive, online
 // launches so scripted, piped, CI, and offline sessions never wait on the network.
 const PI_INTERACTIVE_SETUP_CHECKS: readonly PiSetupCheck[] = Object.freeze([
-  {
-    id: "fd",
-    run: preparePiFd,
-  },
   {
     id: "mcp-config",
     async run(context) {
@@ -120,13 +115,22 @@ export async function preparePiSetup(
     return { invocationKind, offline };
   }
 
-  // RPC clients (Paseo) have no terminal to run the remediation, so they provision too.
-  // Installer output is captured and progress goes to stderr, keeping the JSONL stdout clean.
-  const materialization = await prepareRequiredResources(
-    context,
-    (invocationKind === "interactive" || isPiRpcMode(userArguments)) && !offline,
-    debug,
-  );
+  // Every online session needs the required packages, including RPC, print and CI.
+  // Installer output is captured and progress goes to stderr, keeping stdout clean.
+  const materialization = await prepareRequiredResources(context, !offline, debug);
+
+  if (!offline) {
+    try {
+      const tools = await preparePiTools(context);
+      if (debug) printDebugResult({ id: "tools", run: preparePiTools }, tools);
+      if (tools.warning && !debug)
+        console.error(`${PRODUCT_IDENTITY.command}: pi tools warning: ${tools.warning}`);
+    } catch (error) {
+      // Downloads are best effort; do not turn a network outage into a launch failure.
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`${PRODUCT_IDENTITY.command}: pi tools preparation failed: ${message}`);
+    }
+  }
 
   if (invocationKind === "interactive" && !offline) {
     for (const check of PI_INTERACTIVE_SETUP_CHECKS) {

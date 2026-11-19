@@ -10,7 +10,7 @@ import { readCertificates } from "../launcher/certificates.ts";
 import type { LaunchSpec } from "../launcher/contracts.ts";
 import type { AxonPaths } from "../product/paths.ts";
 import { privateDirectory } from "../sessions/files.ts";
-import { axonSafehouseEnvironment } from "./environment.ts";
+import { axonSafehouseEnvironment, createAxonSafehouseHelperEnvironment } from "./environment.ts";
 import {
   canonicalPath,
   type FilesystemPreferences,
@@ -455,7 +455,7 @@ export async function createAxonSafehouseLaunchSpec(
     const runtimePackagePaths: string[] = [];
     // Git can resolve to a user-installed shim (for example ~/.git-ai/bin/git).
     // Grant the executable and its symlink, never its whole PATH directory.
-    for (const binary of ["node", "bun", "python3", "uv", "git"]) {
+    for (const binary of ["node", "bun", "python3", "uv", "uvx", "git", "fd", "fdfind", "rg"]) {
       const executable = Bun.which(binary, {
         PATH: specification.environment["PATH"] ?? "/usr/bin:/bin",
       });
@@ -706,7 +706,7 @@ export async function createAxonSafehouseLaunchSpec(
     const createEnvironment = (source: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
       const environment = {
         ...axonSafehouseEnvironment(
-          source,
+          purpose === "session" ? source : createAxonSafehouseHelperEnvironment(source),
           home,
           temporary,
           proxy?.authenticatedUrl,

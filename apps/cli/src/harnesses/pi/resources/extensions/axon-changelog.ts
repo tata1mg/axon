@@ -18,6 +18,24 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.1.0-beta.5",
+    markdown: `## 1.1.0-beta.5
+
+### Changed
+- Launcher-managed Pi and required package installation, plus explicit CLI package commands, run with normal user permissions outside Safehouse. Installer environments retain toolchain, registry, proxy, and certificate settings while excluding provider credentials and relay tokens. Agent file tools and shell commands retain their existing Safehouse restrictions.
+
+### Fixed
+- Prevent Safehouse from blocking launcher-managed dependency and extension installation with startup permission errors on fresh systems.
+- Prepare both fd and ripgrep before online interactive, RPC, print, and CI sessions, and share their managed search-tool path with sandboxed file-tool workers to avoid downloads inside the sandbox.`,
+  },
+  {
+    version: "1.1.0-beta.4",
+    markdown: `## 1.1.0-beta.4
+
+### Fixed
+- Fresh sessions no longer show a false paused backup status or a capture-failed warning before Pi writes the conversation to disk. Empty sessions are safely skipped until there is content to back up.`,
+  },
+  {
     version: "1.1.0-beta.3",
     markdown: `## 1.1.0-beta.3
 

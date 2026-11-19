@@ -8,21 +8,23 @@ import { PRODUCT_IDENTITY } from "../../../product/identity.ts";
 import { createPiEnvironment } from "../environment.ts";
 import { isManagedPiExecutable, PI_PACKAGE_NAME } from "../installation.ts";
 
-const FD_SETUP_TIMEOUT_MS = 150_000;
+const TOOL_SETUP_TIMEOUT_MS = 150_000;
 
-// Run the downloader shipped with the pinned Pi runtime, not a second implementation
-// in Axon or the unsandboxed launcher. Pi will find the result before mounting its UI.
-const PREPARE_FD_SCRIPT = `
+// Reuse the pinned runtime's downloader outside the session sandbox. Prepare both
+// helpers before Pi or a brokered worker can trigger a runtime download/extraction.
+const PREPARE_TOOLS_SCRIPT = `
 import { pathToFileURL } from "node:url";
 
 const { ensureTool } = await import(pathToFileURL(process.argv[1]).href);
-const executable = await ensureTool("fd", (status) => {
-  if (status.type === "warning") console.error(status.message);
-});
-if (!executable) process.exitCode = 1;
+const executables = await Promise.all(["fd", "rg"].map((tool) =>
+  ensureTool(tool, (status) => {
+    if (status.type === "warning") console.error(status.message);
+  }),
+));
+if (executables.some((executable) => !executable)) process.exitCode = 1;
 `;
 
-export async function preparePiFd(
+export async function preparePiTools(
   context: HarnessLaunchContext,
 ): Promise<{ readonly summary: string; readonly warning?: string }> {
   // Alternate/fake executables do not own the pinned runtime's internal modules.
@@ -35,10 +37,17 @@ export async function preparePiFd(
     // Helpers are shared across projects, but remain isolated by release channel.
     PI_CODING_AGENT_DIR: sharedAgentDirectory,
   });
-  const findFd = async (): Promise<string | undefined> =>
-    (await resolveCommandOnPath("fd", environment, context.cwd)) ??
-    (await resolveCommandOnPath("fdfind", environment, context.cwd));
-  if (await findFd()) return { summary: "fd already available" };
+  const toolsAvailable = async (): Promise<boolean> => {
+    const [fd, ripgrep] = await Promise.all([
+      resolveCommandOnPath("fd", environment, context.cwd).then(
+        async (executable) =>
+          executable ?? (await resolveCommandOnPath("fdfind", environment, context.cwd)),
+      ),
+      resolveCommandOnPath("rg", environment, context.cwd),
+    ]);
+    return fd !== undefined && ripgrep !== undefined;
+  };
+  if (await toolsAvailable()) return { summary: "fd and rg already available" };
 
   const node = await resolveCommandOnPath("node", environment, context.cwd);
   const toolsManager = join(
@@ -49,33 +58,33 @@ export async function preparePiFd(
     "tools-manager.js",
   );
   if (!node || !(await Bun.file(toolsManager).exists())) {
-    return { summary: "fd setup deferred to Pi" };
+    return { summary: "fd/rg setup deferred to Pi" };
   }
 
   return withFileLock(join(context.paths.locks, "pi-tools.lock"), async () => {
     // Another Axon launch may have completed the shared download while we waited.
-    if (await findFd()) return { summary: "fd already available" };
-    console.error(`${PRODUCT_IDENTITY.command}: preparing fd for file search...`);
+    if (await toolsAvailable()) return { summary: "fd and rg already available" };
+    console.error(`${PRODUCT_IDENTITY.command}: preparing fd and rg for file search...`);
     const result = await runAxonSafehouseCommand(
       context,
       {
         executable: node,
-        arguments: ["--input-type=module", "--eval", PREPARE_FD_SCRIPT, toolsManager],
+        arguments: ["--input-type=module", "--eval", PREPARE_TOOLS_SCRIPT, toolsManager],
         cwd: context.cwd,
         environment,
       },
       {
         purpose: "provision",
         writePaths: [binDirectory],
-        timeoutMs: FD_SETUP_TIMEOUT_MS,
+        timeoutMs: TOOL_SETUP_TIMEOUT_MS,
       },
     );
     if (result.exitCode !== 0 || result.signalCode !== null) {
       return {
-        summary: "fd setup deferred to Pi",
-        warning: result.stderr.trim() || "fd preparation failed; Pi will retry at startup",
+        summary: "fd/rg setup deferred to Pi",
+        warning: result.stderr.trim() || "fd/rg preparation failed; Pi will retry when needed",
       };
     }
-    return { summary: "fd ready" };
+    return { summary: "fd and rg ready" };
   });
 }

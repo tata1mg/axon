@@ -1,6 +1,23 @@
 import { isAbsolute } from "node:path";
 
+import { PI_STRIPPED_PROVIDER_VARIABLES } from "../harnesses/pi/environment.ts";
 import { createHarnessEnvironment } from "../launcher/environment.ts";
+
+/** Launcher-owned setup keeps the user's toolchain, registry, proxy and certificate settings. */
+export function createAxonSafehouseHelperEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const environment = createHarnessEnvironment(source);
+  for (const name of PI_STRIPPED_PROVIDER_VARIABLES) delete environment[name];
+  for (const name of Object.keys(environment)) {
+    if (
+      name.startsWith("LITELLM_") ||
+      name.startsWith("OTEL_") ||
+      (name.startsWith("PI_") && name !== "PI_CODING_AGENT_DIR" && name !== "PI_OFFLINE")
+    )
+      delete environment[name];
+  }
+  environment["PI_SKIP_VERSION_CHECK"] = "1";
+  return environment;
+}
 
 const PASSTHROUGH = [
   "TERM",

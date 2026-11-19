@@ -2,6 +2,7 @@ import { withAxonSafehouseSession } from "../../axon-safehouse/session.ts";
 import { synchronizePiMcpConfig } from "../../harnesses/pi/setup/mcp-config.ts";
 import { synchronizePiPackages } from "../../harnesses/pi/setup/packages/sync.ts";
 import { materializePiResources } from "../../harnesses/pi/setup/resources.ts";
+import { preparePiTools } from "../../harnesses/pi/setup/tools.ts";
 import { loadHarnessAdapter, resolveHarnessRegistration } from "../../harnesses/registry.ts";
 import type { PaseoSetupOptions } from "../../integrations/paseo.ts";
 import type {
@@ -90,6 +91,7 @@ async function runAxonSafehouseSetup(
     context,
     manifest: AXON_MANIFEST,
   });
+  const tools = await preparePiTools(context);
   const mcp = await synchronizePiMcpConfig({
     environment,
     force: true,
@@ -99,11 +101,15 @@ async function runAxonSafehouseSetup(
   for (const warning of packages.warnings) {
     console.error(`${PRODUCT_IDENTITY.command}: pi package warning: ${warning}`);
   }
+  if (tools.warning !== undefined) {
+    console.error(`${PRODUCT_IDENTITY.command}: pi tools warning: ${tools.warning}`);
+  }
   if (mcp.warning !== undefined) {
     console.error(`${PRODUCT_IDENTITY.command}: pi mcp warning: ${mcp.warning}`);
   }
   console.log(`Pi executable: ${executable}`);
   console.log(`Pi resources ready: ${resources.runtimeDirectory}`);
+  console.log(`Pi search tools: ${tools.summary}`);
   console.log(
     packages.packages.length === 0
       ? "Pi required packages: none configured"

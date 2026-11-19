@@ -353,11 +353,14 @@ function createAxonHeader(
             ]),
             brandWidth,
           );
+      const tipIndent = " ".repeat(Math.min(2, brandWidth - 1));
       const tips = tip
         ? [
             "",
             theme.fg("accent", "[Tips]"),
-            ...wrapTextWithAnsi(tip, brandWidth).map((line) => theme.fg("muted", line)),
+            ...wrapTextWithAnsi(tip, brandWidth - tipIndent.length).map(
+              (line) => tipIndent + theme.fg("muted", line),
+            ),
           ]
         : [];
       return [...brand, "", ...help, ...tips].map((line) =>
