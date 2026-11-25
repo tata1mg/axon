@@ -1,9 +1,9 @@
-import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { isCancel, select } from "@clack/prompts";
 
 import { BUILD_INFO } from "../../build-info.ts";
+import { openBrowser } from "../../launcher/browser.ts";
 import { LauncherError } from "../../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../../launcher/exit-status.ts";
 import { withFileLock } from "../../launcher/file-lock.ts";
