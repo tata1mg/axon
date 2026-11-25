@@ -189,6 +189,7 @@ export function newReleaseNotes(lastSeen: string, current: string): string {
     ({ version }) =>
       compareVersions(version, lastSeen) > 0 && compareVersions(version, current) <= 0,
   )
+    .sort((left, right) => compareVersions(right.version, left.version))
     .map(({ markdown }) => markdown)
     .join("\n\n");
 }
