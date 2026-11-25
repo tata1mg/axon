@@ -182,6 +182,10 @@ export function createPiAdapter(): HarnessAdapter {
                 ),
               }),
           allowPiConfigRefresh: !setup.offline,
+          // RPC clients run on this machine, so /axon-hub opens the same local browser.
+          ...(setup.invocationKind === "interactive" || setup.rpc
+            ? { piHub: createPiHub(context.paths, { offline: setup.offline }) }
+            : {}),
           ...(context.authenticationDeferred ? { signedOut: { session: encryptedSession } } : {}),
           allowTelemetry: config?.telemetry?.enabled === true,
           allowAxonSafehouseConfiguration:
@@ -217,16 +221,8 @@ export function createPiAdapter(): HarnessAdapter {
           ),
         };
         const effectiveProviderEnvironment = { ...context.environment, ...featureOverrides };
-        // Pi receives only a per-launch loopback capability. The relay reads the
-        // live session for each request and owns refresh persistence and recovery.
-        relay = startAuthenticatedRequestRelay(context.paths, {
-          allowPiConfigRefresh: !setup.offline,
-          // RPC clients run on this machine, so /axon-hub opens the same local browser.
-          ...(setup.invocationKind === "interactive" || setup.rpc
-            ? { piHub: createPiHub(context.paths, { offline: setup.offline }) }
-            : {}),
-          ...(context.authenticationDeferred ? { signedOut: { session: encryptedSession } } : {}),
-        });
+        // Share one relay across gateway access, Safehouse, Hub and telemetry.
+        // Replacing it here would discard the parent-owned Safehouse handlers above.
         // Startup discovery seeds fresh models, but Pi restores its cached catalog over
         // them. Old per-launch relay URLs would then hide otherwise available models.
         // Keep the cache intact whenever the provider will not discover replacements.
