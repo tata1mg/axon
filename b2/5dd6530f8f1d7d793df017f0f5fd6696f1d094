@@ -1,0 +1,21 @@
+apps/cli/src/harnesses/pi/resources/extensions/pi-org-telemetry.mjs
+  s_3c39706ba5118a::t_f1cf8722d09b48 238,268
+apps/cli/src/harnesses/pi/resources/extensions/session-backup.mjs
+  s_3c39706ba5118a::t_f6c0cda0c8b8a1 2,6,17,23,56,58-62,64-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b25dd6530f8f1d7d793df017f0f5fd6696f1d094",
+  "prompts": {},
+  "sessions": {
+    "s_3c39706ba5118a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d69a456b-0a5a-444e-af89-223b6e6ff9e4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
