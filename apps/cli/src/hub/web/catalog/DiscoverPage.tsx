@@ -4,9 +4,11 @@ import { useFeedback } from "../ui/feedback.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { StatePanel } from "../ui/StatePanel.tsx";
 import { useCatalog } from "./catalog-context.tsx";
+import { Datasheet } from "./Datasheet.tsx";
 import { InstallDialog } from "./InstallDialog.tsx";
 import { cardFor, enabledKinds, type KindFilter, type Section, sections } from "./kinds.ts";
-import { type CatalogItem, type CatalogView, type McpItem, TIER_LABELS } from "./model.ts";
+import type { CatalogItem, CatalogView, McpItem } from "./model.ts";
+import { packageOf, pinsSummary } from "./pinout.ts";
 import { CatalogSkeleton, CatalogStatus } from "./status.tsx";
 import "../mcp/mcp.css";
 import "./catalog.css";
@@ -15,42 +17,83 @@ function PageHead({ refresh }: { refresh?: ReactNode }) {
   return (
     <div className="page-head">
       <div>
-        <h1>Discover</h1>
+        <h1>Recommended</h1>
         <p className="lede">
-          What your organization recommends for Pi. Installing something adds it to your user-level
+          What your organization recommends for Pi. Installing something adds it to your user‑level
           config.
         </p>
       </div>
-      {refresh}
+      {refresh && <div className="page-actions">{refresh}</div>}
     </div>
   );
 }
 
-function ItemCard({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) {
+function PartRow({
+  item,
+  selected,
+  onSelect,
+  onOpen,
+}: {
+  item: CatalogItem;
+  selected: boolean;
+  onSelect: () => void;
+  onOpen: () => void;
+}) {
   const { action, tag } = cardFor(item);
+  const pkg = item.kind === "mcp" ? packageOf(item) : { label: "Skill" };
   return (
-    <li className="cat-card" data-state={item.local.state}>
-      <span className="cat-avatar" aria-hidden="true">
-        {item.metadata.name.charAt(0).toUpperCase()}
-      </span>
-      <div className="cat-main">
-        <div className="server-head">
-          <h3 className="server-name">{item.metadata.name}</h3>
-          {item.tier && <span className="tag">{TIER_LABELS[item.tier]}</span>}
-          {tag && <span className={`tag tag-${tag.tone}`}>{tag.label}</span>}
-        </div>
-        <p className={item.metadata.summary ? "server-desc" : "server-desc placeholder"}>
+    <tr
+      className={selected ? "part is-selected" : "part"}
+      data-state={item.local.state}
+      onClick={(event) => {
+        if (!(event.target instanceof Element) || !event.target.closest("button, a")) onSelect();
+      }}
+    >
+      <td className="part-main">
+        <button
+          className="part-name"
+          type="button"
+          aria-pressed={selected}
+          aria-controls="datasheet"
+          onClick={onSelect}
+        >
+          {item.metadata.name}
+        </button>
+        <p className={item.metadata.summary ? "part-summary" : "part-summary placeholder"}>
           {item.metadata.summary || "No description"}
         </p>
-        {item.metadata.tags.length > 0 && (
-          <ul className="server-facts">
-            {item.metadata.tags.map((tagName) => (
-              <li key={tagName}>#{tagName}</li>
-            ))}
-          </ul>
+        <code className="part-code">
+          {item.slug} · rev {item.revision}
+        </code>
+        <p className="part-meta">
+          {[
+            pkg.label,
+            "target" in pkg ? pkg.target : undefined,
+            item.kind === "mcp" && item.spec.inputs.length > 0 ? pinsSummary(item) : undefined,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      </td>
+      <td className="part-package" data-label="Package">
+        <span>{pkg.label}</span>
+        {"target" in pkg && pkg.target && <code>{pkg.target}</code>}
+      </td>
+      <td className="part-pins num" data-label="Pins">
+        {item.kind === "mcp" ? (
+          <span className={item.spec.inputs.length ? undefined : "muted"}>{pinsSummary(item)}</span>
+        ) : (
+          <span className="muted">—</span>
         )}
-      </div>
-      <div className="server-actions">
+      </td>
+      <td className="part-status" data-label="Status">
+        {tag ? (
+          <span className={`status status-${tag.tone}`}>{tag.label}</span>
+        ) : (
+          <span className="status status-muted">Not installed</span>
+        )}
+      </td>
+      <td className="part-action">
         <button
           className={action.primary ? "btn btn-sm btn-primary" : "btn btn-sm"}
           type="button"
@@ -60,46 +103,73 @@ function ItemCard({ item, onOpen }: { item: CatalogItem; onOpen: () => void }) {
         >
           {action.label}
         </button>
-      </div>
-    </li>
+      </td>
+    </tr>
   );
 }
 
-function SectionList({
+function SectionTable({
   section,
   titled,
   busy,
+  selected,
+  onSelect,
   onOpen,
 }: {
   section: Section;
   titled: boolean;
   busy: boolean;
+  selected: string | undefined;
+  onSelect: (item: CatalogItem) => void;
   onOpen: (item: CatalogItem) => void;
 }) {
   const { info, items } = section;
-  const list =
-    items.length === 0 ? (
-      <StatePanel
-        compact
-        icon={info.icon}
-        title={`No ${info.label.toLowerCase()} yet`}
-        message={info.empty}
-      />
-    ) : (
-      <ul className="cat-list" aria-label={`Catalog ${info.label}`} aria-busy={busy}>
-        {items.map((item) => (
-          <ItemCard key={item.slug} item={item} onOpen={() => onOpen(item)} />
-        ))}
-      </ul>
+  const title = (
+    <h2 className="parts-title" id={`cat-section-${info.kind}`}>
+      {info.label}
+      {info.preview && <span className="status status-muted">Preview</span>}
+    </h2>
+  );
+  if (items.length === 0)
+    return (
+      <section className="parts-section" aria-labelledby={`cat-section-${info.kind}`}>
+        {title}
+        <StatePanel compact title={`No ${info.label.toLowerCase()} yet`} message={info.empty} />
+      </section>
     );
-  if (!titled) return list;
   return (
-    <section className="cat-section" aria-labelledby={`cat-section-${info.kind}`}>
-      <h2 className="cat-section-title" id={`cat-section-${info.kind}`}>
-        {info.label}
-        {info.preview && <span className="tag tag-muted">Preview</span>}
-      </h2>
-      {list}
+    <section className="parts-section" aria-labelledby={`cat-section-${info.kind}`}>
+      {titled ? (
+        title
+      ) : (
+        <h2 className="sr-only" id={`cat-section-${info.kind}`}>
+          {info.label}
+        </h2>
+      )}
+      <table className="parts" aria-labelledby={`cat-section-${info.kind}`} aria-busy={busy}>
+        <thead>
+          <tr>
+            <th scope="col">{info.kind === "mcp" ? "Server" : "Skill"}</th>
+            <th scope="col">Package</th>
+            <th scope="col">Pins</th>
+            <th scope="col">Status</th>
+            <th scope="col">
+              <span className="sr-only">Action</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <PartRow
+              key={item.slug}
+              item={item}
+              selected={selected === `${item.kind}:${item.slug}`}
+              onSelect={() => onSelect(item)}
+              onOpen={() => onOpen(item)}
+            />
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }
@@ -111,6 +181,7 @@ export function DiscoverPage() {
   const [filter, setFilter] = useState<KindFilter>("all");
   const [open, setOpen] = useState<string | null>(null);
   const [installed, setInstalled] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
   const kinds = enabledKinds(session.features);
 
   useEffect(() => {
@@ -155,6 +226,25 @@ export function DiscoverPage() {
   );
   const multiple = kinds.length > 1;
 
+  const listed = shown.flatMap((section) => section.items);
+  const sheetItem =
+    listed.find((item) => `${item.kind}:${item.slug}` === picked) ??
+    listed.find((item) => item.kind === "mcp") ??
+    listed[0];
+  const select = (item: CatalogItem) => {
+    setPicked(`${item.kind}:${item.slug}`);
+    // On narrow screens the sheet sits under the table; bring it into view.
+    if (window.matchMedia("(max-width: 1100px)").matches)
+      requestAnimationFrame(() =>
+        document
+          .getElementById("datasheet")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      );
+  };
+  const openItem = (item: CatalogItem) => {
+    if (item.kind === "mcp") setOpen(item.slug);
+  };
+
   let body: ReactNode;
   if (items.length === 0)
     body = (
@@ -165,21 +255,28 @@ export function DiscoverPage() {
       />
     );
   else
-    body = shown.map((section) => (
-      <SectionList
-        key={section.info.kind}
-        section={section}
-        titled={multiple}
-        busy={loading}
-        onOpen={(item) => {
-          if (item.kind === "mcp") setOpen(item.slug);
-        }}
-      />
-    ));
+    body = (
+      <div className="discover">
+        <div className="discover-parts">
+          {shown.map((section) => (
+            <SectionTable
+              key={section.info.kind}
+              section={section}
+              titled={multiple}
+              busy={loading}
+              selected={sheetItem ? `${sheetItem.kind}:${sheetItem.slug}` : undefined}
+              onSelect={select}
+              onOpen={openItem}
+            />
+          ))}
+        </div>
+        {sheetItem && <Datasheet item={sheetItem} onOpen={() => openItem(sheetItem)} />}
+      </div>
+    );
 
   return (
     <>
-      <PageHead refresh={refresh} />
+      <PageHead {...(items.length === 0 ? { refresh } : {})} />
       {installed && (
         <div className="banner">
           <Icon name="refresh" />
@@ -197,34 +294,35 @@ export function DiscoverPage() {
           </button>
         </div>
       )}
-      {multiple && items.length > 0 && (
-        <div className="toolbar">
-          <fieldset className="filters">
-            <legend className="sr-only">Show</legend>
-            {[
-              { id: "all" as const, label: "All", count: items.length },
-              ...kinds.map((info) => ({
-                id: info.kind,
-                label: info.label,
-                count: items.filter(({ kind }) => kind === info.kind).length,
-              })),
-            ].map(({ id, label, count }) => (
-              <button
-                key={id}
-                className="filter"
-                type="button"
-                aria-pressed={filter === id}
-                onClick={() => setFilter(id)}
-              >
-                {label} <span className="count">{count}</span>
-              </button>
-            ))}
-          </fieldset>
+      {items.length > 0 && (
+        <div className="toolbar toolbar-inline">
+          {multiple && (
+            <fieldset className="filters">
+              <legend className="sr-only">Show</legend>
+              {[
+                { id: "all" as const, label: "All", count: items.length },
+                ...kinds.map((info) => ({
+                  id: info.kind,
+                  label: info.label,
+                  count: items.filter(({ kind }) => kind === info.kind).length,
+                })),
+              ].map(({ id, label, count }) => (
+                <button
+                  key={id}
+                  className="filter"
+                  type="button"
+                  aria-pressed={filter === id}
+                  onClick={() => setFilter(id)}
+                >
+                  {label} <span className="count">{count}</span>
+                </button>
+              ))}
+            </fieldset>
+          )}
+          <div className="toolbar-end">{refresh}</div>
         </div>
       )}
-      <div className={multiple && items.length > 0 ? "cat-body" : "cat-body cat-body-spaced"}>
-        {body}
-      </div>
+      {body}
       {view.skipped > 0 && (
         <p className="page-foot cat-skipped">
           {view.skipped === 1 ? "One entry needs" : `${view.skipped} entries need`} a newer axon to

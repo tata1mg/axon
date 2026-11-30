@@ -17,6 +17,7 @@ import {
   ATTR_CONTEXT_PERCENT,
   ATTR_CONTEXT_TOKENS,
   ATTR_CONTEXT_WINDOW,
+  ATTR_CONVERSATION_COMPACTED,
   ATTR_CONVERSATION_ID,
   ATTR_COST,
   ATTR_COST_CACHE_READ,
@@ -37,6 +38,8 @@ import {
   ATTR_REASONING_TOKENS,
   ATTR_REPO_SLUG,
   ATTR_REQUEST_MODEL,
+  ATTR_REQUEST_REASONING_LEVEL,
+  ATTR_REQUEST_STREAM,
   ATTR_RESPONSE_ID,
   ATTR_RESPONSE_MODEL,
   ATTR_SESSION_CACHE_READ_TOKENS,
@@ -51,6 +54,8 @@ import {
   ATTR_SESSION_REASONING_TOKENS,
   ATTR_SESSION_TOOL_CALLS,
   ATTR_THINKING_LEVEL,
+  ATTR_TIME_TO_FIRST_CHUNK,
+  ATTR_TOKEN_MODALITY,
   ATTR_TOOL_CALL_ID,
   ATTR_TOOL_NAME,
   ATTR_TOOL_OUTPUT_IMAGES,
@@ -66,7 +71,15 @@ import {
   SPAN_TOOL,
   SPAN_TURN,
   SPAN_USER_WAIT,
+  semconvProviderName,
 } from "./attributes.ts";
+import {
+  classifyLlmError,
+  errorSnippet,
+  mcpServerName,
+  type ToolErrorKind,
+  ToolExecutionError,
+} from "./errors.ts";
 import { recordProductEvent } from "./product.ts";
 import { sanitizeError, type ToolOutputSummary } from "./sanitization.ts";
 import type { TelemetryRuntime } from "./telemetry-types.ts";
@@ -79,6 +92,15 @@ interface SpanSlot {
 
 interface ToolSlot extends SpanSlot {
   readonly name: string;
+  readonly truncatedCall: boolean;
+  readonly nested: boolean;
+}
+
+/** The failure that ended an interaction, copied onto its turn, run, and interaction spans. */
+interface FailureSummary {
+  readonly source: "llm" | "agent";
+  readonly kind: string;
+  readonly message?: string;
 }
 
 interface CompactionSlot extends SpanSlot {
@@ -91,10 +113,18 @@ interface LlmSlot extends SpanSlot {
   readonly synthesized: boolean;
   readonly operation?: string;
   providerError?: string;
+  status?: number;
   provider?: string;
   requestModel?: string;
   requestId?: string;
   thinkingLevel?: string;
+  firstChunkAt?: number;
+}
+
+interface InteractionUsage {
+  input: number;
+  output: number;
+  cost: number;
 }
 
 /** Per-session running totals, exported once at session end (summary span, log, histograms). */
@@ -186,6 +216,8 @@ export interface LlmStartDetails {
   readonly contextWindow?: number;
   readonly contextPercent?: number;
   readonly thinkingLevel?: string;
+  /** The request context included a compaction summary (a compacted view of the conversation). */
+  readonly compacted?: boolean;
 }
 
 export interface ProviderResponseDetails {
@@ -235,6 +267,38 @@ function errorOutcome(stopReason: string | undefined): boolean {
   return stopReason === "error";
 }
 
+/**
+ * GenAI semconv finish reason. A caller-closed stream without an error (Pi's `aborted`, or our
+ * `interrupted` cleanup) is `interrupted`; a failure or a stream that ended without a known finish
+ * reason (`incomplete`, `superseded`, missing) is `error`.
+ */
+function finishReason(stopReason: string | undefined, failed: boolean): string {
+  if (failed) return "error";
+  switch (stopReason) {
+    case "stop":
+      return "stop";
+    case "length":
+      return "length";
+    case "toolUse":
+      return "tool_calls";
+    case "aborted":
+    case "interrupted":
+      return "interrupted";
+    default:
+      return "error";
+  }
+}
+
+/** OTel exception event plus a status message, so trace UIs show why a span failed. */
+function recordFailure(span: Span, type: string, message: string | undefined): void {
+  if (message) span.setAttribute("error.message", message);
+  span.addEvent("exception", {
+    "exception.type": type,
+    ...(message ? { "exception.message": message } : {}),
+  });
+  span.setStatus({ code: SpanStatusCode.ERROR, message: message ?? type });
+}
+
 export class AgentTelemetryTracker {
   private readonly runtime: TelemetryRuntime;
   private readonly now: () => number;
@@ -256,6 +320,11 @@ export class AgentTelemetryTracker {
   private turnTruncated = false;
   private inferenceCalls = 0;
   private toolCalls = 0;
+  private toolErrors = 0;
+  private llmErrors = 0;
+  /** Usage recorded during the open interaction, for its `invoke_agent` span and settle log. */
+  private interactionUsage: InteractionUsage | undefined;
+  private lastFailure: FailureSummary | undefined;
 
   constructor(runtime: TelemetryRuntime, now: () => number = Date.now) {
     this.runtime = runtime;
@@ -315,6 +384,18 @@ export class AgentTelemetryTracker {
 
   private activeParent(): Context {
     return this.turn?.context ?? this.run?.context ?? this.interaction?.context ?? ROOT_CONTEXT;
+  }
+
+  /** Mark a failed turn, run, or interaction with the failure that stopped it. */
+  private applyAgentFailure(span: Span): void {
+    const failure = this.lastFailure ?? { source: "agent", kind: "agent_error" };
+    span.setAttributes({
+      [ATTR_ERROR_TYPE]: "agent_error",
+      "pi.failure.source": failure.source,
+      "pi.failure.kind": failure.kind,
+    });
+    if (failure.message) span.setAttribute("error.message", failure.message);
+    span.setStatus({ code: SpanStatusCode.ERROR, message: failure.message ?? failure.kind });
   }
 
   private addInteractionEvent(name: string, attributes: Attributes): void {
@@ -465,6 +546,10 @@ export class AgentTelemetryTracker {
     this.runCount = 0;
     this.inferenceCalls = 0;
     this.toolCalls = 0;
+    this.toolErrors = 0;
+    this.llmErrors = 0;
+    this.interactionUsage = undefined;
+    this.lastFailure = undefined;
     this.lastStopReason = undefined;
     const pending = this.pendingInput;
     const attributes: Attributes = {
@@ -501,12 +586,15 @@ export class AgentTelemetryTracker {
     this.interaction.span.setAttributes({
       "pi.interaction.outcome": outcome,
       "pi.agent.run_count": this.runCount,
+      "pi.interaction.inference_calls": this.inferenceCalls,
+      "pi.interaction.tool_calls": this.toolCalls,
+      "pi.interaction.llm_errors": this.llmErrors,
+      "pi.interaction.tool_errors": this.toolErrors,
       ...(this.lastStopReason ? { "pi.stop_reason": this.lastStopReason } : {}),
+      ...this.interactionUsageAttributes(),
     });
-    this.interaction.span.setStatus(
-      failed ? { code: SpanStatusCode.ERROR } : { code: SpanStatusCode.UNSET },
-    );
-    if (failed) this.interaction.span.setAttribute(ATTR_ERROR_TYPE, "agent_error");
+    if (failed) this.applyAgentFailure(this.interaction.span);
+    else this.interaction.span.setStatus({ code: SpanStatusCode.UNSET });
     this.interaction.span.end();
     const invocationAttributes = this.metricAttributes({
       [ATTR_OPERATION]: "invoke_agent",
@@ -546,10 +634,34 @@ export class AgentTelemetryTracker {
         outcome,
         "pi.agent.run_count": this.runCount,
         ...(this.lastStopReason ? { "pi.stop_reason": this.lastStopReason } : {}),
+        ...this.interactionUsageAttributes(),
+        ...(failed && this.lastFailure
+          ? {
+              "pi.failure.source": this.lastFailure.source,
+              "pi.failure.kind": this.lastFailure.kind,
+              ...(this.lastFailure.message ? { "error.message": this.lastFailure.message } : {}),
+            }
+          : {}),
       },
       this.interaction.context,
     );
     this.interaction = undefined;
+    this.interactionUsage = undefined;
+  }
+
+  /**
+   * Interaction totals over every usage source (as for the session summary). The token attributes
+   * repeat tokens already on the child inference spans, as the conventions intend for agent spans;
+   * sum trace tokens over inference operation names only.
+   */
+  private interactionUsageAttributes(): Attributes {
+    const usage = this.interactionUsage;
+    if (!usage) return {};
+    return {
+      [ATTR_INPUT_TOKENS]: usage.input,
+      [ATTR_OUTPUT_TOKENS]: usage.output,
+      [ATTR_COST]: usage.cost,
+    };
   }
 
   startRun(): void {
@@ -586,8 +698,8 @@ export class AgentTelemetryTracker {
       this.userAction("abort_inferred", { "pi.abort.source": "agent_stop_reason" });
     const failed = errorOutcome(stopReason);
     this.run.span.setAttributes({ ...(stopReason ? { "pi.stop_reason": stopReason } : {}) });
-    if (failed) this.run.span.setAttribute(ATTR_ERROR_TYPE, "agent_error");
-    this.run.span.setStatus({ code: failed ? SpanStatusCode.ERROR : SpanStatusCode.UNSET });
+    if (failed) this.applyAgentFailure(this.run.span);
+    else this.run.span.setStatus({ code: SpanStatusCode.UNSET });
     this.run.span.end();
     this.runtime.metrics.record(
       "pi.agent.run.duration",
@@ -621,16 +733,24 @@ export class AgentTelemetryTracker {
     const endedAt = this.now();
     const stopReason = assistant?.stopReason;
     if (stopReason) this.lastStopReason = stopReason;
-    applyUsage(this.turn.span, assistant?.usage);
     this.turn.span.setAttributes({
       "pi.turn.outcome": outcome,
       ...(stopReason ? { "pi.stop_reason": stopReason } : {}),
       ...(toolResultCount !== undefined ? { "pi.turn.tool_result_count": toolResultCount } : {}),
     });
-    this.turn.span.setStatus(
-      errorOutcome(stopReason) ? { code: SpanStatusCode.ERROR } : { code: SpanStatusCode.UNSET },
-    );
-    if (errorOutcome(stopReason)) this.turn.span.setAttribute(ATTR_ERROR_TYPE, "agent_error");
+    if (errorOutcome(stopReason) && !this.lastFailure && assistant?.errorMessage) {
+      // A run failure without an open inference slot still carries Pi's error text.
+      const message = errorSnippet(assistant.errorMessage, this.session?.cwd ?? process.cwd(), {
+        maximum: 256,
+      });
+      this.lastFailure = {
+        source: "agent",
+        kind: classifyLlmError(assistant.errorMessage, undefined),
+        ...(message ? { message } : {}),
+      };
+    }
+    if (errorOutcome(stopReason)) this.applyAgentFailure(this.turn.span);
+    else this.turn.span.setStatus({ code: SpanStatusCode.UNSET });
     this.turn.span.end();
     this.runtime.metrics.record(
       "pi.turn.duration",
@@ -664,6 +784,9 @@ export class AgentTelemetryTracker {
         ? { [ATTR_CONTEXT_PERCENT]: details.contextPercent }
         : {}),
       ...(details.thinkingLevel ? { [ATTR_THINKING_LEVEL]: details.thinkingLevel } : {}),
+      // Pi's agent loop always streams assistant responses.
+      ...(synthesized ? {} : { [ATTR_REQUEST_STREAM]: true }),
+      ...(!synthesized && details.compacted ? { [ATTR_CONVERSATION_COMPACTED]: true } : {}),
       "pi.llm.synthesized": synthesized,
     };
     const slot = this.startSpan(
@@ -704,6 +827,7 @@ export class AgentTelemetryTracker {
   noteProviderResponse(details: ProviderResponseDetails): void {
     if (!this.llm) return;
     if (details.requestId) this.llm.requestId = details.requestId;
+    this.llm.status = details.status;
     this.llm.span.setAttributes({
       "http.response.status_code": details.status,
       ...(details.requestId ? { [ATTR_PROVIDER_REQUEST_ID]: details.requestId } : {}),
@@ -715,6 +839,19 @@ export class AgentTelemetryTracker {
     }
   }
 
+  /** True while an observed inference is open and has not yet streamed output. Cheap per chunk. */
+  awaitingFirstChunk(): boolean {
+    return this.llm !== undefined && !this.llm.synthesized && this.llm.firstChunkAt === undefined;
+  }
+
+  /** First streamed output chunk (text, reasoning, or tool-call delta) of the open inference. */
+  noteFirstChunk(): void {
+    if (!this.awaitingFirstChunk() || !this.llm) return;
+    const at = this.now();
+    this.llm.firstChunkAt = at;
+    this.llm.span.setAttribute(ATTR_TIME_TO_FIRST_CHUNK, durationSeconds(this.llm.startedAt, at));
+  }
+
   endLlm(assistant: AssistantDetails): void {
     if (!this.llm) return;
     const endedAt = this.now();
@@ -723,7 +860,13 @@ export class AgentTelemetryTracker {
     const observed = !this.llm.synthesized;
     const failed = errorOutcome(assistant.stopReason) || this.llm.providerError !== undefined;
     const truncated = assistant.stopReason === "length";
-    const errorType = this.llm.providerError ?? "provider_error";
+    const cwd = this.session?.cwd ?? process.cwd();
+    const errorMessage = assistant.errorMessage
+      ? errorSnippet(assistant.errorMessage, cwd, { maximum: 256 })
+      : undefined;
+    const errorType = failed
+      ? classifyLlmError(assistant.errorMessage, this.llm.status)
+      : undefined;
     if (["stop", "length", "toolUse", "error", "aborted"].includes(assistant.stopReason ?? ""))
       this.lastStopReason = assistant.stopReason;
     const requestModel = assistant.requestModel ?? this.llm.requestModel;
@@ -736,16 +879,14 @@ export class AgentTelemetryTracker {
     const responseId = assistant.responseId;
     if (responseId) this.llm.span.setAttribute(ATTR_RESPONSE_ID, responseId);
     if (assistant.providerThinkingLevel)
-      this.llm.span.setAttribute(ATTR_PROVIDER_THINKING_LEVEL, assistant.providerThinkingLevel);
+      this.llm.span.setAttributes({
+        [ATTR_PROVIDER_THINKING_LEVEL]: assistant.providerThinkingLevel,
+        // Pi's provider-native effort value is the exact level sent to the provider.
+        [ATTR_REQUEST_REASONING_LEVEL]: assistant.providerThinkingLevel,
+      });
     const normalFinish = ["stop", "length", "toolUse"].includes(assistant.stopReason ?? "");
     this.llm.span.setAttribute("gen_ai.response.finish_reasons", [
-      failed || !normalFinish
-        ? "error"
-        : assistant.stopReason === "toolUse"
-          ? "tool_calls"
-          : assistant.stopReason === "length"
-            ? "length"
-            : "stop",
+      finishReason(assistant.stopReason, failed),
     ]);
     if (assistant.stopReason) this.llm.span.setAttribute("pi.stop_reason", assistant.stopReason);
     if (truncated) this.llm.span.setAttribute(ATTR_LLM_TRUNCATED, true);
@@ -754,9 +895,15 @@ export class AgentTelemetryTracker {
       ...(provider ? { [ATTR_PROVIDER]: provider } : {}),
       ...(model ? { [ATTR_RESPONSE_MODEL]: model } : {}),
     };
-    if (failed) {
+    if (failed && errorType) {
       this.llm.span.setAttribute(ATTR_ERROR_TYPE, errorType);
-      this.llm.span.setStatus({ code: SpanStatusCode.ERROR });
+      recordFailure(this.llm.span, errorType, errorMessage);
+      if (this.interaction) this.llmErrors += 1;
+      this.lastFailure = {
+        source: "llm",
+        kind: errorType,
+        ...(errorMessage ? { message: errorMessage } : {}),
+      };
       if (observed)
         this.runtime.metrics.count(
           "pi.llm.errors",
@@ -769,7 +916,7 @@ export class AgentTelemetryTracker {
       if (observed)
         this.runtime.logs.emit(
           "warn",
-          "gen_ai.client.operation.exception",
+          "gen_ai.client.inference.exception",
           "LLM request failed",
           {
             ...this.baseAttributes(),
@@ -777,18 +924,18 @@ export class AgentTelemetryTracker {
             [ATTR_ERROR_TYPE]: errorType,
             "exception.type": this.llm.providerError ? "HTTPError" : "Error",
             "exception.message":
-              sanitizeError(
-                assistant.errorMessage ??
-                  (this.llm.providerError
-                    ? "Provider returned an unsuccessful HTTP response"
-                    : "Provider operation failed"),
-                this.session?.cwd ?? process.cwd(),
-              ).message ?? "Provider operation failed",
+              errorMessage ??
+              (this.llm.providerError
+                ? "Provider returned an unsuccessful HTTP response"
+                : "Provider operation failed"),
           },
           this.llm.context,
         );
     } else {
       this.llm.span.setStatus({ code: normalFinish ? SpanStatusCode.OK : SpanStatusCode.UNSET });
+      // A later success (such as Pi's auto-retry) supersedes an earlier failure, so a subsequent
+      // run failure is attributed to its own cause rather than the retried inference.
+      if (normalFinish) this.lastFailure = undefined;
     }
     if (truncated) {
       this.turnTruncated = true;
@@ -806,19 +953,29 @@ export class AgentTelemetryTracker {
         "pi.llm.synthesized": this.llm.synthesized,
       }),
     );
-    if (observed)
+    if (observed) {
+      const inferenceAttributes = this.metricAttributes({
+        [ATTR_OPERATION]: this.llm.operation ?? "chat",
+        ...(provider ? { [ATTR_PROVIDER]: provider } : {}),
+        ...(requestModel ? { [ATTR_REQUEST_MODEL]: requestModel } : {}),
+        ...(model ? { [ATTR_RESPONSE_MODEL]: model } : {}),
+        ...(failed && errorType ? { [ATTR_ERROR_TYPE]: errorType } : {}),
+      });
       this.runtime.metrics.record(
-        "gen_ai.client.operation.duration",
+        "gen_ai.client.inference.duration",
         durationSeconds(this.llm.startedAt, endedAt),
         "s",
-        this.metricAttributes({
-          [ATTR_OPERATION]: this.llm.operation ?? "chat",
-          ...(provider ? { [ATTR_PROVIDER]: provider } : {}),
-          ...(requestModel ? { [ATTR_REQUEST_MODEL]: requestModel } : {}),
-          ...(model ? { [ATTR_RESPONSE_MODEL]: model } : {}),
-          ...(failed ? { [ATTR_ERROR_TYPE]: errorType } : {}),
-        }),
+        inferenceAttributes,
       );
+      if (this.llm.firstChunkAt !== undefined)
+        this.runtime.metrics.record(
+          "gen_ai.client.inference.time_to_first_chunk",
+          durationSeconds(this.llm.startedAt, this.llm.firstChunkAt),
+          "s",
+          inferenceAttributes,
+        );
+      this.recordInferenceTokenMetrics(assistant.usage, inferenceAttributes);
+    }
     this.recordUsageMetrics(
       assistant.usage,
       "assistant",
@@ -849,6 +1006,7 @@ export class AgentTelemetryTracker {
         ...(details.source ? { [ATTR_TOOL_SOURCE]: details.source } : {}),
         ...(details.scope ? { [ATTR_TOOL_SCOPE]: details.scope } : {}),
         ...(this.turnTruncated ? { [ATTR_TOOL_TRUNCATED_CALL]: true } : {}),
+        ...(mcpServerName(toolName) ? { "pi.tool.mcp.server": mcpServerName(toolName) } : {}),
         ...inputAttributes,
       },
       (details.parentToolCallId ? this.tools.get(details.parentToolCallId)?.context : undefined) ??
@@ -856,7 +1014,12 @@ export class AgentTelemetryTracker {
     );
     if (this.interaction && !details.parentToolCallId) this.toolCalls += 1;
     if (this.session && !details.parentToolCallId) this.totals.toolCalls += 1;
-    this.tools.set(toolCallId, { ...slot, name: toolName });
+    this.tools.set(toolCallId, {
+      ...slot,
+      name: toolName,
+      truncatedCall: this.turnTruncated,
+      nested: details.parentToolCallId !== undefined,
+    });
     this.runtime.metrics.count(
       "pi.tool.calls",
       1,
@@ -897,27 +1060,37 @@ export class AgentTelemetryTracker {
         ...sanitizeError(error, this.session?.cwd ?? process.cwd()),
         type: "tool_execution_error",
       };
-      slot.span.setAttribute(ATTR_ERROR_TYPE, sanitized.type);
-      if (sanitized.message) slot.span.setAttribute("error.message", sanitized.message);
-      slot.span.setStatus({ code: SpanStatusCode.ERROR });
+      const kind: ToolErrorKind = slot.truncatedCall
+        ? "truncated_call"
+        : error instanceof ToolExecutionError
+          ? error.kind
+          : "other";
+      slot.span.setAttributes({ [ATTR_ERROR_TYPE]: sanitized.type, "pi.tool.error.kind": kind });
+      recordFailure(slot.span, kind, sanitized.message);
+      if (this.interaction && !slot.nested) this.toolErrors += 1;
       this.runtime.metrics.count(
         "pi.tool.errors",
         1,
         this.metricAttributes({
           [ATTR_TOOL_NAME]: slot.name,
           [ATTR_ERROR_TYPE]: sanitized.type,
+          "pi.tool.error.kind": kind,
         }),
       );
       this.runtime.logs.emit(
-        "error",
-        "pi.tool.error",
+        "warn",
+        "gen_ai.execute_tool.exception",
         "tool execution failed",
         {
           ...this.baseAttributes(),
+          [ATTR_OPERATION]: "execute_tool",
           [ATTR_TOOL_NAME]: slot.name,
           [ATTR_TOOL_CALL_ID]: toolCallId,
           [ATTR_ERROR_TYPE]: sanitized.type,
-          ...(sanitized.message ? { "error.message": sanitized.message } : {}),
+          "pi.tool.error.kind": kind,
+          // Same classification as the span's exception event.
+          "exception.type": kind,
+          ...(sanitized.message ? { "exception.message": sanitized.message } : {}),
         },
         slot.context,
       );
@@ -1001,10 +1174,16 @@ export class AgentTelemetryTracker {
     this.addInteractionEvent("pi.user.intervention", eventAttributes);
   }
 
-  productEvent(event: unknown): void {
+  productEvent(event: unknown, parent?: Context): void {
     const product = sanitizeProductEvent(event);
     if (!product) return;
-    recordProductEvent(this.runtime, product, this.baseAttributes());
+    // Nest product operations in the work they belong to, so they appear in its waterfall.
+    const context =
+      parent ??
+      (product.category === "compaction" && this.compaction
+        ? this.compaction.context
+        : this.activeParent());
+    recordProductEvent(this.runtime, product, this.baseAttributes(), context);
     if (product.category !== "compaction") return;
 
     if (product.stage === "trigger" && product.trigger === "extension_threshold") {
@@ -1046,6 +1225,7 @@ export class AgentTelemetryTracker {
                   : "Configured compaction failed",
               )
             : undefined,
+        ...(product.outcome === "failed" ? { errorKind: product.reason ?? "failed" } : {}),
       });
     }
   }
@@ -1131,11 +1311,12 @@ export class AgentTelemetryTracker {
     reason?: string | undefined;
     fromExtension?: boolean;
     error?: unknown;
+    errorKind?: string;
     usage?: UsageDetails;
   }): void {
     if (!this.compaction) return;
     const endedAt = this.now();
-    const { reason, trigger, model, startedAt } = this.compaction;
+    const { reason, trigger, model, startedAt, context: compactionContext } = this.compaction;
     this.compaction.span.setAttributes({
       "pi.compaction.outcome": details.outcome,
       ...(details.fromExtension !== undefined
@@ -1145,9 +1326,12 @@ export class AgentTelemetryTracker {
     applyUsage(this.compaction.span, details.usage);
     if (details.outcome === "failed") {
       const sanitized = sanitizeError(details.error, this.session?.cwd ?? process.cwd());
-      this.compaction.span.setAttribute(ATTR_ERROR_TYPE, sanitized.type);
-      if (sanitized.message) this.compaction.span.setAttribute("error.message", sanitized.message);
-      this.compaction.span.setStatus({ code: SpanStatusCode.ERROR });
+      const kind = details.errorKind ?? sanitized.type;
+      this.compaction.span.setAttributes({
+        [ATTR_ERROR_TYPE]: sanitized.type,
+        "pi.compaction.error.kind": kind,
+      });
+      recordFailure(this.compaction.span, kind, sanitized.message);
       this.runtime.logs.emit(
         "error",
         "pi.compaction.failed",
@@ -1158,6 +1342,7 @@ export class AgentTelemetryTracker {
           "pi.compaction.reason": reason,
           ...(trigger ? { "pi.compaction.trigger": trigger } : {}),
           [ATTR_ERROR_TYPE]: sanitized.type,
+          "pi.compaction.error.kind": kind,
           ...(sanitized.message ? { "error.message": sanitized.message } : {}),
         },
         this.compaction.context,
@@ -1179,36 +1364,47 @@ export class AgentTelemetryTracker {
       const separator = model?.indexOf("/") ?? -1;
       // Compaction reports aggregate usage, not a provider response model identity.
       // Attribute the selected/requested summary model without inventing a response alias.
-      this.recordUsageMetrics(
-        details.usage,
-        "compaction",
-        separator > 0 ? model?.slice(0, separator) : undefined,
-        undefined,
-        separator > 0 ? model?.slice(separator + 1) : undefined,
-      );
+      const piProvider = separator > 0 ? model?.slice(0, separator) : undefined;
+      const provider = piProvider ? semconvProviderName(piProvider) : undefined;
+      const requestModel = separator > 0 ? model?.slice(separator + 1) : undefined;
+      this.recordUsageMetrics(details.usage, "compaction", provider, undefined, requestModel);
+      // The compaction summary is one chat inference with its own provider usage.
+      if (provider)
+        this.recordInferenceTokenMetrics(
+          details.usage,
+          this.metricAttributes({
+            [ATTR_OPERATION]: "chat",
+            [ATTR_PROVIDER]: provider,
+            ...(requestModel ? { [ATTR_REQUEST_MODEL]: requestModel } : {}),
+            ...(details.outcome === "failed" ? { [ATTR_ERROR_TYPE]: "compaction_failed" } : {}),
+          }),
+        );
     }
-    this.productEvent({
-      category: "compaction",
-      stage: "complete",
-      outcome:
-        details.outcome === "ok"
-          ? "success"
-          : details.outcome === "failed"
-            ? "failed"
-            : details.outcome === "skipped"
-              ? "skipped"
-              : "cancelled",
-      reason:
-        details.reason ??
-        (details.outcome === "failed"
-          ? "unavailable"
-          : details.outcome === "ok"
-            ? undefined
-            : "cancelled"),
-      trigger,
-      model,
-      durationMs: Math.max(0, endedAt - startedAt),
-    });
+    this.productEvent(
+      {
+        category: "compaction",
+        stage: "complete",
+        outcome:
+          details.outcome === "ok"
+            ? "success"
+            : details.outcome === "failed"
+              ? "failed"
+              : details.outcome === "skipped"
+                ? "skipped"
+                : "cancelled",
+        reason:
+          details.reason ??
+          (details.outcome === "failed"
+            ? "unavailable"
+            : details.outcome === "ok"
+              ? undefined
+              : "cancelled"),
+        trigger,
+        model,
+        durationMs: Math.max(0, endedAt - startedAt),
+      },
+      compactionContext,
+    );
   }
 
   /** Usage produced outside the main assistant stream: tool-side LLM work or branch summaries. */
@@ -1222,6 +1418,43 @@ export class AgentTelemetryTracker {
     this.recordUsageMetrics(usage, source, provider, model);
   }
 
+  /**
+   * GenAI semconv inference token metrics for one logical inference operation: per-operation
+   * histograms (recorded even without usage, as 0) and modality-split usage counters (strictly
+   * positive contributions only). Pi does not split usage by modality, so it is `unknown`.
+   */
+  private recordInferenceTokenMetrics(
+    usage: UsageDetails | undefined,
+    attributes: Attributes,
+  ): void {
+    const input = (usage?.input ?? 0) + (usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0);
+    const output = usage?.output ?? 0;
+    this.runtime.metrics.record(
+      "gen_ai.client.inference.operation.input_tokens",
+      input,
+      "{token}",
+      attributes,
+    );
+    this.runtime.metrics.record(
+      "gen_ai.client.inference.operation.output_tokens",
+      output,
+      "{token}",
+      attributes,
+    );
+    const withModality = { ...attributes, [ATTR_TOKEN_MODALITY]: "unknown" };
+    const counters: Array<[string, number | undefined, Attributes]> = [
+      ["gen_ai.client.inference.usage.input_tokens", input, withModality],
+      ["gen_ai.client.inference.usage.output_tokens", output, withModality],
+      ["gen_ai.client.inference.usage.cache_read.input_tokens", usage?.cacheRead, withModality],
+      ["gen_ai.client.inference.usage.cache_write.input_tokens", usage?.cacheWrite, withModality],
+      // The reasoning counter is the one usage counter without a modality breakdown.
+      ["gen_ai.client.inference.usage.reasoning.output_tokens", usage?.reasoning, attributes],
+    ];
+    for (const [name, value, counterAttributes] of counters)
+      if (value !== undefined && value > 0)
+        this.runtime.metrics.count(name, value, counterAttributes);
+  }
+
   private recordUsageMetrics(
     usage: UsageDetails | undefined,
     source: UsageSource,
@@ -1231,6 +1464,13 @@ export class AgentTelemetryTracker {
     thinkingLevel?: string,
   ): void {
     if (!usage) return;
+    if (this.interaction) {
+      const totals = this.interactionUsage ?? { input: 0, output: 0, cost: 0 };
+      totals.input += (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+      totals.output += usage.output ?? 0;
+      totals.cost += usage.cost ?? 0;
+      this.interactionUsage = totals;
+    }
     if (this.session) {
       this.totals.cost += usage.cost ?? 0;
       this.totals.input += usage.input ?? 0;

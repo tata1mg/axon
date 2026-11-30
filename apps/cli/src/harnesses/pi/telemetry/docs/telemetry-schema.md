@@ -1,6 +1,6 @@
 # Telemetry schema
 
-Schema version: 4 (GenAI development conventions, pinned Pi 1.6.0 lifecycle attribution).
+Schema version: 5 (GenAI development conventions from `open-telemetry/semantic-conventions-genai` v0.1.0, pinned Pi 1.7.0 lifecycle attribution).
 
 This schema adopts the supplied development conventions; their names are not a promise of stable upstream semantics.
 
@@ -47,14 +47,14 @@ This schema adopts the supplied development conventions; their names are not a p
 
 | Span | Kind | Parent | Purpose |
 |---|---|---|---|
-| `invoke_agent pi` | INTERNAL | Root | One submitted interaction through `agent_settled`; `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name=pi` |
+| `invoke_agent pi` | INTERNAL | Root | One submitted interaction through `agent_settled`; `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name=pi`. When usage was recorded, carries interaction totals over every usage source: `gen_ai.usage.input_tokens` (inclusive), `gen_ai.usage.output_tokens`, and `pi.cost.usd` |
 | `pi.agent.run` | INTERNAL | `invoke_agent pi` | One low-level run; repeats may be retries or automatic continuations |
-| `pi.turn` | INTERNAL | `pi.agent.run` | One assistant response and its tool calls |
+| `pi.turn` | INTERNAL | `pi.agent.run` | One assistant response and its tool calls; no usage attributes (they are on the child inference span) |
 | `chat {model}` / `generate_content {model}` | CLIENT | Active turn/run/interaction | Correlated foreground provider request through finalized assistant message |
 | `pi.assistant.lifecycle` | INTERNAL | Active turn/run/interaction | Transcript lifecycle when provider request attribution is missing or ambiguous; no invented operation |
 | `execute_tool {name}` | INTERNAL | Active turn or parent tool | One execution, parallel-safe by call ID; `gen_ai.operation.name=execute_tool` |
 | `pi.user.wait` | INTERNAL | Active turn/run/interaction | Time blocked on extension UI |
-| `pi.session.compaction` | INTERNAL | Active interaction or root | Manual, threshold, or overflow compaction |
+| `pi.session.compaction` | INTERNAL | Active interaction or root | Manual, threshold, or overflow compaction; failures carry `pi.compaction.error.kind` (inference class for native failures, bounded product reason for Axon's configured compaction) and a redacted `error.message` |
 | `pi.session` | INTERNAL | Root | Session summary created at session end with the session's start time; carries the totals below. Subject to trace sampling |
 
 User-prompt and extension-triggered custom-message runs both start interactions.
@@ -63,16 +63,30 @@ custom-message content is never inspected or exported.
 
 Only transcript-owned assistant messages open inference slots. Provider-only warming does not create inference spans or count usage. Known Google APIs use `generate_content`; the known chat APIs use `chat`. Unknown APIs or overlapping request hooks retain custom lifecycle attribution.
 
+### Interaction failure attributes
+
+`invoke_agent pi` always carries `pi.interaction.inference_calls`, `pi.interaction.tool_calls` (top-level), `pi.interaction.llm_errors`, and `pi.interaction.tool_errors` (top-level). When the interaction, run, or turn fails (`pi.stop_reason=error`), it keeps `error.type=agent_error` and adds:
+
+| Attribute | Description |
+|---|---|
+| `pi.failure.source` | `llm` when an inference failure ended it, else `agent` (Pi reported a run failure without an inference slot) |
+| `pi.failure.kind` | The inference `error.type` above, or `agent_error` when unknown |
+| `error.message` | The same redacted excerpt as the failing inference span; also the status message |
+
 ### Inference / assistant lifecycle attributes
 
 | Attribute | Description |
 |---|---|
-| `gen_ai.provider.name`, `gen_ai.request.model` | Provider and requested model |
+| `gen_ai.provider.name`, `gen_ai.request.model` | Provider and requested model. Pi provider ids with a well-known GenAI value are mapped: `amazon-bedrock` → `aws.bedrock`, `azure` → `azure.ai.openai`, `google` → `gcp.gemini`, `google-vertex` → `gcp.vertex_ai`, `moonshotai`/`moonshotai-cn` → `moonshot_ai`, `xai` → `x_ai`. Other ids (for example `litellm`, `openai-codex`, `github-copilot`) pass through as custom values. The same mapping applies to every metric and log that carries the provider |
+| `gen_ai.request.reasoning.level` | Pi's provider-native effort level sent to the provider (same value as `pi.thinking.provider_level`) |
+| `gen_ai.response.time_to_first_chunk` | Seconds from the request start to the first non-empty text, reasoning, or tool-call delta; absent when nothing streamed |
+| `gen_ai.conversation.compacted` | `true` when the request context contained a compaction summary; never set to `false` |
 | `gen_ai.response.model` | Only Pi's provider-reported `responseModel`; absent when unknown, never a request-model fallback |
 | `gen_ai.response.id` | Only Pi's provider completion/message `responseId`; absent when unknown, never a header fallback |
 | `pi.provider.request_id` | Request ID from response headers (gateway correlation) |
 | `http.response.status_code` | Provider HTTP status when the transport exposes it |
-| `gen_ai.response.finish_reasons` | `stop`, `length`, or `tool_calls`; abnormal/aborted/instrumentation-closed finishes use `error` without inventing an exception |
+| `gen_ai.request.stream` | `true` on observed inference spans; Pi always streams assistant responses |
+| `gen_ai.response.finish_reasons` | `stop`, `length`, or `tool_calls`; a caller-closed stream (Pi `aborted`, instrumentation `interrupted`) is `interrupted`; a failure or a stream that ended without a known finish reason is `error`. Neither invents an exception |
 | `gen_ai.usage.input_tokens` | Inclusive Pi `input + cacheRead + cacheWrite` |
 | `gen_ai.usage.output_tokens` | Pi output, already including reasoning; never add reasoning again |
 | `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` | Cache subsets of standard inclusive input |
@@ -82,9 +96,10 @@ Only transcript-owned assistant messages open inference slots. Provider-only war
 | `pi.thinking.level`, `pi.thinking.provider_level` | Requested pi thinking level and the provider-native level actually used |
 | `pi.llm.truncated` | `true` when the response stopped for `length` |
 | `pi.llm.synthesized` | `true` when the span was inferred from message events instead of provider hooks |
-| `error.type` | Bounded inference failure values: `rate_limit`, `http_error`, `provider_error`; aggregate failures use `agent_error` |
+| `error.type` | Bounded inference failure class: `rate_limit`, `overloaded`, `context_length_exceeded`, `auth_error`, `timeout`, `network_error`, `content_filter`, `server_error`, `stream_error` (2xx response whose stream failed), `http_error` (other 4xx), `provider_error` (unclassified); aggregate failures use `agent_error` |
+| `error.message` | Redacted, at most 256-character excerpt of Pi's provider error text; also the span status message and the `exception` event's `exception.message` |
 
-Actual failed operations receive ERROR status. User cancellation and instrumentation closure remain UNSET and do not emit client exception logs. Gateway IDs stay separate from completion IDs; no trace context is injected.
+Actual failed operations receive ERROR status with a status message and an OTel `exception` span event (`exception.type` = the bounded class, `exception.message` = the redacted excerpt), so trace backends show the failure reason without the log pipeline. User cancellation and instrumentation closure remain UNSET and do not emit client exception logs. Gateway IDs stay separate from completion IDs; no trace context is injected.
 
 ### `pi.session` summary attributes
 
@@ -111,7 +126,11 @@ Totals cover usage recorded through metrics, so the same limits apply: unreporte
 | `pi.tool.input_size`, `pi.path`, `pi.command.*`, `pi.pattern.length`, `pi.tool.input_keys` | Bounded input summaries (see data policy) |
 | `pi.tool.output_size`, `pi.tool.output_images` | Text character count and image count of the result; content is never exported |
 | `pi.tool.truncated_call` | `true` when the tool call belongs to a response that stopped for `length` (pi fails those calls) |
-| `pi.tool.is_error`, `error.type`, `error.message` | Genuine failures use stable `tool_execution_error` and a generated bounded message, not tool output |
+| `pi.tool.is_error`, `error.type` | Genuine failures use stable `error.type=tool_execution_error` |
+| `pi.tool.error.kind` | Bounded failure class: `non_zero_exit`, `timeout`, `blocked` (terminal policy or hook), `cancelled`, `truncated_call`, `invalid_arguments`, `tool_not_found`, `edit_mismatch`, `not_found`, `permission_denied`, `auth_error`, `rate_limit`, `network_error`, `server_error`, `other` |
+| `error.message` | Redacted, at most 200-character excerpt of the failing result's text (the tail for `bash`/`powershell`, where Pi appends the exit or timeout status; the head otherwise). Also the status message and `exception` event |
+| `pi.tool.mcp.server` | MCP server name parsed from `mcp__<server>__<tool>` |
+| `pi.command.exit_code`, `pi.command.wall_time_seconds` | Native shell result metadata, for Pi's built-in shell tools and Axon's terminal-permissions wrapper (which delegates to them) |
 | `pi.tool.parent_call_id` | Nested call's parent ID; nested spans attach to the parent tool when open |
 | `pi.tool.outcome` | `ok`, `error`, `aborted` (operation signal cancelled), or `interrupted` (instrumentation closure) |
 | `pi.telemetry.closure_reason` | Incomplete slot cleanup reason; not an invented execution exception |
@@ -140,7 +159,7 @@ Activity metrics also carry `pi.repo.slug`. Token, cost, LLM, and tool metrics d
 | `pi.turn.count` | Counter | `{turn}` | activity |
 | `pi.turn.duration` | Histogram | `s` | activity, outcome |
 | `pi.llm.requests` | Counter | `{request}` | provider, request model, thinking level |
-| `pi.llm.errors` | Counter | `{error}` | provider, error type |
+| `pi.llm.errors` | Counter | `{error}` | provider, error type (bounded inference class) |
 | `pi.llm.truncated` | Counter | `{response}` | provider, response model |
 | `pi.llm.duration` | Histogram | `s` | provider, request/response model, synthesized |
 | `pi.context.utilization` | Histogram | `%` | provider, request model |
@@ -151,7 +170,7 @@ Activity metrics also carry `pi.repo.slug`. Token, cost, LLM, and tool metrics d
 | `pi.tokens.reasoning` | Counter | `{token}` | same |
 | `pi.cost` | Counter | `USD` | same |
 | `pi.tool.calls` | Counter | `{call}` | tool name, tool source |
-| `pi.tool.errors` | Counter | `{error}` | tool name, error type |
+| `pi.tool.errors` | Counter | `{error}` | tool name, error type, `pi.tool.error.kind` |
 | `pi.tool.duration` | Histogram | `s` | tool name, outcome |
 | `pi.compaction.count` | Counter | `{compaction}` | reason |
 | `pi.compaction.duration` | Histogram | `s` | outcome |
@@ -164,22 +183,37 @@ Activity metrics also carry `pi.repo.slug`. Token, cost, LLM, and tool metrics d
 
 `pi.usage.source` is `assistant`, `tool`, `compaction`, or `branch_summary`. Tool metrics count only finalized top-level transcript result usage: pinned Pi adds descendants' own usage before `message_start`, then emits `message_end` on that aggregate. Execution events (including nested calls) are not additional usage points. Missing or unreported usage and cache-warming usage are not invented; totals need not equal all billed/session work.
 
+### Standard GenAI inference token counters
+
+| Metric | Unit | Dimensions beyond identity/mode |
+|---|---|---|
+| `gen_ai.client.inference.usage.input_tokens` | `{token}` | operation, provider, request model, known response model, actual error type, `gen_ai.token.modality` |
+| `gen_ai.client.inference.usage.output_tokens` | `{token}` | same |
+| `gen_ai.client.inference.usage.cache_read.input_tokens` | `{token}` | same |
+| `gen_ai.client.inference.usage.cache_write.input_tokens` | `{token}` | same |
+| `gen_ai.client.inference.usage.reasoning.output_tokens` | `{token}` | same, without modality |
+
+These counters follow the GenAI conventions, not Pi's categories: input is inclusive of cache read and write, and the cache and reasoning counters are subsets of input and output. Pi does not split usage by modality, so `gen_ai.token.modality` is always `unknown`. Only strictly positive contributions are recorded. They cover observed foreground inference (`pi.usage.source=assistant`) and compaction summaries with a known provider (`gen_ai.operation.name=chat`). Tool-reported aggregate usage and branch summaries are not single observed inference operations, so they appear only in `pi.tokens.*`.
+
 ### Standard GenAI histograms
 
 | Metric | Unit | Dimensions beyond identity/mode |
 |---|---|---|
-| `gen_ai.client.operation.duration` | `s` | operation, provider, request model, known response model, actual error type |
+| `gen_ai.client.inference.duration` | `s` | operation, provider, request model, known response model, actual error type |
+| `gen_ai.client.inference.operation.input_tokens` | `{token}` | same; one point per observed inference (0 when no usage was reported) |
+| `gen_ai.client.inference.operation.output_tokens` | `{token}` | same |
 | `gen_ai.execute_tool.duration` | `s` | operation, tool name, actual error type |
 | `gen_ai.invoke_agent.duration` | `s` | operation, agent name, aggregate error type |
 | `gen_ai.invoke_agent.inference_calls` | `{inference_call}` | same invocation dimensions |
 | `gen_ai.invoke_agent.tool_calls` | `{tool_call}` | same invocation dimensions |
 
-Client/tool duration boundaries: `[0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92]` seconds.
-Invocation duration boundaries: `[0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 12.8, 25.6, 51.2, 102.4, 204.8, 409.6]` seconds.
+Client/tool duration boundaries: `[0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60]` seconds.
+Invocation duration boundaries: `[0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600, 43200, 86400]` seconds.
 Call-count boundaries: `[1, 2, 4, 8, 16, 32, 64, 128]`.
+Per-operation token boundaries: `[1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864]`.
 
 One count-distribution point per invocation, including zero calls and incomplete invocation closure. Inference counts include only observed direct foreground CLIENT calls. Tool counts exclude nested calls; nested spans still have their own tool duration. Child/subagent work reported as tool usage does not become parent inference counts. Standard histogram dimensions are allowlisted; session, request, call IDs, paths, and repository are excluded. The SDK cardinality limit is 2,000 per stream with overflow aggregation.
-No streaming chunk, first-token, process, skill, workflow, or plan instruments are emitted.
+`gen_ai.client.inference.time_to_first_chunk` (`s`, client duration boundaries and dimensions) is recorded once per observed inference that streamed output. No per-chunk, process, skill, workflow, or plan instruments are emitted.
 
 ## Logs
 
@@ -190,8 +224,8 @@ No streaming chunk, first-token, process, skill, workflow, or plan instruments a
 | `pi.user.input` | INFO | User/RPC/extension input metadata received (includes text length and image count) |
 | `pi.user.intervention` | INFO | Model, thinking, session, shell, steer, follow-up, or UI action |
 | `pi.interaction.settled` | INFO/WARN | Interaction completed or failed/interrupted |
-| `gen_ai.client.operation.exception` | WARN | Observed provider operation failure only; bounded error type and sanitized `exception.type` / `exception.message` |
-| `pi.tool.error` | ERROR | Tool execution failed |
+| `gen_ai.client.inference.exception` | WARN | Observed provider operation failure only; bounded error type and sanitized `exception.type` / `exception.message` |
+| `gen_ai.execute_tool.exception` | WARN | Genuine tool execution failure; tool name and call ID, `error.type=tool_execution_error`, `pi.tool.error.kind`, `exception.type` (the same kind), and a redacted `exception.message` |
 | `pi.compaction.failed` | ERROR | Actual compaction failure only, not abort/cleanup |
 | `pi.provider.correlation_ambiguous` | INFO | Overlapping provider hooks prevented reliable correlation |
 
@@ -204,6 +238,18 @@ assessment histograms, structured operation logs and spans. Dimensions include c
 outcome, bounded reason, model, selected rank, policy version and CLI version. Numeric scores and
 correlation IDs are never dimensions; product metrics do not include repository/session IDs.
 Backend and CLI observations must be distinguished using `component`. No feedback is collected.
+
+## Migration from schema version 4
+
+- `gen_ai.client.operation.duration` → `gen_ai.client.inference.duration` for inference. The old metric is no longer emitted. The bundled dashboards match both names (`{__name__=~"gen_ai_client_(inference|operation)_duration_seconds_count"}`) so older CLIs still count; drop the old name once they age out.
+- `gen_ai.client.operation.exception` → `gen_ai.client.inference.exception`.
+- Added `gen_ai.client.inference.usage.*` counters and `gen_ai.client.inference.operation.{input,output}_tokens` histograms. `pi.tokens.*` and `pi.cost` are unchanged.
+- Duration histogram boundaries now use the recommended values. During rollout, percentile panels mix old and new `le` buckets, so latency percentiles are approximate until older CLIs stop exporting.
+- Added `gen_ai.request.stream=true` on observed inference spans. User-aborted finishes report `interrupted` instead of `error`.
+- `pi.tool.error` (ERROR) → `gen_ai.execute_tool.exception` (WARN); its `error.message` is now `exception.message`, and `exception.type` carries the tool error kind.
+- `pi.turn` no longer carries `gen_ai.usage.*` or `pi.cost.*`; read them from the child inference span. `invoke_agent pi` and the `pi.interaction.settled` log now carry interaction token and cost totals. To total a trace's tokens, sum `gen_ai.usage.*` over inference spans (`gen_ai.operation.name` in `chat`, `generate_content`) only.
+- `gen_ai.provider.name` uses the well-known GenAI value where one exists (for example `aws.bedrock`, `gcp.gemini`), on spans, metrics, and logs. Queries that filter on the raw Pi id need the new value.
+- Added `gen_ai.request.reasoning.level`, `gen_ai.response.time_to_first_chunk`, `gen_ai.conversation.compacted`, and the `gen_ai.client.inference.time_to_first_chunk` histogram.
 
 ## Migration from schema version 3
 
