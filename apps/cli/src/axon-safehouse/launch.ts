@@ -482,7 +482,14 @@ export async function createAxonSafehouseLaunchSpec(
     // Every launch purpose can read/write the entire managed home, including
     // shared helpers, project Pi state, atomic-write siblings and runtime packages.
     const writableDirectories = [axonHome, temporary, ...SYSTEM_WRITE_PATHS, tmpdir()];
-    if (purpose === "session" && !catalogOnly) await privateDirectory(paths.piSessions);
+    if (purpose === "session" && !catalogOnly) {
+      await privateDirectory(paths.piSessions);
+      // pi-extensible-workflows keeps run journals and session leases in ~/.pi/workflows
+      // and offers no override, so sessions get exactly that directory, not the rest of ~/.pi.
+      const workflowStore = join(home, ".pi", "workflows");
+      await privateDirectory(workflowStore);
+      writableDirectories.push(workflowStore);
+    }
     for (const path of new Set(
       await Promise.all(writableDirectories.map((path) => canonicalPath(path))),
     )) {

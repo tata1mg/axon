@@ -44,7 +44,7 @@
         "@opentelemetry/semantic-conventions": "1.43.0",
         "@types/bun": "^1.4.4",
         "@types/proper-lockfile": "4.1.4",
-        "pi-extensible-workflows": "6.3.0",
+        "pi-extensible-workflows": "6.4.0",
         "pi-provider-litellm": "4.7.3",
         "typescript": "^7.0.2",
       },
@@ -389,7 +389,7 @@
 
     "path-key": ["path-key@3.1.1", "https://registry.yarnpkg.com/path-key/-/path-key-3.1.1.tgz", {}, "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q=="],
 
-    "pi-extensible-workflows": ["pi-extensible-workflows@6.3.0", "", { "dependencies": { "acorn": "^8.17.0", "minimatch": "^10.2.5" }, "peerDependencies": { "@earendil-works/pi-ai": "*", "@earendil-works/pi-coding-agent": ">=0.99.0", "@earendil-works/pi-tui": "*", "typebox": "*" } }, "sha512-hZOT7ldLSa291LTECzTp8EvWOUlD+7avT30zawwubipobMVKK83JCXaP/4VHaRfoZ/U2hiw+CN0mWd8jaN0/Pg=="],
+    "pi-extensible-workflows": ["pi-extensible-workflows@6.4.0", "", { "dependencies": { "acorn": "^8.17.0", "minimatch": "^11.0.8" }, "peerDependencies": { "@earendil-works/pi-ai": "*", "@earendil-works/pi-coding-agent": ">=0.99.0", "@earendil-works/pi-tui": "*", "typebox": "*" } }, "sha512-OfGDB9ok5YhzjhERUqbrr2Tnm2P0eLucoUFrIdKtHk4T/bQlgy0ZDWt17eKOBJuD31nebkADcLVyMFEuTGF2fA=="],
 
     "pi-provider-litellm": ["pi-provider-litellm@4.7.3", "https://registry.yarnpkg.com/pi-provider-litellm/-/pi-provider-litellm-4.7.3.tgz", { "peerDependencies": { "@earendil-works/pi-ai": ">=0.99.2", "@earendil-works/pi-coding-agent": ">=0.99.2" }, "optionalPeers": ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"] }, "sha512-E7GJWssydn8Kdl81r6jxFGaFJk+/UczNc1KGqbraaKPb0oFGGYR44C56hQoNOqPYXMCEprt0fbtTd+w3TZlAcw=="],
 
@@ -461,8 +461,10 @@
 
     "p-retry/retry": ["retry@0.13.1", "https://registry.yarnpkg.com/retry/-/retry-0.13.1.tgz", {}, "sha512-XQBQ3I8W1Cge0Seh+6gjj03LbmRFWuoszgK9ooCpwYIrhhoO80pfq4cUkU5DkknwfOfFteRwlZ56PYOGYyFWdg=="],
 
-    "pi-extensible-workflows/minimatch": ["minimatch@10.2.6", "", { "dependencies": { "brace-expansion": "^5.0.8" } }, "sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A=="],
+    "pi-extensible-workflows/minimatch": ["minimatch@11.0.9", "", { "dependencies": { "@isaacs/nonrecursive-glob-match": "^1.1.0", "brace-expansion": "^5.0.12" } }, "sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q=="],
 
     "gaxios/https-proxy-agent/agent-base": ["agent-base@7.1.4", "https://registry.yarnpkg.com/agent-base/-/agent-base-7.1.4.tgz", {}, "sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ=="],
+
+    "pi-extensible-workflows/minimatch/@isaacs/nonrecursive-glob-match": ["@isaacs/nonrecursive-glob-match@1.1.0", "", {}, "sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw=="],
   }
 }

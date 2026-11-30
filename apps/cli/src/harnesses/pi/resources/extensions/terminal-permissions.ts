@@ -258,6 +258,44 @@ function decide(
   return { action: "allow", reason: "standard_mode" };
 }
 
+function quoteArgument(argument: string): string {
+  // Single quotes keep every character literal; an embedded quote closes the string, is
+  // double-quoted, and reopens it, which the guard's grammar reads as one word.
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(argument)
+    ? argument
+    : `'${argument.replaceAll("'", `'"'"'`)}'`;
+}
+
+export interface CommandPolicyDecision {
+  readonly action: Decision["action"];
+  readonly reason: string;
+  readonly approvalTimeoutMs: number;
+}
+
+/**
+ * Policy for an argv command a saved workflow step runs without a shell. It is quoted for
+ * the Bash grammar the terminal tools use, so the same block and approval lists apply.
+ */
+export function evaluateCommandPolicy(argv: readonly string[]): CommandPolicyDecision {
+  let config: TerminalConfig;
+  try {
+    config = readConfig();
+  } catch {
+    return {
+      action: "block",
+      reason: "Terminal execution blocked: invalid permission configuration",
+      approvalTimeoutMs: 60_000,
+    };
+  }
+  const yoloMode = config.yoloAvailable && readYoloPreference(terminalPreferencesPath());
+  const decision = decide(argv.map(quoteArgument).join(" "), "bash", config, yoloMode, false, false);
+  return {
+    action: decision.action,
+    reason: DECISION_REASONS[decision.reason],
+    approvalTimeoutMs: config.approvalTimeoutMs,
+  };
+}
+
 /** Extend the native schema without replacing native rendering or execution semantics. */
 function registerShellTools(pi: ExtensionAPI): void {
   for (const shell of ["bash", "powershell"] as const) {

@@ -149,6 +149,14 @@ describe("Axon Safehouse backend filesystem grants", () => {
     PI_AXON_SAFEHOUSE_OPERATIONS: "1",
   };
 
+  test("sessions may write the workflow engine's store, but not the rest of ~/.pi", async () => {
+    const store = join(await realpath(homedir()), ".pi", "workflows");
+    const session = (await launch("session", {}, brokered)).join("\n");
+    expect(session).toContain(`(subpath ${JSON.stringify(store)})`);
+    expect(session).not.toContain(`(subpath ${JSON.stringify(dirname(store))})`);
+    expect((await launch("operation", {})).join("\n")).not.toContain(JSON.stringify(store));
+  });
+
   test("operations get backend read-only and read/write grants", async () => {
     const { shared, output, policy } = await directories();
     const profile = await launch("operation", policy);

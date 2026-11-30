@@ -239,9 +239,9 @@ describe("Pi package manifest", () => {
       },
       {
         id: "pi-extensible-workflows",
-        installTarget: "npm:pi-extensible-workflows@6.3.0",
-        updateOwner: "axon",
-        versionPolicy: { kind: "exact", version: "6.3.0" },
+          installTarget: "npm:pi-extensible-workflows@6.4.0",
+          updateOwner: "axon",
+          versionPolicy: { kind: "exact", version: "6.4.0" },
       },
       {
         id: "pi-review",
@@ -1024,6 +1024,7 @@ describe("package and resource locks", () => {
       "pi-org-telemetry.mjs",
       "custom-agents.ts",
       "custom-workflows.ts",
+      "custom-run.mjs",
       "subagent-provider.ts",
       "model-recommender.ts",
       "session-backup.mjs",

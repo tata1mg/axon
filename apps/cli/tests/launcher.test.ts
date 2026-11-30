@@ -358,6 +358,8 @@ describe("launcher dispatch", () => {
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "custom-workflows.ts"),
       "--extension",
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "custom-run.mjs"),
+      "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "subagent-provider.ts"),
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "model-recommender.ts"),
@@ -402,11 +404,8 @@ describe("launcher dispatch", () => {
     expect(initialStderr).toBe("");
     expect(initialStatus).toBe(0);
 
-    // Startup settings are project-scoped, so exercise the same lock as the launcher.
-    const { piPackageLock: lockPath } = await resolveProjectAxonPaths(
-      resolveAxonPaths(environment),
-      projectRoot,
-    );
+    // Required packages use the managed global lock, just like the launcher.
+    const { piPackageLock: lockPath } = resolveAxonPaths(environment);
     await mkdir(lockPath);
     const owner = {
       createdAt: Date.now(),

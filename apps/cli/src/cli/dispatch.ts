@@ -17,6 +17,7 @@ import { resolveAxonPaths } from "../product/paths.ts";
 import { runStartupUpdate, scheduleBackgroundUpdate } from "../updater/startup.ts";
 import { runBackgroundUpdate } from "../updater/update.ts";
 import { ensureAuthenticatedSession } from "./auth/ensure-session.ts";
+import { runCustomRun, runCustomRunManagement } from "./commands/custom-run.ts";
 import { runLauncherProgram } from "./launcher-program.ts";
 
 async function runDefaultHarness(): Promise<void> {
@@ -65,6 +66,21 @@ export async function dispatch(
   const registration = resolveHarnessRegistration(head);
 
   if (registration !== undefined) {
+    // Saved execution is a deterministic headless route, never a parent prompt.
+    // Select the project and validate inputs before authentication or setup.
+    if (registration.id === "pi" && harnessArguments[0] === "run") {
+      await runCustomRun(harnessArguments.slice(1), safehouseDisabled);
+      return;
+    }
+    // Saved-run management; other `workflow ...` text stays an ordinary Pi prompt.
+    if (
+      registration.id === "pi" &&
+      harnessArguments[0] === "workflow" &&
+      ["list", "status", "stop", "retry", "resume"].includes(harnessArguments[1] ?? "")
+    ) {
+      await runCustomRunManagement(harnessArguments.slice(1), safehouseDisabled);
+      return;
+    }
     // Provider diagnostics need the managed version before login. Reading the pin
     // never resolves, installs or executes Pi, so no Axon Safehouse authorization is bypassed.
     if (

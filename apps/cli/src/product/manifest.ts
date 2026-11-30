@@ -11,6 +11,9 @@ import compactionExtensionAsset from "../harnesses/pi/resources/extensions/compa
 import customAgentsExtensionAsset from "../harnesses/pi/resources/extensions/custom-agents.ts" with {
   type: "file",
 };
+import customRunExtensionAsset from "../harnesses/pi/resources/extensions/custom-run.mjs" with {
+  type: "file",
+};
 import customWorkflowsExtensionAsset from "../harnesses/pi/resources/extensions/custom-workflows.ts" with {
   type: "file",
 };
@@ -121,6 +124,12 @@ const CUSTOM_WORKFLOWS_RESOURCE = Object.freeze({
   destination: "pi/extensions/custom-workflows.ts",
 }) satisfies PiResourceManifestEntry;
 
+const CUSTOM_RUN_RESOURCE = Object.freeze({
+  id: "custom-run",
+  type: "extension",
+  destination: "pi/extensions/custom-run.mjs",
+}) satisfies PiResourceManifestEntry;
+
 const SUBAGENT_PROVIDER_RESOURCE = Object.freeze({
   id: "subagent-provider",
   type: "extension",
@@ -158,7 +167,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "26",
+  revision: "27",
   pi: {
     packages: [
       {
@@ -179,7 +188,7 @@ export const AXON_MANIFEST = parseAxonManifest({
         id: "pi-extensible-workflows",
         source: "npm:pi-extensible-workflows",
         required: true,
-        versionPolicy: { kind: "exact", version: "6.3.0" },
+        versionPolicy: { kind: "exact", version: "6.4.0" },
         install: { action: "pi.install" },
       },
       {
@@ -200,6 +209,7 @@ export const AXON_MANIFEST = parseAxonManifest({
       AXON_AUTH_RESOURCE,
       CUSTOM_AGENTS_RESOURCE,
       CUSTOM_WORKFLOWS_RESOURCE,
+      CUSTOM_RUN_RESOURCE,
       SUBAGENT_PROVIDER_RESOURCE,
       MODEL_RECOMMENDER_RESOURCE,
       SESSION_BACKUP_RESOURCE,
@@ -250,6 +260,10 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
   Object.freeze({
     ...CUSTOM_WORKFLOWS_RESOURCE,
     sourcePath: customWorkflowsExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...CUSTOM_RUN_RESOURCE,
+    sourcePath: customRunExtensionAsset as unknown as string,
   }),
   Object.freeze({
     ...SUBAGENT_PROVIDER_RESOURCE,
