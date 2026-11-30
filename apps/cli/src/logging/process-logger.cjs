@@ -14,6 +14,9 @@ const { formatWithOptions, stripVTControlCharacters } = require("node:util");
 
 const MAX_LOG_BYTES = 1024 * 1024;
 const MAX_MESSAGE_CHARACTERS = 64 * 1024;
+const MAX_BUFFER_CHARACTERS = 64 * 1024;
+// The runtime's default printout of an event the "warning" listener already records with its stack.
+const RUNTIME_WARNING_ECHO = /^\((?:node:\d+\)\s|Use `[^`]*--trace-)/;
 const SENSITIVE_NAME = /token|secret|password|credential|api[_-]?key|authorization|cookie/i;
 
 // This standalone CommonJS module is also preloaded by Node before Pi starts.
@@ -27,6 +30,10 @@ function createProcessLogger(home, options = {}) {
     .sort((left, right) => right.length - left.length);
   let ready = false;
   let installed = false;
+  let descriptor;
+  let size = 0;
+  let buffered = "";
+  let flushScheduled = false;
   let consoleDepth = 0;
   let pendingStderr = "";
   let discardingStderr = false;
@@ -43,7 +50,7 @@ function createProcessLogger(home, options = {}) {
     );
     message = message.replace(/\b(Bearer|Basic)\s+[^\s"'<>`,;)\]}]+/gi, "$1 [REDACTED]");
     message = message.replace(/(https?:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@");
-    return stripVTControlCharacters(message).replace(/[\p{Cc}&&[^\n\t]]/v, "");
+    return stripVTControlCharacters(message).replace(/[\p{Cc}&&[^\n\t]]/gv, "");
   }
 
   function ensureDirectory(path) {
@@ -60,7 +67,7 @@ function createProcessLogger(home, options = {}) {
     }
   }
 
-  function append(line) {
+  function openLog() {
     if (!ready) {
       // Do not follow a replaced logs directory or process directory.
       ensureDirectory(home);
@@ -68,36 +75,74 @@ function createProcessLogger(home, options = {}) {
       ensureDirectory(directory);
       ready = true;
     }
-    const openLog = () =>
-      openSync(
-        logFile,
-        constants.O_WRONLY |
-          constants.O_APPEND |
-          constants.O_CREAT |
-          constants.O_NOFOLLOW |
-          constants.O_NONBLOCK,
-        0o600,
-      );
-    let descriptor = openLog();
+    const opened = openSync(
+      logFile,
+      constants.O_WRONLY |
+        constants.O_APPEND |
+        constants.O_CREAT |
+        constants.O_NOFOLLOW |
+        constants.O_NONBLOCK,
+      0o600,
+    );
     try {
-      const status = fstatSync(descriptor);
+      const status = fstatSync(opened);
       if (
         !status.isFile() ||
         status.nlink !== 1 ||
         (process.getuid && status.uid !== process.getuid())
       ) {
-        return;
+        throw new Error("Log file is not private");
       }
-      fchmodSync(descriptor, 0o600);
-      if (status.size + Buffer.byteLength(line) > MAX_LOG_BYTES) {
-        closeSync(descriptor);
-        descriptor = undefined;
+      fchmodSync(opened, 0o600);
+      size = status.size;
+      return opened;
+    } catch (error) {
+      closeSync(opened);
+      throw error;
+    }
+  }
+
+  function closeLog() {
+    if (descriptor === undefined) return;
+    const closing = descriptor;
+    descriptor = undefined;
+    try {
+      closeSync(closing);
+    } catch {}
+  }
+
+  // One verified descriptor stays open, so a batch costs a single write rather than
+  // an open/fstat/fchmod/write/close sequence per line on the host's main thread.
+  function writeBuffered() {
+    if (!buffered) return;
+    const text = buffered;
+    buffered = "";
+    try {
+      if (descriptor === undefined) descriptor = openLog();
+      const bytes = Buffer.byteLength(text);
+      if (size > 0 && size + bytes > MAX_LOG_BYTES) {
+        closeLog();
         renameSync(logFile, `${logFile}.1`);
         descriptor = openLog();
       }
-      appendFileSync(descriptor, line, "utf8");
-    } finally {
-      if (descriptor !== undefined) closeSync(descriptor);
+      appendFileSync(descriptor, text, "utf8");
+      size += bytes;
+    } catch {
+      closeLog();
+    }
+  }
+
+  function append(line, immediate) {
+    buffered += line;
+    // Errors are written at once so a crash cannot lose them; the rest batch per tick.
+    if (immediate || !installed || buffered.length >= MAX_BUFFER_CHARACTERS) {
+      writeBuffered();
+    } else if (!flushScheduled) {
+      flushScheduled = true;
+      setImmediate(() => {
+        flushScheduled = false;
+        writeBuffered();
+      });
     }
   }
 
@@ -126,6 +171,7 @@ function createProcessLogger(home, options = {}) {
           .split(/\r?\n/)
           .map((line) => `${prefix}${line}`)
           .join("\n")}\n`,
+        level === "error",
       );
     } catch {
       // Never recurse through console, mask an application error, or break the TUI.
@@ -151,7 +197,9 @@ function createProcessLogger(home, options = {}) {
       ]) {
         const original = console[method];
         const replacement = function (...args) {
-          log(level, ...args);
+          if (!(typeof args[0] === "string" && RUNTIME_WARNING_ECHO.test(args[0]))) {
+            log(level, ...args);
+          }
           consoleDepth++;
           try {
             return original.apply(this, args);
@@ -172,6 +220,9 @@ function createProcessLogger(home, options = {}) {
         if (consoleDepth === 0) {
           try {
             const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+            if (!pendingStderr && !discardingStderr && RUNTIME_WARNING_ECHO.test(text)) {
+              return originalWrite.call(this, chunk, ...args);
+            }
             for (const part of text.split(/(?<=\n)/)) {
               if (!discardingStderr) pendingStderr += part;
               if (pendingStderr.length > MAX_MESSAGE_CHARACTERS) {
@@ -201,6 +252,8 @@ function createProcessLogger(home, options = {}) {
       const onExit = (code) => {
         logger.flush();
         log(code === 0 ? "info" : "error", "Process exited", { exitCode: code });
+        // Scheduled writes never run once the process is exiting.
+        writeBuffered();
       };
       // Monitoring does not suppress the runtime's normal fatal-error behavior.
       process.on("uncaughtExceptionMonitor", onException);
@@ -218,12 +271,14 @@ function createProcessLogger(home, options = {}) {
         pendingStderr = "";
         discardingStderr = false;
       }
+      writeBuffered();
     },
     dispose() {
       logger.flush();
       for (const restore of restorers.reverse()) restore();
       restorers.length = 0;
       installed = false;
+      closeLog();
     },
   };
   return logger;

@@ -1,27 +1,31 @@
-import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { BUILD_INFO } from "../build-info.ts";
-import { createRelayRedactor } from "../cli/auth/relay-error-details.ts";
+import {
+  createRelayRedactor,
+  type RelayRedactor,
+  relayErrorDetails,
+} from "../cli/auth/relay-error-details.ts";
 import type { EnvironmentOverrides } from "../launcher/environment.ts";
 import { type AxonPaths, resolveAxonPaths } from "../product/paths.ts";
 import { createProcessLogger, type ProcessLogger } from "./process-logger.cjs";
 import processLoggerAsset from "./process-logger-preload.cjs" with { type: "file" };
+import { pruneExpiredLogs } from "./retention.ts";
 
 let currentLogger: ProcessLogger | undefined;
-
-export function processLogFile(paths: AxonPaths, pid: number = process.pid): string {
-  return join(paths.home, "logs", `pid_${pid}`, "debug.log");
-}
+let currentRedactor: RelayRedactor | undefined;
 
 export function initializeLauncherLogging(): ProcessLogger {
   const redactor = createRelayRedactor();
+  currentRedactor = redactor;
   for (const [name, value] of Object.entries(process.env)) {
     if (/token|secret|password|credential|api[_-]?key|authorization|cookie/i.test(name)) {
       redactor.protectSecret(value);
     }
   }
-  const logger = createProcessLogger(resolveAxonPaths().home, {
+  const paths = resolveAxonPaths();
+  const logger = createProcessLogger(paths.home, {
     redact: (message) => redactor.text(message, 64 * 1024),
   });
   currentLogger = logger;
@@ -31,7 +35,23 @@ export function initializeLauncherLogging(): ProcessLogger {
     version: BUILD_INFO.version,
     runtime: `bun/${Bun.version}`,
   });
+  // Background cleanup: never delays startup, and a failure only costs disk space.
+  void pruneExpiredLogs(paths.logs).then(
+    ({ removed }) => {
+      if (removed.length > 0) logger.info("Removed expired logs", { count: removed.length });
+    },
+    (error: unknown) => logger.warn("Could not remove expired logs", errorDetails(error)),
+  );
   return logger;
+}
+
+/**
+ * Reduces an error to a fixed, redacted set of fields before it is persisted. Formatting the raw
+ * object would write every enumerable property of the error and its causes, which can include
+ * request headers or bodies carrying credentials the redactor has never seen.
+ */
+export function errorDetails(error: unknown): unknown {
+  return relayErrorDetails(error, currentRedactor ?? createRelayRedactor()).error;
 }
 
 export const log = {
@@ -55,9 +75,8 @@ export async function createPiLoggingOverrides(
   try {
     const bytes = await Bun.file(processLoggerAsset as unknown as string).bytes();
     const hash = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-    const logsDirectory = join(paths.home, "logs");
-    const directory = join(logsDirectory, "runtime");
-    for (const parent of [paths.home, logsDirectory, directory]) {
+    const directory = join(paths.logs, "runtime");
+    for (const parent of [paths.home, paths.logs, directory]) {
       await mkdir(parent, { recursive: true, mode: 0o700 });
       const status = await lstat(parent);
       // A readable home is allowed, but other users must not be able to replace the preload path.
@@ -87,6 +106,9 @@ export async function createPiLoggingOverrides(
     ) {
       throw new Error("Unsafe logging preload");
     }
+    // Mark the preload as in use so log retention never removes it from under a launch.
+    const now = new Date();
+    await utimes(preload, now, now);
     // Node canonicalizes preload filenames, including macOS /var -> /private/var.
     const resolvedPreload = await realpath(preload);
     const option = `--require ${JSON.stringify(resolvedPreload)}`;
@@ -98,7 +120,7 @@ export async function createPiLoggingOverrides(
     };
   } catch (error) {
     // Logging is optional infrastructure, never a new reason for startup to fail.
-    log.warn("Could not enable Pi runtime file logging", error);
+    log.warn("Could not enable Pi runtime file logging", errorDetails(error));
     return cleared;
   }
 }
