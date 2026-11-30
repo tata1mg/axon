@@ -5,6 +5,7 @@ import { PRODUCT_IDENTITY } from "./identity.ts";
 
 export interface AxonPaths {
   readonly home: string;
+  readonly logs: string;
   readonly sharedAuthDirectory: string;
   readonly sharedAuthFile: string;
   readonly sharedAuthLock: string;
@@ -48,6 +49,8 @@ export function resolveAxonPaths(
 
   return Object.freeze({
     home,
+    // process-logger.cjs derives the same folder itself: it runs standalone inside Pi.
+    logs: join(home, "logs"),
     sharedAuthDirectory,
     sharedAuthFile: join(sharedAuthDirectory, PRODUCT_IDENTITY.sharedAuthFileName),
     sharedAuthLock: join(sharedAuthDirectory, "locks", "session.lock"),

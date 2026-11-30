@@ -11,6 +11,7 @@ import type { EnvironmentOverrides } from "../../launcher/environment.ts";
 import { LauncherError } from "../../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../../launcher/exit-status.ts";
 import { isRunningManagedBinary } from "../../launcher/managed-binary.ts";
+import { createPiLoggingOverrides } from "../../logging/logger.ts";
 import { PRODUCT_IDENTITY } from "../../product/identity.ts";
 import type { AxonPaths } from "../../product/paths.ts";
 import { closeProductTelemetry, initializeProductTelemetry } from "../../telemetry/client.ts";
@@ -270,6 +271,7 @@ export function createPiAdapter(): HarnessAdapter {
           webSearchOverrides,
           terminalPermissionsOverrides,
           featureOverrides,
+          await createPiLoggingOverrides(context.paths, context.environment),
           createProgramResumeOverrides(context.environment, {
             interactive: setup.invocationKind === "interactive",
             userArguments,

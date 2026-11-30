@@ -121,7 +121,7 @@ export function createRelayDiagnostics(paths: AxonPaths): {
   serverFailure(error: unknown): Promise<void>;
   start(request: Request, url: URL): RelayRequestDiagnostics;
 } {
-  const logFile = join(paths.home, "logs", "relay.log");
+  const logFile = join(paths.logs, "relay.log");
   // Preserve more than the runtime's usual ten frames for errors created after
   // relay startup, without allowing unbounded stacks in recursive code.
   Error.stackTraceLimit = Math.max(Error.stackTraceLimit ?? 10, 50);
