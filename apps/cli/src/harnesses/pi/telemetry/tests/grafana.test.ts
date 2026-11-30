@@ -141,16 +141,17 @@ test("Trend interval controls the bucket and minimum step on the selected trend 
   assert.equal(interval.multi, false);
   assert.equal(interval.includeAll, false);
   const expected = [
-    "Sessions and interactions",
+    "Session starts and agent tasks",
+    "New sessions vs user prompts",
     "Cost over time by model",
     "Token usage by type",
     "Reasoning effort mix over time",
     "Runs, turns and inputs",
     "Session cost distribution",
     "Session duration",
-    "Interactions per session",
+    "Agent tasks per session",
     "Tokens per session",
-    "Calls per interaction",
+    "Calls per agent task",
     "Turn and run duration",
     "Tool latency p95 by tool",
     "Time waiting on the user",
@@ -328,7 +329,7 @@ test("every Grafana trace query uses email selection and bounded TraceQL search"
 });
 
 test("interaction traces retain the current span name and repository selection", () => {
-  const panel = dashboard.panels.find((panel) => panel.title === "Recent interaction traces");
+  const panel = dashboard.panels.find((panel) => panel.title === "Recent agent task traces");
   assert.ok(panel);
   assert.equal(panel.datasource.type, "tempo");
   assert.equal(panel.targets.length, 1);

@@ -9,6 +9,7 @@ import {
   type LocalSkill,
   needsAttention,
   type SkillFilter,
+  type SkillLocation,
   type SkillsView,
   skillTag,
   visibleSkills,
@@ -26,7 +27,7 @@ function PageHead({ children }: { children?: ReactNode }) {
           Changes apply after <code>/reload</code> in a running Pi session.
         </p>
       </div>
-      {children}
+      {children && <div className="page-actions">{children}</div>}
     </div>
   );
 }
@@ -44,28 +45,47 @@ function SkeletonList() {
   );
 }
 
-function SkillRow({ skill, onCopy }: { skill: LocalSkill; onCopy?: () => void }) {
+function SkillListHead() {
+  return (
+    <div className="server-list-head skill-list-head" aria-hidden="true">
+      <span>Skill</span>
+      <span>Folder</span>
+      <span>Invoked by</span>
+      <span>Status</span>
+      <span />
+    </div>
+  );
+}
+
+/** The path below its skill folder, so rows don't repeat the long location prefix. */
+function relativePath(skill: LocalSkill, locations: readonly SkillLocation[]): string {
+  const root = locations.find(({ id }) => id === skill.location)?.path;
+  if (!root || !skill.path.startsWith(`${root}/`)) return skill.path;
+  return skill.path.slice(root.length + 1);
+}
+
+function SkillRow({
+  skill,
+  path,
+  onCopy,
+}: {
+  skill: LocalSkill;
+  path: string;
+  onCopy?: () => void;
+}) {
   const tag = skillTag(skill);
   return (
-    <li className="server" data-state={skill.status}>
-      <span className="server-icon">
-        <Icon name={skill.status === "not_loaded" ? "alert" : "book"} />
-      </span>
+    <li className="server skill" data-state={skill.status}>
       <div className="server-main">
         <div className="server-head">
           <h2 className="server-name">{skill.name}</h2>
-          <span className="tag">{LOCATION_LABELS[skill.location]}</span>
-          {!skill.modelInvocation && (
-            <span className="tag tag-muted" title="disable-model-invocation is set">
-              Only via /skill:{skill.name}
-            </span>
-          )}
-          {tag && <span className={`tag tag-${tag.tone}`}>{tag.label}</span>}
         </div>
         <p className={skill.description ? "server-desc" : "server-desc placeholder"}>
           {skill.description || "No description"}
         </p>
-        <code className="server-target">{skill.path}</code>
+        <code className="server-target" title={skill.path}>
+          {path}
+        </code>
         {skill.problems.length > 0 && (
           <ul className="skill-problems">
             {skill.problems.map((problem) => (
@@ -74,13 +94,37 @@ function SkillRow({ skill, onCopy }: { skill: LocalSkill; onCopy?: () => void })
           </ul>
         )}
       </div>
+      <div className="server-col">
+        <span className="sr-only">Folder: </span>
+        {LOCATION_LABELS[skill.location]}
+      </div>
+      <div className="server-col">
+        <span className="sr-only">Invoked by: </span>
+        {skill.modelInvocation ? (
+          "Pi or /skill"
+        ) : (
+          <code className="skill-command" title="disable-model-invocation is set">
+            /skill:{skill.name}
+          </code>
+        )}
+      </div>
+      <div className="server-col">
+        <span className="sr-only">Status: </span>
+        {tag ? (
+          <span className={`status status-${tag.tone === "warn" ? "danger" : "muted"}`}>
+            {tag.label}
+          </span>
+        ) : (
+          <span className="status status-ok">Loaded</span>
+        )}
+      </div>
       <div className="server-actions">
         {onCopy && (
           <button
             className="btn btn-icon btn-ghost btn-sm"
             type="button"
             aria-label={`Copy the path of ${skill.name}`}
-            title="Copy path"
+            title="Copy full path"
             onClick={onCopy}
           >
             <Icon name="copy" />
@@ -92,7 +136,7 @@ function SkillRow({ skill, onCopy }: { skill: LocalSkill; onCopy?: () => void })
 }
 
 /** Read-only: lists what Pi loads from the user-level skill folders, including broken entries. */
-export function SkillsPage() {
+export function SkillsPage({ onCount }: { onCount?: (skills: number) => void }) {
   const { endSession } = useHub();
   const { toast } = useFeedback();
   const [view, setView] = useState<SkillsView>();
@@ -127,6 +171,9 @@ export function SkillsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (view) onCount?.(view.skills.length);
+  }, [view, onCount]);
 
   // Pick up skills added or edited while this tab was in the background.
   useEffect(() => {
@@ -211,15 +258,13 @@ export function SkillsPage() {
             </fieldset>
           </div>
         )}
-        <ul
-          className={attention > 0 ? "server-list" : "server-list skills-list-spaced"}
-          aria-label="Skills"
-          aria-busy={loading}
-        >
+        <SkillListHead />
+        <ul className="server-list" aria-label="Skills" aria-busy={loading}>
           {visible.map((skill) => (
             <SkillRow
               key={skill.path}
               skill={skill}
+              path={relativePath(skill, view.locations)}
               {...(canCopy ? { onCopy: () => void copyPath(skill.path) } : {})}
             />
           ))}

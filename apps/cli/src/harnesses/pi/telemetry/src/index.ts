@@ -1,16 +1,26 @@
-import { basename } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   PRODUCT_EVENT_CHANNEL,
   type ProductEvent,
   sanitizeProductEvent,
 } from "../../../../telemetry/product-events.ts";
+import { semconvProviderName } from "./attributes.ts";
 import { resolveConfig as defaultResolveConfig, type OrgTelemetryConfig } from "./config.ts";
 import {
   readPiVersion as defaultReadPiVersion,
   describeEnvironment,
   type ResourceEnvironment,
 } from "./environment.ts";
+import {
+  classifyLlmError,
+  classifyToolError,
+  errorSnippet,
+  ToolExecutionError,
+  toolResultText,
+} from "./errors.ts";
 import {
   resolveIdentity as defaultResolveIdentity,
   type IdentityOptions,
@@ -45,6 +55,17 @@ export interface TelemetryDependencies {
     environment: ResourceEnvironment,
     options: RuntimeOptions,
   ) => TelemetryRuntime;
+  /** Directory Axon installs its extensions into; only a shell wrapper there is trusted. */
+  readonly axonExtensionDirectory: string | undefined;
+}
+
+/** Axon installs this extension beside its shell wrapper, in a runtime directory it owns. */
+function ownDirectory(): string | undefined {
+  try {
+    return dirname(fileURLToPath(import.meta.url));
+  } catch {
+    return undefined;
+  }
 }
 
 const defaultDependencies: TelemetryDependencies = {
@@ -53,6 +74,7 @@ const defaultDependencies: TelemetryDependencies = {
   resolveRepoSlug: defaultResolveRepoSlug,
   readPiVersion: defaultReadPiVersion,
   createRuntime: createOtelRuntime,
+  axonExtensionDirectory: ownDirectory(),
 };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -119,7 +141,8 @@ function summarizeUsage(value: unknown): UsageDetails | undefined {
 function summarizeAssistant(value: unknown, cwd: string): AssistantDetails {
   const message = asRecord(value);
   if (message?.role !== "assistant") return {};
-  const provider = stringValue(message, "provider");
+  const piProvider = stringValue(message, "provider");
+  const provider = piProvider ? semconvProviderName(piProvider) : undefined;
   // `responseModel` is the provider-reported model; `model` is the requested one.
   const model = stringValue(message, "responseModel");
   const requestModel = stringValue(message, "model");
@@ -209,6 +232,34 @@ function contextDetails(ctx: ExtensionContext): Partial<LlmStartDetails> {
   }
 }
 
+const SHELL_TOOLS = new Set(["bash", "powershell"]);
+// Axon replaces the native shell tools with an approval wrapper that delegates to Pi's own
+// implementation, so its structured exit code is the native one.
+const AXON_SHELL_WRAPPER = /^terminal-permissions\.(?:m?js|ts)$/;
+
+function canonicalDirectory(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/**
+ * Only Axon's own wrapper, installed beside this extension, is trusted: a project extension with
+ * the same file name must not have its self-reported exit code exported as process metadata.
+ */
+function isAxonShellWrapper(path: string | undefined, axonDirectory: string | undefined): boolean {
+  if (!path || !axonDirectory || !AXON_SHELL_WRAPPER.test(basename(path))) return false;
+  return canonicalDirectory(dirname(path)) === canonicalDirectory(axonDirectory);
+}
+
+interface ToolSourceEntry {
+  readonly source: string;
+  readonly scope: string;
+  readonly nativeShell: boolean;
+}
+
 function classifyToolSource(source: string | undefined): string {
   if (!source) return "unknown";
   if (source === "builtin" || source === "sdk") return source;
@@ -253,9 +304,11 @@ export function createPiOrgTelemetry(
     });
     let pendingProjectTrust: string | undefined;
     let cwd = process.cwd();
-    let toolSources: Map<string, { source: string; scope: string }> | undefined;
+    let toolSources: Map<string, ToolSourceEntry> | undefined;
     let activeRun = false;
     let requestPhase = false;
+    /** The latest foreground request context included a compaction summary. */
+    let contextCompacted = false;
     let pendingRequest:
       | {
           details: Partial<LlmStartDetails>;
@@ -265,8 +318,9 @@ export function createPiOrgTelemetry(
         }
       | undefined;
 
-    function observeInference(provider?: string, model?: string, api?: string): void {
+    function observeInference(piProvider?: string, model?: string, api?: string): void {
       if (!tracker || !activeRun || tracker.hasOpenLlm()) return;
+      const provider = piProvider ? semconvProviderName(piProvider) : undefined;
       const operation = inferenceOperation(api);
       const observed =
         pendingRequest && !pendingRequest.ambiguous && provider && model && operation;
@@ -306,23 +360,35 @@ export function createPiOrgTelemetry(
       };
     }
 
-    function toolProvenance(toolName: string): ToolStartDetails {
-      const lookup = (): { source: string; scope: string } | undefined =>
-        toolSources?.get(toolName);
+    function toolEntry(toolName: string): ToolSourceEntry | undefined {
+      const lookup = (): ToolSourceEntry | undefined => toolSources?.get(toolName);
       let found = lookup();
       if (!found) {
         toolSources = new Map();
         for (const tool of pi.getAllTools()) {
+          const source = classifyToolSource(tool.sourceInfo?.source);
           toolSources.set(tool.name, {
-            source: classifyToolSource(tool.sourceInfo?.source),
+            source,
             scope: ["user", "project", "temporary"].includes(tool.sourceInfo?.scope ?? "")
               ? (tool.sourceInfo?.scope ?? "unknown")
               : "unknown",
+            nativeShell:
+              SHELL_TOOLS.has(tool.name) &&
+              (source === "builtin" ||
+                (source === "extension" &&
+                  isAxonShellWrapper(tool.sourceInfo?.path, deps.axonExtensionDirectory))),
           });
         }
         found = lookup();
       }
-      return found ?? { source: "unknown", scope: "unknown" };
+      return found;
+    }
+
+    function toolProvenance(toolName: string): ToolStartDetails {
+      const found = toolEntry(toolName);
+      return found
+        ? { source: found.source, scope: found.scope }
+        : { source: "unknown", scope: "unknown" };
     }
 
     pi.on("project_trust", (event) => {
@@ -510,7 +576,12 @@ export function createPiOrgTelemetry(
           tracker.operationalEvent("pi.provider.correlation_ambiguous");
           return;
         }
-        pendingRequest = { details: contextDetails(ctx), startedAt: Date.now(), ambiguous: false };
+        pendingRequest = {
+          details: { ...contextDetails(ctx), ...(contextCompacted ? { compacted: true } : {}) },
+          startedAt: Date.now(),
+          ambiguous: false,
+        };
+        contextCompacted = false;
       }),
     );
 
@@ -522,6 +593,31 @@ export function createPiOrgTelemetry(
         const response = { status: event.status, ...(requestId ? { requestId } : {}) };
         pendingRequest.response = response;
         if (tracker?.hasOpenLlm()) tracker.noteProviderResponse(response);
+      }),
+    );
+
+    pi.on(
+      "context",
+      guard("context", (event) => {
+        // Read-only: never modify, retain or export messages; only note whether the request
+        // context is a compacted view of the conversation.
+        if (!tracker || !activeRun || !requestPhase) return;
+        contextCompacted = event.messages.some(
+          (message) => asRecord(message)?.role === "compactionSummary",
+        );
+      }),
+    );
+
+    pi.on(
+      "message_update",
+      guard("message_update", (event) => {
+        // Runs per streamed chunk: return before inspecting anything once the first chunk is seen.
+        if (!tracker?.awaitingFirstChunk()) return;
+        const update = asRecord(event.assistantMessageEvent);
+        const type = update?.type;
+        if (type !== "text_delta" && type !== "thinking_delta" && type !== "toolcall_delta") return;
+        if (typeof update?.delta !== "string" || update.delta.length === 0) return;
+        tracker.noteFirstChunk();
       }),
     );
 
@@ -582,17 +678,20 @@ export function createPiOrgTelemetry(
       guard("tool_execution_end", (event, ctx) => {
         if (!tracker) return;
         const aborted = ctx.signal?.aborted === true;
-        tracker.endTool(
-          event.toolCallId,
-          event.isError && !aborted,
-          event.isError && !aborted ? new ToolExecutionError() : undefined,
-          summarizeToolOutput(
-            event.result,
-            event.toolName === "bash" && toolProvenance(event.toolName).source === "builtin",
-          ),
-          undefined,
-          aborted,
-        );
+        const failed = event.isError && !aborted;
+        const nativeShell = toolEntry(event.toolName)?.nativeShell === true;
+        const output = summarizeToolOutput(event.result, nativeShell);
+        let error: ToolExecutionError | undefined;
+        if (failed) {
+          // Only failures are read, and only as a bounded, redacted excerpt.
+          const fromEnd = SHELL_TOOLS.has(event.toolName);
+          const text = toolResultText(event.result, { fromEnd });
+          error = new ToolExecutionError(
+            classifyToolError(event.toolName, text, output.exitCode),
+            errorSnippet(text, ctx.cwd, { fromEnd }),
+          );
+        }
+        tracker.endTool(event.toolCallId, failed, error, output, undefined, aborted);
       }),
     );
 
@@ -656,9 +755,15 @@ export function createPiOrgTelemetry(
         tracker?.endCompaction({
           outcome: event.aborted ? "aborted" : "failed",
           fromExtension: event.fromExtension,
-          // Native provider errors may reflect instructions or conversation content.
-          // Match product telemetry's content-free failure contract.
-          ...(event.aborted ? {} : { error: new Error("Native compaction failed") }),
+          ...(event.aborted
+            ? {}
+            : {
+                error: new Error(
+                  (event.errorMessage && errorSnippet(event.errorMessage, ctx.cwd)) ||
+                    "Native compaction failed",
+                ),
+                errorKind: classifyLlmError(event.errorMessage, undefined),
+              }),
         });
       }),
     );
@@ -668,7 +773,7 @@ export function createPiOrgTelemetry(
       guard("model_select", (event) => {
         const attributes = {
           "pi.model.source": event.source,
-          "gen_ai.provider.name": event.model.provider,
+          "gen_ai.provider.name": semconvProviderName(event.model.provider),
           "gen_ai.request.model": event.model.id,
           ...(event.previousModel
             ? { "pi.model.previous": `${event.previousModel.provider}/${event.previousModel.id}` }
@@ -737,14 +842,6 @@ export function createPiOrgTelemetry(
 
     // Intentionally do not handle before_provider_headers: organization policy selected no gateway injection.
   };
-}
-
-/** Stable classification for failed tool executions; raw tool output is never inspected. */
-class ToolExecutionError extends Error {
-  constructor() {
-    super("Tool execution failed");
-    this.name = "tool_execution_error";
-  }
 }
 
 export default function piOrgTelemetry(pi: ExtensionAPI): void {

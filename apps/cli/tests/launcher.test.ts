@@ -74,6 +74,7 @@ console.log(JSON.stringify({
       "OTEL_EXPORTER_OTLP_ENDPOINT",
       "OTEL_EXPORTER_OTLP_HEADERS",
       "PI_ORG_OTEL_ENABLED",
+      "OSC7577_TOKEN",
     ].includes(name)),
   ),
   cwd: process.cwd(),
@@ -268,6 +269,7 @@ describe("launcher dispatch", () => {
       OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel.example",
       OTEL_EXPORTER_OTLP_HEADERS: "authorization=secret",
       PI_ORG_OTEL_ENABLED: "true",
+      OSC7577_TOKEN: "terminal-resume-token",
     });
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(subprocess.stdout).json(),

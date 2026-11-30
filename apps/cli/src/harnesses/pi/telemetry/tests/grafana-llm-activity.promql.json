@@ -30,7 +30,7 @@
           "values": "_x288 5"
         },
         {
-          "series": "gen_ai_client_operation_duration_seconds_count{user_email=\"one-shot@example.com\",service_instance_id=\"new\"}",
+          "series": "gen_ai_client_inference_duration_seconds_count{user_email=\"one-shot@example.com\",service_instance_id=\"new\"}",
           "values": "_x288 1"
         },
         {
@@ -40,7 +40,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(count(count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1w] offset 1d) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(count(count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1w] offset 1d) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "1d5m",
           "exp_samples": [
             {
@@ -50,7 +50,7 @@
           ]
         },
         {
-          "expr": "(count(count by (user_email) (count_over_time(pi_session_started_total{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d])) unless on (user_email) count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1w] offset 1d) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(count(count by (user_email) (count_over_time(pi_session_started_total{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d])) unless on (user_email) count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1w] offset 1d) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "1d5m",
           "exp_samples": [
             {
@@ -84,7 +84,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(count(count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1w] offset 1d) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(count(count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1w] offset 1d) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "2d",
           "exp_samples": [
             {
@@ -94,7 +94,7 @@
           ]
         },
         {
-          "expr": "(count(count by (user_email) (count_over_time(pi_session_started_total{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d])) unless on (user_email) count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1w] offset 1d) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(count(count by (user_email) (count_over_time(pi_session_started_total{user_email=~\".+\",axon_workflow_name=~\".*\"}[1d])) unless on (user_email) count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1w] offset 1d) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\".+\",axon_workflow_name=~\".*\"}[1d]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "2d",
           "exp_samples": [
             {

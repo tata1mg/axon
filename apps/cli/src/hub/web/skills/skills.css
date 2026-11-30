@@ -1,30 +1,66 @@
-/* My skills: reuses the MCP list rows, plus Pi's load problems. */
+/* My skills: the MCP list rows with skill columns, plus Pi's load problems. */
 
-/* Without the filter toolbar, keep the list clear of the page head. */
-.skills-list-spaced {
-  margin-top: 28px;
+.skill-list-head,
+.server.skill {
+  grid-template-columns: minmax(0, 1fr) 112px 132px 112px 40px;
 }
-
-.server[data-state="not_loaded"] .server-icon {
-  background: var(--warn-soft);
-  color: var(--warn);
+.server[data-state="shadowed"] .server-main,
+.server[data-state="shadowed"] .server-col {
+  opacity: 0.6;
 }
-.server[data-state="shadowed"] .server-icon {
-  background: var(--hover);
-  color: var(--text-3);
-}
-.server[data-state="shadowed"] .server-main {
-  opacity: 0.62;
+.skill-command {
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .skill-problems {
   margin: 8px 0 0;
-  padding-left: 18px;
-  color: var(--warn);
+  padding: 0;
+  list-style: none;
+  color: var(--danger);
   font-size: 12.5px;
+}
+.skill-problems li {
+  display: flex;
+  gap: 8px;
+}
+.skill-problems li::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  flex-shrink: 0;
+  background: currentColor;
 }
 .server[data-state="shadowed"] .skill-problems {
   color: var(--text-2);
 }
 .skill-problems li + li {
   margin-top: 2px;
+}
+
+@media (max-width: 1100px) {
+  .server-list-head.skill-list-head,
+  .server.skill {
+    grid-template-columns: minmax(0, 1fr) 104px 112px 40px;
+  }
+  .server-list-head.skill-list-head > :nth-child(4),
+  .server.skill > .server-col:nth-of-type(4) {
+    display: flex;
+  }
+  .server-list-head.skill-list-head > :nth-child(3),
+  .server.skill > .server-col:nth-of-type(3) {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .server.skill {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .server.skill > .server-col:nth-of-type(2) {
+    display: none;
+  }
+  .server.skill > .server-col:nth-of-type(4) {
+    display: flex;
+    align-self: center;
+  }
 }

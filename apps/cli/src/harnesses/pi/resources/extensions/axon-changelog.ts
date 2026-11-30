@@ -18,6 +18,20 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.2.0",
+    markdown: `## 1.2.0
+
+### New Features
+- New sessions are named automatically from your first prompt, in the background. A name set with \`/name\` is never replaced, and resumed sessions without a name get one from their first message. Paseo, T3 Code, and Ghostex name sessions themselves, so Axon skips naming there; \`--session-naming on|off|auto\` or \`AXON_SESSION_NAMING\` overrides this.
+- Terminals that resume programs after a restart (OSC 7577) bring sessions back with \`axon pi --session <id>\`.
+
+### Changed
+- Updated Pi to 1.7.0.
+- T3 Code MCP tools are called through codemode instead of each being declared to the model.
+- The resume hint shown when you quit Pi is now the matching \`axon pi\` command.
+- Non-interactive sessions check for updates in the background every hour instead of once a day.`,
+  },
+  {
     version: "1.1.0",
     markdown: `## 1.1.0
 

@@ -18,14 +18,14 @@ metadata. Axon changes include:
 - embedding and checksum-protected materialization through Axon's Pi resource manifest;
 - authenticated managed HTTP/protobuf export through Axon, with live session reads/rotation
   and backend-authoritative user identity, separate from standard environment exporters;
-- schema 4 GenAI development semantics: INTERNAL `invoke_agent pi`, observed CLIENT inference,
+- schema 5 GenAI development semantics: INTERNAL `invoke_agent pi`, observed CLIENT inference,
   INTERNAL `execute_tool {name}`, inclusive standard input tokens, separate gateway/response IDs,
   and invocation-owned direct-call histograms;
 - transcript-owned inference attribution (not cache warming), finalized top-level tool usage once,
   cancellation without invented exceptions, and content collection kept OFF.
 
 The upstream snapshot metadata remains archival; current adapted source and the generated bundle
-are authoritative. The adapted runtime version is `0.6.0-axon.1` with schema version 4; the archival upstream package version is unchanged.
+are authoritative. The adapted runtime version is `0.6.0-axon.1` with schema version 5; the archival upstream package version is unchanged.
 
 ## Build
 
@@ -128,6 +128,10 @@ emails with session samples but no observed call in the same bucket. Distinct us
 across buckets, so the legend shows the mean and peak per bucket rather than a sum. The split is
 based on exported telemetry, not a roster: users who never opened Pi cannot be counted, and missed
 exports or calls outside the observed Pi provider lifecycle are not captured.
+
+The call count matches both `gen_ai_client_inference_duration_seconds_count` and the
+pre-schema-5 `gen_ai_client_operation_duration_seconds_count`, so CLIs that still export the old
+name keep counting. Each process exports only one of the two names, so the union never collides.
 
 Run `promtool test rules src/harnesses/pi/telemetry/tests/grafana-llm-activity.promql.json` from
 `apps/cli` to check the idle, first-export, per-email, and export-gap counting cases.

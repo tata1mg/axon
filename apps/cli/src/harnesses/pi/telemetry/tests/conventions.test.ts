@@ -98,7 +98,7 @@ test("canonical kinds, two-depth and parallel tool hierarchy; direct failed atte
     ])
       assert.equal(m.attributes[key], undefined);
   }
-  const exception = fixture.logs.find((l) => l.eventName === "gen_ai.client.operation.exception");
+  const exception = fixture.logs.find((l) => l.eventName === "gen_ai.client.inference.exception");
   assert.equal(exception?.severity, "warn");
   assert.equal(exception?.attributes["exception.type"], "Error");
   assert.doesNotMatch(String(exception?.attributes["exception.message"]), /secret|\/work\/project/);
@@ -128,9 +128,7 @@ test("zero-call invocation, orphan closure, repeated session finalization are id
     [1, 0],
   );
   assert.ok(fixture.spans().every((s) => s.ended && s.status.code !== SpanStatusCode.ERROR));
-  assert.ok(
-    !fixture.logs.some((l) => l.eventName.includes("exception") || l.eventName === "pi.tool.error"),
-  );
+  assert.ok(!fixture.logs.some((l) => l.eventName.includes("exception")));
   await fixture.runtime.shutdown();
 });
 
@@ -165,6 +163,39 @@ test("Pi normalized input/cache totals and reasoning subset; custom accounting r
   );
   assert.equal(sum("pi.tokens.output"), 80);
   assert.equal(sum("pi.cost"), 0.1);
+  // GenAI semconv inference token counters: input includes cache, subsets reported separately,
+  // modality is `unknown` (Pi reports no modality split) except on the reasoning counter.
+  assert.equal(sum("gen_ai.client.inference.usage.input_tokens"), 400);
+  assert.equal(sum("gen_ai.client.inference.usage.output_tokens"), 80);
+  assert.equal(sum("gen_ai.client.inference.usage.cache_read.input_tokens"), 160);
+  assert.equal(sum("gen_ai.client.inference.usage.cache_write.input_tokens"), 50);
+  assert.equal(sum("gen_ai.client.inference.usage.reasoning.output_tokens"), 10);
+  const counters = fixture.metrics.filter((m) =>
+    m.name.startsWith("gen_ai.client.inference.usage."),
+  );
+  assert.ok(counters.every((m) => m.value > 0));
+  for (const m of counters) {
+    assert.equal(m.attributes["gen_ai.operation.name"], "chat");
+    assert.equal(m.attributes["gen_ai.provider.name"], "fixture");
+    assert.equal(m.attributes["gen_ai.request.model"], "exact-model");
+    assert.equal(
+      m.attributes["gen_ai.token.modality"],
+      m.name.endsWith(".reasoning.output_tokens") ? undefined : "unknown",
+    );
+  }
+  assert.deepEqual(
+    fixture.metrics
+      .filter((m) => m.name === "gen_ai.client.inference.operation.input_tokens")
+      .map((m) => m.value),
+    [100, 100, 100, 100],
+  );
+  assert.equal(
+    fixture.metrics.filter((m) => m.name === "gen_ai.client.inference.duration").length,
+    4,
+  );
+  assert.ok(!fixture.metrics.some((m) => m.name === "gen_ai.client.operation.duration"));
+  for (const span of fixture.spans().filter((s) => s.kind === SpanKind.CLIENT))
+    assert.equal(span.attributes["gen_ai.request.stream"], true);
   await fixture.runtime.shutdown();
 });
 
@@ -178,11 +209,14 @@ test("abnormal and missing finishes do not turn cancellation or telemetry cleanu
     tracker.endCompaction({ outcome: "aborted", error: new Error("Cancelled") });
     tracker.endSession("quit");
     const llm = fixture.spans().find((s) => s.kind === SpanKind.CLIENT);
-    assert.deepEqual(llm?.attributes["gen_ai.response.finish_reasons"], ["error"]);
+    // A caller-closed stream is `interrupted`; a stream with no known finish reason is `error`.
+    assert.deepEqual(llm?.attributes["gen_ai.response.finish_reasons"], [
+      reason === "aborted" || reason === "interrupted" ? "interrupted" : "error",
+    ]);
     assert.equal(llm?.attributes["error.type"], undefined);
     assert.equal(llm?.status.code, SpanStatusCode.UNSET);
     assert.ok(!fixture.metrics.some((m) => m.name === "pi.llm.errors"));
-    assert.ok(!fixture.logs.some((l) => l.eventName === "gen_ai.client.operation.exception"));
+    assert.ok(!fixture.logs.some((l) => l.eventName === "gen_ai.client.inference.exception"));
     assert.ok(
       fixture
         .spans()

@@ -132,8 +132,8 @@
     },
     {
       "type": "stat",
-      "title": "Sessions",
-      "description": "Pi sessions started (startup, new, resume, fork). Counts short-lived processes too.",
+      "title": "Session starts",
+      "description": "Session starts count every pi session start: launch, /new, fork, resume and reload, so one chat can count more than once. Short-lived processes count too.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -177,8 +177,8 @@
     },
     {
       "type": "stat",
-      "title": "Interactions",
-      "description": "Submitted prompts that ran the agent.",
+      "title": "Agent tasks",
+      "description": "An agent task is a prompt the agent picked up while idle, worked on until the agent finished. Messages sent while the agent is working join the current task.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -313,7 +313,7 @@
     {
       "type": "stat",
       "title": "Agent hours",
-      "description": "Wall-clock time the agent spent working on interactions (similar to Claude Code's CLI active time).",
+      "description": "Wall-clock time the agent spent working on agent tasks (similar to Claude Code's CLI active time).",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -403,8 +403,8 @@
     },
     {
       "type": "stat",
-      "title": "Cost / session",
-      "description": "",
+      "title": "Cost / session start",
+      "description": "Estimated cost divided by session starts (launch, /new, fork, resume and reload).",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -605,7 +605,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
+          "expr": "count(count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -653,7 +653,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
+          "expr": "count(count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -701,7 +701,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
+          "expr": "count(count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -749,7 +749,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
+          "expr": "count(count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -797,7 +797,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
+          "expr": "count(count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -845,7 +845,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
+          "expr": "count(count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset $__range) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__range]))))) or vector(0)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -884,8 +884,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Sessions and interactions",
-      "description": "Session starts and interactions per selected Trend interval. Use Hourly for short ranges, Daily for a week, or Weekly for a month.",
+      "title": "Session starts and agent tasks",
+      "description": "Session starts count every pi session start: launch, /new, fork, resume and reload, so one chat can count more than once. An agent task is a prompt the agent picked up while idle, worked on until the agent finished. Messages sent while the agent is working join the current task. For new chats against every message the user sent, see New sessions vs user prompts. Use Hourly for short ranges, Daily for a week, or Weekly for a month.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -894,13 +894,13 @@
         {
           "refId": "A",
           "expr": "(sum ((increase(pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\"}[${trend_interval}]) and (pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\"} offset ${trend_interval})) or (max_over_time(pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\"}[${trend_interval}]) unless (pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\"} offset ${trend_interval})))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"${trend_interval}\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
-          "legendFormat": "Sessions",
+          "legendFormat": "Session starts",
           "interval": "${trend_step}"
         },
         {
           "refId": "B",
           "expr": "(sum ((increase(pi_interaction_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\"}[${trend_interval}]) and (pi_interaction_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\"} offset ${trend_interval})) or (max_over_time(pi_interaction_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\"}[${trend_interval}]) unless (pi_interaction_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\"} offset ${trend_interval})))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"${trend_interval}\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
-          "legendFormat": "Interactions",
+          "legendFormat": "Agent tasks",
           "interval": "${trend_step}"
         }
       ],
@@ -934,6 +934,102 @@
       },
       "id": 16,
       "maxDataPoints": 11000
+    },
+    {
+      "type": "timeseries",
+      "title": "New sessions vs user prompts",
+      "description": "New sessions (startup, /new, fork; resume and reload excluded) against prompts the user sent (interactive or RPC; extension-injected messages excluded). Every user message counts, including a second task in the same chat and steer/follow-up messages sent while the agent runs. Prompts per session is prompts divided by new sessions. Use Hourly for short ranges, Daily for a week, or Weekly for a month.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum ((increase(pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_session_reason=~\"startup|new|fork\"}[${trend_interval}]) and (pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_session_reason=~\"startup|new|fork\"} offset ${trend_interval})) or (max_over_time(pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_session_reason=~\"startup|new|fork\"}[${trend_interval}]) unless (pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_session_reason=~\"startup|new|fork\"} offset ${trend_interval})))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"${trend_interval}\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "legendFormat": "New sessions",
+          "interval": "${trend_step}"
+        },
+        {
+          "refId": "B",
+          "expr": "(sum ((increase(pi_user_input_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_input_source!=\"extension\"}[${trend_interval}]) and (pi_user_input_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_input_source!=\"extension\"} offset ${trend_interval})) or (max_over_time(pi_user_input_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_input_source!=\"extension\"}[${trend_interval}]) unless (pi_user_input_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_input_source!=\"extension\"} offset ${trend_interval})))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"${trend_interval}\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "legendFormat": "User prompts",
+          "interval": "${trend_step}"
+        },
+        {
+          "refId": "C",
+          "expr": "((sum ((increase(pi_user_input_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_input_source!=\"extension\"}[${trend_interval}]) and (pi_user_input_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_input_source!=\"extension\"} offset ${trend_interval})) or (max_over_time(pi_user_input_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_input_source!=\"extension\"}[${trend_interval}]) unless (pi_user_input_count_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_input_source!=\"extension\"} offset ${trend_interval})))) / ((sum ((increase(pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_session_reason=~\"startup|new|fork\"}[${trend_interval}]) and (pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_session_reason=~\"startup|new|fork\"} offset ${trend_interval})) or (max_over_time(pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_session_reason=~\"startup|new|fork\"}[${trend_interval}]) unless (pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\",pi_session_reason=~\"startup|new|fork\"} offset ${trend_interval})))) > 0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"${trend_interval}\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "legendFormat": "Prompts per session",
+          "interval": "${trend_step}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 70,
+            "lineWidth": 1,
+            "drawStyle": "bars"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Prompts per session"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "prompts / session"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": ["sum", "mean"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "maxDataPoints": 11000,
+      "id": 110
     },
     {
       "type": "timeseries",
@@ -981,7 +1077,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 22
+        "y": 30
       },
       "id": 17
     },
@@ -990,7 +1086,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 22
+        "y": 30
       },
       "id": 18,
       "type": "bargauge",
@@ -1043,13 +1139,13 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(count(count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset ${trend_interval}) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"${trend_interval}\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(count(count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset ${trend_interval}) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"${trend_interval}\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "legendFormat": "LLM active",
           "interval": "${trend_step}"
         },
         {
           "refId": "B",
-          "expr": "(count(count by (user_email) (count_over_time(pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}])) unless on (user_email) count by (user_email) (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}]) > (last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset ${trend_interval}) or (0 * last_over_time(gen_ai_client_operation_duration_seconds_count{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"${trend_interval}\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(count(count by (user_email) (count_over_time(pi_session_started_total{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}])) unless on (user_email) count by (user_email) (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}]) > (last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[1w] offset ${trend_interval}) or (0 * last_over_time({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_count\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[${trend_interval}]))))) or vector(0)) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"${trend_interval}\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "legendFormat": "Session only (no LLM call)",
           "interval": "${trend_step}"
         }
@@ -1099,7 +1195,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 30
+        "y": 38
       },
       "panels": [],
       "id": 19
@@ -1107,7 +1203,7 @@
     {
       "type": "table",
       "title": "User leaderboard",
-      "description": "Per-user totals for the selected range, sorted by estimated cost. Click a column header to re-sort.",
+      "description": "Per-user totals for the selected range, sorted by estimated cost. Session starts include resume and reload; agent tasks are prompts the agent picked up while idle. Click a column header to re-sort.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1184,8 +1280,8 @@
             "renameByName": {
               "user_email": "User",
               "Value #A": "Cost",
-              "Value #B": "Sessions",
-              "Value #C": "Interactions",
+              "Value #B": "Session starts",
+              "Value #C": "Agent tasks",
               "Value #D": "Input tokens",
               "Value #E": "Output tokens",
               "Value #F": "Tool calls",
@@ -1243,7 +1339,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Sessions"
+              "options": "Session starts"
             },
             "properties": [
               {
@@ -1255,7 +1351,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Interactions"
+              "options": "Agent tasks"
             },
             "properties": [
               {
@@ -1339,7 +1435,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 39
       },
       "id": 20
     },
@@ -1386,7 +1482,7 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 41
+        "y": 49
       },
       "id": 21
     },
@@ -1433,7 +1529,7 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 41
+        "y": 49
       },
       "id": 22
     },
@@ -1480,7 +1576,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 41
+        "y": 49
       },
       "id": 23
     },
@@ -1492,7 +1588,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 59
+        "y": 67
       },
       "panels": [],
       "id": 25
@@ -1543,7 +1639,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 60
+        "y": 68
       },
       "id": 26,
       "maxDataPoints": 11000
@@ -1591,7 +1687,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 60
+        "y": 68
       },
       "id": 27
     },
@@ -1659,7 +1755,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 69
+        "y": 77
       },
       "id": 28,
       "maxDataPoints": 11000
@@ -1728,7 +1824,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 69
+        "y": 77
       },
       "id": 29
     },
@@ -1967,7 +2063,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 78
+        "y": 86
       },
       "id": 30
     },
@@ -1979,7 +2075,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 87
+        "y": 95
       },
       "panels": [],
       "id": 31
@@ -2027,7 +2123,7 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 88
+        "y": 96
       },
       "id": 32
     },
@@ -2074,7 +2170,7 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 88
+        "y": 96
       },
       "id": 33
     },
@@ -2121,7 +2217,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 88
+        "y": 96
       },
       "id": 34
     },
@@ -2171,7 +2267,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 97
+        "y": 105
       },
       "id": 35,
       "maxDataPoints": 11000
@@ -2219,7 +2315,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 97
+        "y": 105
       },
       "id": 36
     },
@@ -2234,7 +2330,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(gen_ai_client_operation_duration_seconds_bucket{user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate({__name__=~\"gen_ai_client_(inference|operation)_duration_seconds_bucket\",user_email=~\"$user\",axon_workflow_name=~\"$workflow\"}[$__rate_interval])))",
           "legendFormat": "{{gen_ai_request_model}}"
         }
       ],
@@ -2263,7 +2359,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 105
+        "y": 113
       },
       "id": 37
     },
@@ -2297,7 +2393,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 105
+        "y": 113
       },
       "id": 38
     },
@@ -2309,15 +2405,15 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 113
+        "y": 121
       },
       "panels": [],
       "id": 39
     },
     {
       "type": "piechart",
-      "title": "Sessions by terminal",
-      "description": "Bounded terminal.type classification (editor, emulator, multiplexer, ssh, or none for scripted use).",
+      "title": "Session starts by terminal",
+      "description": "Session starts by bounded terminal.type classification (editor, emulator, multiplexer, ssh, or none for scripted use).",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -2357,14 +2453,14 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 114
+        "y": 122
       },
       "id": 40
     },
     {
       "type": "piechart",
-      "title": "Sessions by mode",
-      "description": "",
+      "title": "Session starts by mode",
+      "description": "Session starts (launch, /new, fork, resume and reload) by pi mode.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -2404,14 +2500,14 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 114
+        "y": 122
       },
       "id": 41
     },
     {
       "type": "bargauge",
-      "title": "Sessions by repository",
-      "description": "",
+      "title": "Session starts by repository",
+      "description": "Session starts (launch, /new, fork, resume and reload) by repository.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -2451,7 +2547,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 114
+        "y": 122
       },
       "id": 42
     },
@@ -2502,7 +2598,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 123
+        "y": 131
       },
       "id": 43,
       "maxDataPoints": 11000
@@ -2554,15 +2650,15 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 123
+        "y": 131
       },
       "id": 44,
       "maxDataPoints": 11000
     },
     {
       "type": "timeseries",
-      "title": "Interactions per session",
-      "description": "",
+      "title": "Agent tasks per session",
+      "description": "Agent tasks per finished session, recorded when each session ends. Sessions with no prompt count as 0; sessions still open are not included yet.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -2606,7 +2702,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 123
+        "y": 131
       },
       "id": 45,
       "maxDataPoints": 11000
@@ -2658,7 +2754,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 131
+        "y": 139
       },
       "id": 70,
       "maxDataPoints": 11000
@@ -2713,7 +2809,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 131
+        "y": 139
       },
       "id": 71
     },
@@ -2760,7 +2856,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 131
+        "y": 139
       },
       "id": 72
     },
@@ -2769,7 +2865,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 139
+        "y": 147
       },
       "id": 46,
       "type": "bargauge",
@@ -2819,7 +2915,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 147
+        "y": 155
       },
       "panels": [],
       "id": 73
@@ -2827,7 +2923,7 @@
     {
       "type": "timeseries",
       "title": "Runs, turns and inputs",
-      "description": "Agent runs per prompt, model turns within runs, repeated runs (agent restarted after settling) and user inputs per window (at least 20 minutes to cover the maximum five-minute export cadence). Lifetime totals are used only for newly observed series.",
+      "description": "Agent runs (one or more per agent task), model turns within runs, repeated runs (agent restarted after settling) and user inputs per window (at least 20 minutes to cover the maximum five-minute export cadence). Lifetime totals are used only for newly observed series.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -2883,15 +2979,15 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 148
+        "y": 156
       },
       "id": 74,
       "maxDataPoints": 11000
     },
     {
       "type": "timeseries",
-      "title": "Calls per interaction",
-      "description": "LLM inference calls and tool calls per user interaction (top-level prompt).",
+      "title": "Calls per agent task",
+      "description": "LLM inference calls and tool calls per agent task.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -2947,7 +3043,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 148
+        "y": 156
       },
       "id": 75,
       "maxDataPoints": 11000
@@ -3011,7 +3107,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 156
+        "y": 164
       },
       "id": 76,
       "maxDataPoints": 11000
@@ -3057,7 +3153,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 156
+        "y": 164
       },
       "id": 77,
       "maxDataPoints": 11000
@@ -3105,7 +3201,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 164
+        "y": 172
       },
       "id": 78
     },
@@ -3152,7 +3248,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 164
+        "y": 172
       },
       "id": 79
     },
@@ -3199,7 +3295,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 164
+        "y": 172
       },
       "id": 80
     },
@@ -3250,7 +3346,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 164
+        "y": 172
       },
       "id": 81,
       "maxDataPoints": 11000
@@ -3263,7 +3359,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 172
+        "y": 180
       },
       "panels": [],
       "id": 48
@@ -3320,7 +3416,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 173
+        "y": 181
       },
       "id": 49
     },
@@ -3367,7 +3463,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 173
+        "y": 181
       },
       "id": 50
     },
@@ -3382,7 +3478,7 @@
         {
           "refId": "A",
           "expr": "histogram_quantile(0.95, sum(rate(pi_interaction_duration_seconds_bucket{user_email=~\"$user\",axon_workflow_name=~\"$workflow\",pi_repo_slug=~\"$repo\"}[5m])) by (le))",
-          "legendFormat": "Interaction"
+          "legendFormat": "Agent task"
         },
         {
           "refId": "B",
@@ -3411,7 +3507,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 181
+        "y": 189
       },
       "id": 51
     },
@@ -3455,7 +3551,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 181
+        "y": 189
       },
       "id": 52
     },
@@ -3467,7 +3563,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 189
+        "y": 197
       },
       "panels": [
         {
@@ -3475,7 +3571,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 190
+            "y": 198
           },
           "id": 56,
           "type": "bargauge",
@@ -3522,7 +3618,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 190
+            "y": 198
           },
           "id": 57,
           "type": "bargauge",
@@ -3594,7 +3690,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 198
+            "y": 206
           },
           "id": 58,
           "interval": "1h"
@@ -3634,7 +3730,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 198
+            "y": 206
           },
           "id": 59,
           "interval": "1h"
@@ -3670,7 +3766,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 206
+            "y": 214
           },
           "id": 60,
           "maxDataPoints": 11000
@@ -3680,7 +3776,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 206
+            "y": 214
           },
           "id": 61,
           "type": "bargauge",
@@ -3773,7 +3869,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 214
+            "y": 222
           },
           "id": 82
         },
@@ -3823,7 +3919,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 214
+            "y": 222
           },
           "id": 83
         }
@@ -3838,7 +3934,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 230
+        "y": 238
       },
       "panels": [
         {
@@ -3872,7 +3968,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 231
+            "y": 239
           },
           "id": 63,
           "maxDataPoints": 11000
@@ -3908,7 +4004,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 231
+            "y": 239
           },
           "id": 64,
           "maxDataPoints": 11000
@@ -3948,7 +4044,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 239
+            "y": 247
           },
           "id": 65,
           "interval": "1h"
@@ -3988,7 +4084,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 239
+            "y": 247
           },
           "id": 66,
           "interval": "1h"
@@ -4004,7 +4100,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 247
+        "y": 255
       },
       "panels": [
         {
@@ -4037,7 +4133,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 248
+            "y": 256
           },
           "id": 67,
           "interval": "1h"
@@ -4079,7 +4175,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 248
+            "y": 256
           },
           "id": 68,
           "maxDataPoints": 11000
@@ -4115,7 +4211,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 256
+            "y": 264
           },
           "id": 69,
           "maxDataPoints": 11000
@@ -4152,7 +4248,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 256
+            "y": 264
           },
           "id": 101,
           "maxDataPoints": 11000
@@ -4198,7 +4294,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 264
+            "y": 272
           },
           "id": 102,
           "interval": "1h"
@@ -4214,7 +4310,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 272
+        "y": 280
       },
       "panels": [
         {
@@ -4260,7 +4356,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 273
+            "y": 281
           },
           "id": 85
         },
@@ -4307,7 +4403,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 273
+            "y": 281
           },
           "id": 86
         },
@@ -4354,7 +4450,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 273
+            "y": 281
           },
           "id": 87
         },
@@ -4404,7 +4500,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 281
+            "y": 289
           },
           "id": 88
         },
@@ -4451,7 +4547,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 281
+            "y": 289
           },
           "id": 89
         },
@@ -4498,7 +4594,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 281
+            "y": 289
           },
           "id": 90
         }
@@ -4513,7 +4609,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 297
+        "y": 305
       },
       "panels": [
         {
@@ -4559,7 +4655,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 298
+            "y": 306
           },
           "id": 93
         },
@@ -4606,7 +4702,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 298
+            "y": 306
           },
           "id": 94
         },
@@ -4656,7 +4752,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 306
+            "y": 314
           },
           "id": 95
         },
@@ -4703,7 +4799,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 306
+            "y": 314
           },
           "id": 96
         },
@@ -4753,7 +4849,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 306
+            "y": 314
           },
           "id": 97
         },
@@ -4800,7 +4896,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 314
+            "y": 322
           },
           "id": 98
         },
@@ -4847,7 +4943,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 314
+            "y": 322
           },
           "id": 99
         }
