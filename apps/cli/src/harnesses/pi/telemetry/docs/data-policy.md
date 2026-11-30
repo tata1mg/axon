@@ -36,7 +36,7 @@ The slug names private repositories and self-hosted Git hosts. It is present on 
 
 - prompt, completion, or system-prompt text;
 - image data;
-- file contents, tool argument values/payloads, or tool results;
+- file contents, tool argument values/payloads, or successful tool results (failed results contribute only the bounded, redacted excerpt described under Errors);
 - shell executable names or command summaries;
 - provider request payload contents or raw provider stream data;
 - request or environment headers;
@@ -46,7 +46,7 @@ The slug names private repositories and self-hosted Git hosts. It is present on 
 - extension or tool file paths (only `builtin`/`sdk`/`extension` and the scope are exported);
 - stack traces.
 
-The extension measures prompt length, image count, context-window token counts, tool-input size, and tool-output text length and image count without retaining those payloads. Image bytes are never read.
+The extension measures prompt length, image count, context-window token counts, tool-input size, and tool-output text length and image count without retaining those payloads. Image bytes are never read. To flag a compacted request context, the `context` hook reads only each message's role (looking for a compaction summary); message content is never read or kept. To time the first streamed chunk, `message_update` checks only a delta's event type and whether it is empty.
 
 ## Paths
 
@@ -54,7 +54,7 @@ Paths inside `ctx.cwd` are converted to slash-separated project-relative paths. 
 
 ## Shell commands
 
-Agent `bash`/`powershell` arguments and user `!` commands export only the original character count, never executable names or summaries. This is not process execution instrumentation. For a confirmed built-in `bash` result only, typed `structuredContent.exit_code` and `wall_time_seconds` are retained; similarly named custom-tool fields are not trusted as process metadata.
+Agent `bash`/`powershell` arguments and user `!` commands export only the original character count, never executable names or summaries. This is not process execution instrumentation. For a confirmed native shell result only (Pi's built-in `bash`/`powershell`, or Axon's `terminal-permissions` wrapper that delegates to them, identified by its extension file), typed `structuredContent.exit_code` and `wall_time_seconds` are retained; similarly named custom-tool fields are not trusted as process metadata.
 
 ## Tools
 
@@ -65,11 +65,17 @@ Agent `bash`/`powershell` arguments and user `!` commands export only the origin
 | `bash`, `powershell` | Serialized input character count and command length |
 | Unknown/custom | Serialized input character count and up to 20 sorted top-level key names; no values |
 
-Every tool span carries result text length and image count plus bounded provenance class/scope. Finalized top-level transcript result usage becomes `pi.usage.source=tool` metrics once, including Pi's nested usage aggregate; execution events do not duplicate it. Tool results themselves are never exported. Genuine failures receive `tool_execution_error` and a generated bounded message; raw output is not inspected for logging. Cancellation established by `ctx.signal` is an aborted outcome without an invented execution exception.
+Every tool span carries result text length and image count plus bounded provenance class/scope. Finalized top-level transcript result usage becomes `pi.usage.source=tool` metrics once, including Pi's nested usage aggregate; execution events do not duplicate it. Successful tool results are never inspected or exported. Genuine failures receive `error.type=tool_execution_error`, a bounded `pi.tool.error.kind`, and a redacted excerpt of the failing result's text (see Errors). Cancellation established by `ctx.signal` is an aborted outcome without an invented execution exception.
 
 ## Errors
 
-Observed provider failures emit WARN `gen_ai.client.operation.exception` with bounded error classification and a maximum 256-character sanitized exception message. Compaction failures may also include a sanitized message. Cancellation and instrumentation closure do not invent client exceptions. Stack traces are excluded. Redaction handles bearer tokens, credential URLs, common assignments/flags including quoted JSON keys and escaped quoted values, private keys, and home/project/absolute path prefixes. This remains best-effort pattern matching, not a proof that arbitrary errors are free of sensitive text. Export-failure diagnostics written to stderr (never in TUI mode) include a sanitized, 200-character error cause.
+Failure text is exported only for failures, only as a redacted excerpt, on the failing span (`error.message`, status message, and an `exception` event) and its exception log (`exception.message` on `gen_ai.client.inference.exception` and `gen_ai.execute_tool.exception`):
+
+- provider failures: up to 256 characters of Pi's provider error text, also copied onto the failed turn, run, and interaction;
+- tool failures: up to 200 characters of the failing result's text, the tail for shell tools (where the exit/timeout status is) and the head otherwise. This can include fragments of command output, file names, or error messages from MCP servers;
+- native compaction failures: up to 200 characters of Pi's compaction error text.
+
+At most a 4,000-character window is read from the relevant end of the text; it is stripped of terminal escapes and passed through the redaction below plus removal of well-known opaque tokens (`sk-…`, GitHub/Slack tokens, AWS access keys, JWTs) and any unbroken 40+ character key-like run, before truncation. Cancellation and instrumentation closure do not invent client exceptions. Stack traces are excluded. Redaction handles bearer tokens, credential URLs, common assignments/flags including quoted JSON keys and escaped quoted values, private keys, and home/project/absolute path prefixes. This remains best-effort pattern matching, not a proof that arbitrary errors are free of sensitive text. Treat error excerpts as potentially sensitive operational data covered by collector access and retention policy. Export-failure diagnostics written to stderr (never in TUI mode) include a sanitized, 200-character error cause.
 
 ## Product operations
 
@@ -84,6 +90,8 @@ observations and recommendation/session IDs are not metric labels. See [Product 
 
 `terminal.type` is derived from well-known terminal variables (`TERM_PROGRAM`, `TERMINAL_EMULATOR`, `WT_SESSION`, `TMUX`, `SSH_CONNECTION`, and similar) and mapped to a fixed allowlist. Environment values themselves, window/session identifiers, and unrecognized program names are never exported; unknown terminals become `other`.
 
+`axon.launch.host` reports which app started Axon (`t3code`, `paseo`, `orca`, `herdr`, `ghostex`, `rex`, or `direct`). It checks only whether `T3CODE_THREAD_ID`, `T3_PI_MCP_EXTENSION_PATH`, `PASEO_AGENT_ID`, `ORCA_WORKTREE_PATH`, `ORCA_ROOT_PATH`, `HERDR_ENV`, `HERDR_PANE_ID`, `GHOSTEX_SESSION_ID`, `REX_BLOCK`, or `REX_SERVER` is set; their values, and host credentials such as `T3_MCP_BEARER_TOKEN`, `GHOSTEX_SESSION_TOKEN`, and `ORCA_BITBUCKET_*`, are never read or exported.
+
 ## Operational identifiers
 
-Session IDs, parent session IDs, recommendation IDs, tool call IDs, trace IDs, provider request IDs, and provider response IDs appear only on traces/logs, not metric dimensions. Model, provider, tool name, tool source, usage source, thinking level, terminal type, outcome, mode, repository slug (activity and session-summary metrics only), and user ID are metric dimensions.
+Session IDs, parent session IDs, recommendation IDs, tool call IDs, trace IDs, provider request IDs, and provider response IDs appear only on traces/logs, not metric dimensions. Model, provider, tool name, tool source, usage source, thinking level, terminal type, launch host, outcome, mode, repository slug (activity and session-summary metrics only), and user ID are metric dimensions.

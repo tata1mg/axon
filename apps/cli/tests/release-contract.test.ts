@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  formatCliReleaseConfig,
   formatCliReleaseTag,
   isCanonicalSemVer,
   isCliReleaseTag,
   parseCliReleaseTag,
+  resolveReleaseKeyPrefix,
   resolveS3ReleaseTargets,
 } from "../scripts/release-contract.ts";
 import { PRODUCT_IDENTITY } from "../src/product/identity.ts";
@@ -67,6 +69,48 @@ describe("S3 release target selection", () => {
   test("rejects duplicates and x64-only releases", () => {
     expect(() => resolveS3ReleaseTargets("darwin-arm64,darwin-arm64")).toThrow("duplicates");
     expect(() => resolveS3ReleaseTargets("darwin-x64")).toThrow("must include darwin-arm64");
+  });
+});
+
+describe("backend release configuration entry", () => {
+  test("defaults to the backend's default key prefix and accepts a nested one", () => {
+    expect(resolveReleaseKeyPrefix(undefined)).toBe("cli/releases/");
+    expect(resolveReleaseKeyPrefix("axon-prod/cli/releases/")).toBe("axon-prod/cli/releases/");
+  });
+
+  test.each([
+    "cli/releases",
+    "/cli/releases/",
+    "cli//releases/",
+    "cli/../releases/",
+    "cli/re leases/",
+  ])("rejects unsafe key prefixes: %j", (prefix) => {
+    expect(() => resolveReleaseKeyPrefix(prefix)).toThrow("RELEASE_KEY_PREFIX");
+  });
+
+  test("keys each target under the prefixed version in the backend's VERSIONS shape", () => {
+    const archive = "a".repeat(64);
+    const binary = "b".repeat(64);
+    const config = JSON.parse(
+      formatCliReleaseConfig("0.2.0", "axon-prod/cli/releases/", [
+        { target: "darwin-arm64", archiveSha256: archive, binarySha256: binary },
+        { target: "darwin-x64", archiveSha256: binary, binarySha256: archive },
+      ]),
+    );
+    expect(config).toEqual({
+      "0.2.0": {
+        "darwin-arm64": {
+          s3_key: "axon-prod/cli/releases/0.2.0/axon-darwin-arm64.gz",
+          archive_sha256: archive,
+          binary_sha256: binary,
+        },
+        "darwin-x64": {
+          s3_key: "axon-prod/cli/releases/0.2.0/axon-darwin-x64.gz",
+          archive_sha256: binary,
+          binary_sha256: archive,
+        },
+      },
+    });
   });
 });
 

@@ -3,6 +3,7 @@ import {
   LEGACY_CHECKSUMS_TARGET,
   RELEASE_TARGETS,
   type ReleaseTarget,
+  releaseAssetNames,
 } from "../src/product/release-targets.ts";
 
 const NUMERIC_IDENTIFIER = "(?:0|[1-9][0-9]*)";
@@ -55,6 +56,50 @@ export function resolveS3ReleaseTargets(value: string | undefined): readonly Rel
     throw new Error(`RELEASE_TARGETS must include ${LEGACY_CHECKSUMS_TARGET}`);
   }
   return RELEASE_TARGETS.filter((target) => requested.includes(target));
+}
+
+/** Must equal the backend's `CLI_RELEASES.KEY_PREFIX`, which validates every S3 key against it. */
+export const DEFAULT_RELEASE_KEY_PREFIX = "cli/releases/";
+
+export function resolveReleaseKeyPrefix(value: string | undefined): string {
+  const prefix = value ?? DEFAULT_RELEASE_KEY_PREFIX;
+  if (
+    !/^[A-Za-z0-9_/-]+\/$/.test(prefix) ||
+    prefix.startsWith("/") ||
+    prefix.includes("//") ||
+    prefix.split("/").includes("..")
+  ) {
+    throw new Error("RELEASE_KEY_PREFIX must be a safe relative S3 prefix ending in /");
+  }
+  return prefix;
+}
+
+export interface CliReleaseConfigTarget {
+  readonly target: ReleaseTarget;
+  readonly archiveSha256: string;
+  readonly binarySha256: string;
+}
+
+/**
+ * The entry an operator adds under the backend's `CLI_RELEASES.VERSIONS`. The S3
+ * publisher reads it back and refuses to upload unless the backend serves the same hashes.
+ */
+export function formatCliReleaseConfig(
+  version: string,
+  keyPrefix: string,
+  targets: readonly CliReleaseConfigTarget[],
+): string {
+  const entry = Object.fromEntries(
+    targets.map(({ target, archiveSha256, binarySha256 }) => [
+      target,
+      {
+        s3_key: `${keyPrefix}${version}/${releaseAssetNames(target).archive}`,
+        archive_sha256: archiveSha256,
+        binary_sha256: binarySha256,
+      },
+    ]),
+  );
+  return `${JSON.stringify({ [version]: entry }, null, 2)}\n`;
 }
 
 export async function readPackageVersion(packageJsonPath: string): Promise<string> {

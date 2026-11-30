@@ -31,7 +31,12 @@ not inject trace context into Jev/AI-gateway requests. Policy versions hash the 
 For each category, `axon.<category>.events` is a counter with unit `{event}`. Timed observations
 also record `axon.<category>.duration` (`s`), and applicable transfers record
 `axon.<category>.transfer` (`By`). Each observation emits a fixed-body structured log and an
-operation span. Failure text and automatic exception recording are deliberately excluded.
+operation span. Inside a Pi session the span is a child of the work it belongs to: compaction
+stages nest under their `pi.session.compaction` span, other events under the active turn, run or
+interaction, so they appear in that trace's waterfall. Launcher events and events outside an
+interaction (startup, release, most auth/update/config) remain root spans. A `failed` outcome sets
+ERROR status with the bounded reason as both `error.type` and the status message. Failure text
+and automatic exception recording are deliberately excluded.
 
 Dimensions are allowlisted: component, stage, outcome, bounded reason, model, selected rank,
 policy version, CLI version, and for `safehouse` events the fixed `safehouse_source` and

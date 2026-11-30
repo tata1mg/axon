@@ -1,11 +1,12 @@
 import { readdir, realpath } from "node:fs/promises";
 import { dirname } from "node:path";
 import { type ExtensionAPI, VERSION } from "@earendil-works/pi-coding-agent";
+import { detectLaunchHost } from "../../launch-host.ts";
 import { normalizeWorkflowName, WORKFLOW_ENV } from "../../workflow.ts";
 
 /**
  * Tags and spend-log metadata on every LiteLLM request, so LiteLLM request logs and Langfuse
- * traces can be split by workflow, repo, and Axon version. Every request a prompt causes shares
+ * traces can be split by workflow, repo, Axon version, and the app that launched Axon. Every request a prompt causes shares
  * one Langfuse trace id; without it LiteLLM logs each request as its own trace. Git is read once
  * per session (repo, directory) and in the background when a prompt starts and ends (branch,
  * commit). Git wrappers can add latency, so only a session's first request waits for Git;
@@ -211,6 +212,7 @@ export function buildRequestContext(
   const workflow = normalizeWorkflowName(environment[WORKFLOW_ENV]);
   const rawVersion = environment["PI_AXON_CLI_VERSION"];
   const axonVersion = rawVersion && CLI_VERSION.test(rawVersion) ? rawVersion : undefined;
+  const launchHost = detectLaunchHost(environment);
   const base = definedEntries({
     axon_version: axonVersion,
     pi_version: printable(VERSION),
@@ -221,6 +223,7 @@ export function buildRequestContext(
     commit: revision.commit,
     ticket: ticketFromBranch(revision.branch),
     pi_mode: session.piMode,
+    launch_host: launchHost,
   });
   const baseTags = Object.entries(
     definedEntries({
@@ -228,6 +231,7 @@ export function buildRequestContext(
       axon_version: axonVersion,
       repo: session.repo,
       pi_mode: session.piMode,
+      launch_host: launchHost,
     }),
   ).map(([name, value]) => `${name}:${value}`);
   return Object.freeze({

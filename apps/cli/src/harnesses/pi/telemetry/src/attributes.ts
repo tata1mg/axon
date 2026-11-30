@@ -17,6 +17,7 @@ export const ATTR_HOST_ARCH = "host.arch";
 export const ATTR_RUNTIME_NAME = "process.runtime.name";
 export const ATTR_RUNTIME_VERSION = "process.runtime.version";
 export const ATTR_TERMINAL_TYPE = "terminal.type";
+export const ATTR_LAUNCH_HOST = "axon.launch.host";
 
 export const ATTR_OPERATION = "gen_ai.operation.name";
 export const ATTR_PROVIDER = "gen_ai.provider.name";
@@ -35,6 +36,11 @@ export const ATTR_COST_OUTPUT = "pi.cost.output_usd";
 export const ATTR_COST_CACHE_READ = "pi.cost.cache_read_usd";
 export const ATTR_COST_CACHE_WRITE = "pi.cost.cache_write_usd";
 export const ATTR_USAGE_SOURCE = "pi.usage.source";
+export const ATTR_TOKEN_MODALITY = "gen_ai.token.modality";
+export const ATTR_REQUEST_STREAM = "gen_ai.request.stream";
+export const ATTR_REQUEST_REASONING_LEVEL = "gen_ai.request.reasoning.level";
+export const ATTR_TIME_TO_FIRST_CHUNK = "gen_ai.response.time_to_first_chunk";
+export const ATTR_CONVERSATION_COMPACTED = "gen_ai.conversation.compacted";
 export const ATTR_ERROR_TYPE = "error.type";
 export const ATTR_TOOL_NAME = "gen_ai.tool.name";
 export const ATTR_TOOL_CALL_ID = "gen_ai.tool.call.id";
@@ -59,6 +65,26 @@ export const ATTR_SESSION_LLM_REQUESTS = "pi.session.llm_requests";
 export const ATTR_SESSION_TOOL_CALLS = "pi.session.tool_calls";
 export const ATTR_SESSION_DURATION = "pi.session.duration_s";
 export const ATTR_LLM_TRUNCATED = "pi.llm.truncated";
+
+/**
+ * Pi provider ids whose GenAI semconv well-known `gen_ai.provider.name` value differs. The
+ * conventions require the well-known value when one applies; every other id (including gateways
+ * such as `litellm` and subscription backends such as `openai-codex` or `github-copilot`) is a
+ * custom value and passes through unchanged.
+ */
+const SEMCONV_PROVIDER_NAMES: Readonly<Record<string, string>> = {
+  "amazon-bedrock": "aws.bedrock",
+  azure: "azure.ai.openai",
+  google: "gcp.gemini",
+  "google-vertex": "gcp.vertex_ai",
+  moonshotai: "moonshot_ai",
+  "moonshotai-cn": "moonshot_ai",
+  xai: "x_ai",
+};
+
+export function semconvProviderName(provider: string): string {
+  return SEMCONV_PROVIDER_NAMES[provider] ?? provider;
+}
 
 export const SPAN_INTERACTION = "invoke_agent pi";
 export const SPAN_AGENT_RUN = "pi.agent.run";
@@ -88,6 +114,11 @@ export const COUNTER_UNITS: Readonly<Record<string, string>> = {
   "pi.tokens.cache_write": "{token}",
   "pi.tokens.reasoning": "{token}",
   "pi.cost": "USD",
+  "gen_ai.client.inference.usage.input_tokens": "{token}",
+  "gen_ai.client.inference.usage.output_tokens": "{token}",
+  "gen_ai.client.inference.usage.cache_read.input_tokens": "{token}",
+  "gen_ai.client.inference.usage.cache_write.input_tokens": "{token}",
+  "gen_ai.client.inference.usage.reasoning.output_tokens": "{token}",
   "pi.tool.calls": "{call}",
   "pi.tool.errors": "{error}",
   "pi.compaction.count": "{compaction}",

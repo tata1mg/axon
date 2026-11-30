@@ -1,6 +1,6 @@
 // Per-kind rules for Discover. A new catalog kind adds an entry here and a case in `cardFor`;
 // the page, filters and sections are generic. Pure, so tests can import it without a DOM.
-import { actionFor, type CatalogItem, stateTag } from "./model.ts";
+import { actionFor, type CatalogItem, type CatalogView, stateTag } from "./model.ts";
 
 export type CatalogKind = CatalogItem["kind"];
 
@@ -91,4 +91,31 @@ export function sections(
   }));
   if (filter === "all") return all.filter((section) => section.items.length > 0);
   return all.filter((section) => section.info.kind === filter);
+}
+
+export interface CatalogSummary {
+  /** Entries the user could install from the hub but hasn't. */
+  readonly available: number;
+  /** Installed entries the catalog has a newer revision of. */
+  readonly updates: number;
+}
+
+/**
+ * What the Recommended tab counts. Steps-only entries have nothing the hub can install, so they
+ * never read as installed and would otherwise count forever; preview kinds can't be installed yet.
+ */
+export function catalogSummary(
+  view: CatalogView | undefined,
+  kinds: readonly KindInfo[],
+): CatalogSummary | undefined {
+  if (view?.status !== "ok") return undefined;
+  const mcpInstallable = kinds.some(({ kind, preview }) => kind === "mcp" && !preview);
+  let available = 0;
+  let updates = 0;
+  for (const item of view.items) {
+    if (item.kind !== "mcp" || !mcpInstallable || !item.spec.server) continue;
+    if (item.local.state === "not_installed" || item.local.state === "name_in_use") available += 1;
+    else if (item.local.state === "update_available") updates += 1;
+  }
+  return { available, updates };
 }

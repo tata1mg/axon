@@ -13,7 +13,7 @@ import {
   serverState,
 } from "./model.ts";
 import { type SaveRequest, ServerEditor } from "./ServerEditor.tsx";
-import { ServerRow } from "./ServerRow.tsx";
+import { ServerListHead, ServerRow } from "./ServerRow.tsx";
 import "./mcp.css";
 
 const FILTERS: readonly { id: Filter; label: string }[] = [
@@ -36,7 +36,7 @@ function PageHead({ children }: { children?: ReactNode }) {
           a running Pi session.
         </p>
       </div>
-      {children}
+      {children && <div className="page-actions">{children}</div>}
     </div>
   );
 }
@@ -63,19 +63,42 @@ function SkeletonList() {
   );
 }
 
-/** Shown while the browser session is being established. */
-export function McpPageSkeleton() {
+/** What the organization catalog has waiting, so this page can point people at it. */
+export interface Recommended {
+  readonly available: number;
+  readonly updates: number;
+  readonly browse: () => void;
+}
+
+function RecommendedStrip({ available, updates, browse }: Recommended) {
+  const parts = [
+    available > 0
+      ? `${available} recommended ${available === 1 ? "server" : "servers"} you haven’t installed`
+      : "",
+    updates > 0 ? `${updates} ${updates === 1 ? "update" : "updates"} available` : "",
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
   return (
-    <>
-      <PageHead>
-        <AddButton disabled />
-      </PageHead>
-      <SkeletonList />
-    </>
+    <div className="banner banner-recommended">
+      <Icon name="plug" />
+      <p>
+        <strong>From your organization:</strong> {parts.join(" · ")}.
+      </p>
+      <button className="btn btn-sm" type="button" onClick={browse}>
+        {available > 0 ? "Browse recommended" : "Review updates"}
+      </button>
+    </div>
   );
 }
 
-export function McpPage() {
+export function McpPage({
+  recommended,
+  onLoad,
+}: {
+  recommended?: Recommended;
+  /** Tells the rail how many servers there are and where the config lives. */
+  onLoad?: (servers: number, configPath: string) => void;
+}) {
   const { endSession } = useHub();
   const { toast, confirm } = useFeedback();
   const [catalog, setCatalog] = useState<McpCatalog>();
@@ -154,6 +177,9 @@ export function McpPage() {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (catalog) onLoad?.(catalog.servers.length, catalog.configPath);
+  }, [catalog, onLoad]);
 
   // `/` jumps to search, like most list UIs.
   useEffect(() => {
@@ -295,18 +321,35 @@ export function McpPage() {
     );
   else if (!catalog) body = <SkeletonList />;
   else if (servers.length === 0)
-    body = (
-      <StatePanel
-        icon="plug"
-        title="No MCP servers yet"
-        message="Add a remote server by its URL, or a local one by the command that starts it."
-      >
-        <button className="btn btn-primary" type="button" onClick={() => openEditor()}>
-          <Icon name="plus" />
-          Add your first server
-        </button>
-      </StatePanel>
-    );
+    body =
+      recommended && recommended.available > 0 ? (
+        <StatePanel
+          icon="plug"
+          title="No MCP servers yet"
+          message={`Your organization recommends ${recommended.available} ${recommended.available === 1 ? "server" : "servers"}. Install one in a few clicks, or add your own by URL or command.`}
+        >
+          <div className="state-actions">
+            <button className="btn btn-primary" type="button" onClick={recommended.browse}>
+              Browse recommended
+            </button>
+            <button className="btn" type="button" onClick={() => openEditor()}>
+              <Icon name="plus" />
+              Add your own
+            </button>
+          </div>
+        </StatePanel>
+      ) : (
+        <StatePanel
+          icon="plug"
+          title="No MCP servers yet"
+          message="Add a remote server by its URL, or a local one by the command that starts it."
+        >
+          <button className="btn btn-primary" type="button" onClick={() => openEditor()}>
+            <Icon name="plus" />
+            Add your first server
+          </button>
+        </StatePanel>
+      );
   else
     body = (
       <section aria-label="Configured servers">
@@ -362,18 +405,21 @@ export function McpPage() {
           </div>
         </div>
         {visible.length > 0 ? (
-          <ul className="server-list" aria-label="MCP servers" aria-busy={pending !== null}>
-            {visible.map((server) => (
-              <ServerRow
-                key={server.name}
-                server={server}
-                pending={pending}
-                onToggle={() => void toggle(server)}
-                onEdit={() => openEditor(server)}
-                onRemove={() => void remove(server)}
-              />
-            ))}
-          </ul>
+          <>
+            <ServerListHead />
+            <ul className="server-list" aria-label="MCP servers" aria-busy={pending !== null}>
+              {visible.map((server) => (
+                <ServerRow
+                  key={server.name}
+                  server={server}
+                  pending={pending}
+                  onToggle={() => void toggle(server)}
+                  onEdit={() => openEditor(server)}
+                  onRemove={() => void remove(server)}
+                />
+              ))}
+            </ul>
+          </>
         ) : (
           <StatePanel
             compact
@@ -407,6 +453,8 @@ export function McpPage() {
           <AddButton disabled={!catalog} onClick={() => openEditor()} />
         )}
       </PageHead>
+
+      {recommended && servers.length > 0 && !loadError && <RecommendedStrip {...recommended} />}
 
       {unreloaded && (
         <div className="banner">

@@ -3,6 +3,7 @@ import type { AxonPaths } from "../../product/paths.ts";
 export function printPaths(paths: AxonPaths): void {
   const entries = [
     ["home", paths.home],
+    ["logs", paths.logs],
     ["shared authentication file", paths.sharedAuthFile],
     ["shared authentication lock", paths.sharedAuthLock],
     ["managed binary", paths.managedBinary],
