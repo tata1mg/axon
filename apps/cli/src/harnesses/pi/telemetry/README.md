@@ -78,7 +78,9 @@ narrows every panel to those people. Rows, top to bottom:
   and a per-model usage table (cost, requests, tokens, cache hit, cost per request, users).
 - **Models & reasoning effort**: requests and cost by thinking level, effort mix over time,
   reasoning share of output, latency and context utilization by model.
-- **Sessions & terminals**: sessions by terminal, mode and repository; per-session cost,
+- **Sessions, terminals & launch hosts**: session starts, cost and active users by the app that
+  started Axon (T3 Code, Paseo, Orca, herdr, Ghostex, Rex, or direct); sessions by terminal, mode
+  and repository; per-session cost,
   duration, token and interaction distributions; session start/end reasons; inputs by source;
   interventions and recent interaction traces.
 - **Agent loop**: runs, turns, repeated runs and inputs; LLM/tool calls per interaction; turn and
@@ -157,6 +159,11 @@ Its **All** value is `.*`, which in Prometheus also matches series with no workf
 ordinary sessions stay visible. Picking a workflow shows only tagged sessions. Trace panels do not
 filter by workflow: in TraceQL, comparing an attribute that is missing never matches, so the filter
 would hide untagged traces. Filter traces by hand with `resource."axon.workflow.name" = "<name>"`.
+
+The **Launched from** selector works the same way for `axon_launch_host`: `t3code`, `paseo`,
+`orca`, `herdr`, `ghostex`, `rex`, or `direct`. Its **All** value is also `.*`, so sessions from
+CLIs older than 1.2.0, which do not report a host, stay visible; the launch-host panels label them
+`not reported`. Trace panels do not filter by it; use `resource."axon.launch.host" = "<host>"`.
 
 ## Product tracking
 

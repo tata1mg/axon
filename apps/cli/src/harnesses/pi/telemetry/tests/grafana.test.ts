@@ -76,8 +76,10 @@ function unmasked(expr: string): string {
 }
 const emailMatcher = 'user_email=~"$user"';
 const workflowMatcher = 'axon_workflow_name=~"$workflow"';
-// Axon product metric names; the `axon_workflow_name` label is on every query and is not one.
-const productMetric = /\baxon_(?!workflow_name\b)\w+/;
+const launchHostMatcher = 'axon_launch_host=~"$launch_host"';
+// Axon product metric names; the `axon_workflow_name` and `axon_launch_host` labels are on every
+// query and are not.
+const productMetric = /\baxon_(?!workflow_name\b|launch_host\b)\w+/;
 
 test("Grafana user selector lists non-empty emails and supports multi-select and All", () => {
   const user = dashboard.templating.list.find((variable) => variable.name === "user");
@@ -101,7 +103,16 @@ test("every Grafana metrics query respects the selected emails", () => {
     for (const target of panel.targets) {
       assert.ok(target.expr, panel.title);
       assert.ok(target.expr.includes(emailMatcher), panel.title);
-      assert.ok(target.expr.includes(`${emailMatcher},${workflowMatcher}`), panel.title);
+      assert.ok(
+        target.expr.includes(`${emailMatcher},${workflowMatcher},${launchHostMatcher}`),
+        panel.title,
+      );
+      // Every selector, not just one per query, so no metric escapes the launch-host filter.
+      assert.equal(
+        target.expr.split(workflowMatcher).length,
+        target.expr.split(`${workflowMatcher},${launchHostMatcher}`).length,
+        panel.title,
+      );
       assert.doesNotMatch(target.expr, /user_id/, panel.title);
       assert.doesNotMatch(target.legendFormat ?? "", /user_id/, panel.title);
     }
@@ -125,6 +136,48 @@ test("Grafana workflow selector follows email selection and keeps untagged sessi
   // `.*` also matches series without the label, so sessions launched without AXON_WORKFLOW stay
   // visible; `.+` would hide them.
   assert.equal(workflow.allValue, ".*");
+});
+
+test("Grafana launch-host selector follows email and workflow and keeps older CLIs under All", () => {
+  const names = dashboard.templating.list.map((variable) => variable.name);
+  assert.equal(names.indexOf("launch_host"), names.indexOf("workflow") + 1);
+  assert.ok(names.indexOf("launch_host") < names.indexOf("repo"));
+  const host = dashboard.templating.list.find((variable) => variable.name === "launch_host");
+  assert.ok(host);
+  assert.equal(host.label, "Launched from");
+  assert.equal(
+    host.query,
+    `label_values({__name__=~"pi_session_started_total|pi_interaction_count_total|axon_.*_events_total",${emailMatcher},${workflowMatcher},axon_launch_host!=""}, axon_launch_host)`,
+  );
+  assert.equal(host.definition, host.query);
+  assert.equal(host.includeAll, true);
+  assert.equal(host.multi, true);
+  // `.*` also matches series without the label, which CLIs before 1.2.0 export.
+  assert.equal(host.allValue, ".*");
+  const repo = dashboard.templating.list.find((variable) => variable.name === "repo");
+  assert.ok(repo?.query.includes(`${workflowMatcher},${launchHostMatcher}`));
+});
+
+test("launch-host panels break sessions, cost and users down by host", () => {
+  const titles = [
+    "Session starts by launch host",
+    "Cost by launch host",
+    "Active users by launch host",
+  ];
+  for (const title of titles) {
+    const panel = dashboard.panels.find((item) => item.title === title);
+    assert.ok(panel, title);
+    assert.equal(panel.targets.length, 1, title);
+    const expr = panel.targets[0]?.expr ?? "";
+    assert.ok(expr.includes("axon_launch_host)"), title);
+    // Series without the label (CLIs before 1.2.0) get a readable legend instead of a blank one.
+    assert.ok(
+      expr.startsWith("label_replace(") &&
+        expr.endsWith(', "axon_launch_host", "not reported", "axon_launch_host", "")'),
+      title,
+    );
+    assert.equal(panel.targets[0]?.legendFormat, "{{axon_launch_host}}", title);
+  }
 });
 
 test("Trend interval controls the bucket and minimum step on the selected trend panels only", () => {
@@ -250,7 +303,8 @@ test("LLM activity is a stacked bar per Trend interval and matches the PromQL re
     target.expr
       ?.replaceAll(trendInterval, "1d")
       .replaceAll("$user", ".+")
-      .replaceAll("$workflow", ".*"),
+      .replaceAll("$workflow", ".*")
+      .replaceAll("$launch_host", ".*"),
   );
   assert.ok(fixture.tests.length > 0);
   for (const scenario of fixture.tests) {
@@ -310,6 +364,7 @@ test("session, terminal and reasoning panels use exported metric names and label
   for (const name of used)
     assert.ok(sessionNames.has(name.replace(/_(bucket|sum|count)$/, "")), name);
   assert.ok(queries.some((query) => query.includes("by (terminal_type)")));
+  assert.ok(queries.some((query) => query.includes("by (axon_launch_host)")));
   assert.ok(queries.some((query) => query.includes("by (pi_thinking_level)")));
 });
 
@@ -462,7 +517,7 @@ test("agent-loop counter windows cover four exports even at the maximum configur
   ];
   assert.equal(panel.targets.length, names.length);
   for (const [index, name] of names.entries()) {
-    const metric = `${name}{user_email=~"$user",axon_workflow_name=~"$workflow",pi_repo_slug=~"$repo"}`;
+    const metric = `${name}{user_email=~"$user",axon_workflow_name=~"$workflow",axon_launch_host=~"$launch_host",pi_repo_slug=~"$repo"}`;
     assert.equal(panel.targets[index]?.interval, trendStep, name);
     assert.equal(
       panel.targets[index]?.expr,
@@ -488,6 +543,7 @@ test("PromQL counter regression fixtures evaluate the dashboard expression", asy
       .replaceAll(trendInterval, duration)
       .replaceAll("$user", "test@example.com")
       .replaceAll("$workflow", ".*")
+      .replaceAll("$launch_host", ".*")
       .replaceAll("$repo", "test/repo");
     assert.ok(scenario.promql_expr_test.length > 0, scenario.name);
     for (const { expr: fixtureExpr } of scenario.promql_expr_test) {

@@ -90,6 +90,8 @@ observations and recommendation/session IDs are not metric labels. See [Product 
 
 `terminal.type` is derived from well-known terminal variables (`TERM_PROGRAM`, `TERMINAL_EMULATOR`, `WT_SESSION`, `TMUX`, `SSH_CONNECTION`, and similar) and mapped to a fixed allowlist. Environment values themselves, window/session identifiers, and unrecognized program names are never exported; unknown terminals become `other`.
 
+`axon.launch.host` reports which app started Axon (`t3code`, `paseo`, `orca`, `herdr`, `ghostex`, `rex`, or `direct`). It checks only whether `T3CODE_THREAD_ID`, `T3_PI_MCP_EXTENSION_PATH`, `PASEO_AGENT_ID`, `ORCA_WORKTREE_PATH`, `ORCA_ROOT_PATH`, `HERDR_ENV`, `HERDR_PANE_ID`, `GHOSTEX_SESSION_ID`, `REX_BLOCK`, or `REX_SERVER` is set; their values, and host credentials such as `T3_MCP_BEARER_TOKEN`, `GHOSTEX_SESSION_TOKEN`, and `ORCA_BITBUCKET_*`, are never read or exported.
+
 ## Operational identifiers
 
-Session IDs, parent session IDs, recommendation IDs, tool call IDs, trace IDs, provider request IDs, and provider response IDs appear only on traces/logs, not metric dimensions. Model, provider, tool name, tool source, usage source, thinking level, terminal type, outcome, mode, repository slug (activity and session-summary metrics only), and user ID are metric dimensions.
+Session IDs, parent session IDs, recommendation IDs, tool call IDs, trace IDs, provider request IDs, and provider response IDs appear only on traces/logs, not metric dimensions. Model, provider, tool name, tool source, usage source, thinking level, terminal type, launch host, outcome, mode, repository slug (activity and session-summary metrics only), and user ID are metric dimensions.

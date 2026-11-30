@@ -17,6 +17,7 @@ export const ATTR_HOST_ARCH = "host.arch";
 export const ATTR_RUNTIME_NAME = "process.runtime.name";
 export const ATTR_RUNTIME_VERSION = "process.runtime.version";
 export const ATTR_TERMINAL_TYPE = "terminal.type";
+export const ATTR_LAUNCH_HOST = "axon.launch.host";
 
 export const ATTR_OPERATION = "gen_ai.operation.name";
 export const ATTR_PROVIDER = "gen_ai.provider.name";

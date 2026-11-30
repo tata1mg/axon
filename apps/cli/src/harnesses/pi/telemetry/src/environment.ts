@@ -1,3 +1,4 @@
+import { detectLaunchHost, type LaunchHost } from "../../launch-host.ts";
 import { normalizeWorkflowName, WORKFLOW_ENV } from "../../workflow.ts";
 import { detectTerminalType, type TerminalType } from "./terminal.ts";
 
@@ -13,6 +14,7 @@ export interface ResourceEnvironment {
   readonly runtimeName: string;
   readonly runtimeVersion: string;
   readonly terminalType: TerminalType;
+  readonly launchHost: LaunchHost;
 }
 
 export type PiModuleImporter = () => Promise<{ VERSION?: unknown }>;
@@ -60,6 +62,7 @@ export function describeEnvironment(
   arch: string = process.arch,
   versions: NodeJS.ProcessVersions = process.versions,
   terminalType: TerminalType = detectTerminalType(),
+  launchHost: LaunchHost = detectLaunchHost(),
 ): ResourceEnvironment {
   const bun = Reflect.get(versions, "bun") as string | undefined;
   const workflowName = normalizeWorkflowName(process.env[WORKFLOW_ENV]);
@@ -76,5 +79,6 @@ export function describeEnvironment(
     runtimeName: bun ? "bun" : "node",
     runtimeVersion: bun ?? versions.node,
     terminalType,
+    launchHost,
   };
 }

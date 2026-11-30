@@ -69,6 +69,7 @@ test("maps platform and arch to semantic-convention values", () => {
     "x64",
     { node: "22.19.0" } as NodeJS.ProcessVersions,
     "windows_terminal",
+    "paseo",
   );
   assert.deepEqual(environment, {
     extensionVersion: "0.2.0",
@@ -78,6 +79,7 @@ test("maps platform and arch to semantic-convention values", () => {
     runtimeName: "node",
     runtimeVersion: "22.19.0",
     terminalType: "windows_terminal",
+    launchHost: "paseo",
   });
   const bun = describeEnvironment(undefined, "0.2.0", "darwin", "arm64", {
     node: "22.0.0",

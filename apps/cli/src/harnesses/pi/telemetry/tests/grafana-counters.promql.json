@@ -13,7 +13,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "125m",
           "exp_samples": [
             {
@@ -35,7 +35,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "125m",
           "exp_samples": [
             {
@@ -57,7 +57,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "125m",
           "exp_samples": []
         }
@@ -78,7 +78,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "125m",
           "exp_samples": [
             {
@@ -100,7 +100,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "125m",
           "exp_samples": [
             {
@@ -122,7 +122,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1h]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1h)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1h\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "125m",
           "exp_samples": [
             {
@@ -148,7 +148,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1d]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1d)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1d]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1d)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1d]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1d)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1d]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1d)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "1d",
           "exp_samples": [
             {
@@ -158,7 +158,7 @@
           ]
         },
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1d]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1d)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1d]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1d)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1d]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1d)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1d]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1d)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1d\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "2d",
           "exp_samples": [
             {
@@ -184,7 +184,7 @@
       ],
       "promql_expr_test": [
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1w\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1w\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "11d",
           "exp_samples": [
             {
@@ -194,7 +194,7 @@
           ]
         },
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1w\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1w\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "18d",
           "exp_samples": [
             {
@@ -204,7 +204,7 @@
           ]
         },
         {
-          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1w\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
+          "expr": "(sum ((increase(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) and (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)) or (max_over_time(pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"}[1w]) unless (pi_turn_count_total{user_email=~\"test@example.com\",axon_workflow_name=~\".*\",axon_launch_host=~\".*\",pi_repo_slug=~\"test/repo\"} offset 1w)))) and on() ((day_of_week(vector(time() + 43200)) == 1) or on() (label_replace(vector(1), \"trend\", \"1w\", \"\", \"\") unless on(trend) label_replace(vector(1), \"trend\", \"1w\", \"\", \"\")))",
           "eval_time": "17d",
           "exp_samples": []
         }
