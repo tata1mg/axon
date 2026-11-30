@@ -22,6 +22,16 @@ const environmentKeys = [
   "PI_AXON_CLI_VERSION",
   "AXON_LANGFUSE_TRACE_ID",
   "AXON_LANGFUSE_PARENT_OBSERVATION_ID",
+  "PASEO_AGENT_ID",
+  "T3CODE_THREAD_ID",
+  "T3_PI_MCP_EXTENSION_PATH",
+  "GHOSTEX_SESSION_ID",
+  "ORCA_WORKTREE_PATH",
+  "ORCA_ROOT_PATH",
+  "HERDR_ENV",
+  "HERDR_PANE_ID",
+  "REX_BLOCK",
+  "REX_SERVER",
 ] as const;
 let savedEnvironment: Record<string, string | undefined>;
 const directories: string[] = [];
@@ -32,6 +42,8 @@ beforeEach(() => {
   process.env["PI_AXON_CLI_VERSION"] = "1.0.4";
   delete process.env["AXON_LANGFUSE_TRACE_ID"];
   delete process.env["AXON_LANGFUSE_PARENT_OBSERVATION_ID"];
+  // Tests may run inside one of these hosts; start every test as a direct launch.
+  for (const key of environmentKeys.slice(4)) delete process.env[key];
 });
 afterEach(async () => {
   await Promise.all(
@@ -176,13 +188,27 @@ test.each([
   expect(context.metadata("main")["axon_workflow"]).toBe(normalizeWorkflowName(workflow));
 });
 
+test.each([
+  [{}, "direct"],
+  [{ PASEO_AGENT_ID: "6f1c" }, "paseo"],
+  [{ T3CODE_THREAD_ID: "thread-1" }, "t3code"],
+  [{ T3_PI_MCP_EXTENSION_PATH: "/x/pi-t3-mcp-extension.ts" }, "t3code"],
+  [{ GHOSTEX_SESSION_ID: "S0a-P89jj-G1l4c" }, "ghostex"],
+  [{ GHOSTEX_SESSION_ID: "S0a", PASEO_AGENT_ID: "6f1c" }, "paseo"],
+  [{ PASEO_AGENT_ID: "  " }, "direct"],
+] as const)("launch host from %j is %s on tags and metadata", (environment, host) => {
+  const context = buildRequestContext({}, {}, environment);
+  expect(context.tags("main")).toBe(`launch_host:${host},call_kind:main`);
+  expect(context.metadata("main")["launch_host"]).toBe(host);
+});
+
 test("tags and spend-log metadata describe the session on LiteLLM requests", async () => {
   const fixture = setup();
   await fixture.fire("session_start", { reason: "startup" });
   const headers = await fixture.request();
 
   expect(headers["x-litellm-tags"]).toBe(
-    "axon_workflow:pr-review,axon_version:1.0.4,repo:tata1mg/catalog-autopilot-backend,pi_mode:print,call_kind:main",
+    "axon_workflow:pr-review,axon_version:1.0.4,repo:tata1mg/catalog-autopilot-backend,pi_mode:print,launch_host:direct,call_kind:main",
   );
   expect(fixture.metadata(headers)).toEqual({
     axon_version: "1.0.4",
@@ -194,6 +220,7 @@ test("tags and spend-log metadata describe the session on LiteLLM requests", asy
     commit: "a1b2c3d",
     ticket: "DD-520",
     pi_mode: "print",
+    launch_host: "direct",
     call_kind: "main",
   });
 });
@@ -267,13 +294,14 @@ test("outside a repository only the launch context is sent and prompts run no gi
   const headers = await fixture.request();
 
   expect(headers["x-litellm-tags"]).toBe(
-    "axon_workflow:pr-review,axon_version:1.0.4,pi_mode:print,call_kind:main",
+    "axon_workflow:pr-review,axon_version:1.0.4,pi_mode:print,launch_host:direct,call_kind:main",
   );
   expect(fixture.metadata(headers)).toEqual({
     axon_version: "1.0.4",
     pi_version: VERSION,
     axon_workflow: "pr-review",
     pi_mode: "print",
+    launch_host: "direct",
     call_kind: "main",
   });
   expect(fixture.gitCalls).toHaveLength(callsAfterStartup);
@@ -476,7 +504,7 @@ test("invalid launch values are dropped and branch names stay printable ASCII", 
   const headers = await fixture.request();
 
   expect(headers["x-litellm-tags"]).toBe(
-    "repo:tata1mg/catalog-autopilot-backend,pi_mode:print,call_kind:main",
+    "repo:tata1mg/catalog-autopilot-backend,pi_mode:print,launch_host:direct,call_kind:main",
   );
   const sent = fixture.metadata(headers);
   expect(sent?.["axon_workflow"]).toBeUndefined();

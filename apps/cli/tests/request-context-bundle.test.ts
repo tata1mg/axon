@@ -17,7 +17,7 @@ test("embedded request-context bundle is deterministic and current", async () =>
   expect({ status, stderr: status === 0 ? "" : stderr }).toEqual({ status: 0, stderr: "" });
 });
 
-test("embedded request-context bundle includes shared workflow normalization and needs only Pi", async () => {
+test("embedded request-context bundle includes shared workflow and launch-host detection and needs only Pi", async () => {
   const root = await mkdtemp(join(tmpdir(), "axon-request-context-bundle-"));
   try {
     const stub = join(root, "node_modules/@earendil-works/pi-coding-agent");
@@ -37,7 +37,7 @@ test("embedded request-context bundle includes shared workflow normalization and
         "-e",
         `const module = await import(process.argv[1]);
        if (typeof module.default !== "function") throw new Error("Missing extension factory");
-       console.log(JSON.stringify(module.buildRequestContext({}, {}, { AXON_WORKFLOW: " PR-Review " }).metadata("main")));`,
+       console.log(JSON.stringify(module.buildRequestContext({}, {}, { AXON_WORKFLOW: " PR-Review ", PASEO_AGENT_ID: "6f1c" }).metadata("main")));`,
         isolated,
       ],
       {
@@ -58,6 +58,7 @@ test("embedded request-context bundle includes shared workflow normalization and
     expect(JSON.parse(stdout)).toEqual({
       pi_version: "test-pi",
       axon_workflow: "pr-review",
+      launch_host: "paseo",
       call_kind: "main",
     });
   } finally {
