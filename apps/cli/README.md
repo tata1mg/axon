@@ -659,7 +659,32 @@ Every package this app imports must be declared in `apps/cli/package.json`. Bun 
 
 ## Releasing
 
-Publishing is **manual on native Apple Silicon macOS**. [GitHub Actions CI](../../.github/workflows/ci.yml) runs checks, tests, and a native development build with a binary smoke test, but does not publish. The retained GitHub Release workflow is separate and is not needed for this manual S3 release path. Releases use private S3, CloudFront signed GETs, and the backend's version configuration. Git tags can remain `cli-<semver>` for traceability, but no GitHub Release is created.
+Releases use private S3, CloudFront signed GETs, and the backend's version configuration. They can be published from GitHub Actions (below) or manually from an Apple Silicon Mac (the numbered steps after it). Either way, two steps stay manual because the backend reads its release list from configuration: staging the version's hashes in `CLI_RELEASES.VERSIONS`, and promoting it. [GitHub Actions CI](../../.github/workflows/ci.yml) runs checks, tests, and a native development build with a binary smoke test, but does not publish.
+
+### From GitHub Actions
+
+Configure the backend first, as in step 1 of the manual steps. Then publishing a GitHub Release tagged `cli-<semver>` runs the [release workflow](../../.github/workflows/release.yml):
+
+1. **build** compiles, tests, signs, and smoke-tests each target on its own native macOS runner.
+2. **assemble** hashes both builds once and writes the `CLI_RELEASES.VERSIONS` entry to the run summary. The same `cli-release-config.json` is in the run's `cli-release-bundle` artifact. **github-release** then uploads the archives to the GitHub Release and attests them.
+3. Add that entry to the backend configuration without changing `LATEST_VERSION` or `CHANNELS`, restart the backend, and check `GET /api/v1/cli/releases/<version>/checksums-darwin-arm64.txt`.
+4. Approve **publish-s3**. It downloads the bundle `assemble` hashed (nothing is rebuilt) and runs `release:publish-s3`, which checks the backend's hashes before uploading anything. Approving before the backend entry is live fails without side effects.
+5. Promote as the job summary says: `LATEST_VERSION` and `CHANNELS.stable.VERSION` for a stable version, `CHANNELS.beta.VERSION` for a prerelease. Restart the backend.
+
+If **publish-s3** fails part-way, use **Re-run failed jobs** on the same run. A new run rebuilds the binaries, and their hashes need not match the staged entry. The bundle is kept for 30 days, the longest an approval can wait.
+
+Repository settings:
+
+| Where | Name | Kind | Value |
+|---|---|---|---|
+| Environment `production` | `AXON_SERVICE_ORIGIN` | Variable | Production HTTPS base URL compiled into the binaries, for example `https://deputydev.ai/axon` |
+| Environment `production` | `RELEASE_KEY_PREFIX` | Variable, optional | The backend's `CLI_RELEASES.KEY_PREFIX`; defaults to `cli/releases/` |
+| Environment `production-release` | `CLI_UPLOAD_AUTH_KEY` | Secret | The backend's `CLI_RELEASES.UPLOAD_AUTH_KEY` |
+| Environment `production-release` | Required reviewers | Protection rule | Whoever confirms the backend entry is staged |
+
+**publish-s3** reads the service origin from the bundle, so it always uses the origin the binaries embed.
+
+### Manually from a Mac
 
 1. Configure the backend's ignored `config.json` following [CLI releases](../backend/README.md#cli-releases-macos-arm64-and-x64): HTTPS `CLI_INSTALL.RELEASES_URL`, S3 bucket and region, key prefix, a random 32+-character `UPLOAD_AUTH_KEY`, and CloudFront trusted key group, URL and RSA PEM. Provision S3/CloudFront OAC and IAM; start with `CLI_RELEASES.ENABLED=true` and `LATEST_VERSION=""` if there is no published version yet. Never commit real secrets.
 2. On a trusted Apple Silicon Mac (with Rosetta installed only when building x64: `softwareupdate --install-rosetta`), update `apps/cli/package.json` to the desired canonical SemVer, merge and run the checks and installer tests. From `apps/cli`, set `RELEASE_VERSION` to that version, `BUILD_COMMIT` to the full tagged commit SHA, and `AXON_SERVICE_ORIGIN` to the production **HTTPS base URL** (optional deployment path, no trailing slash), for example `https://deputydev.ai/axon`. Run `bun run release:prepare-s3`. This validates the version/commit/origin, compiles the selected targets (`darwin-arm64` and `darwin-x64` by default), checks each architecture, ad-hoc signs them, runs each (x64 under Rosetta), and reproducibly gzips them. It then writes `release/checksums-<target>.txt`, the arm64-only `release/checksums.txt` that older launchers read, `release/VERSION`, `release/release-metadata.json`, and `release/cli-release-config.json`. The source map is copied locally; it need not be publicly distributed.
