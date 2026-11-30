@@ -1,0 +1,23 @@
+apps/backend/app/main.py
+  s_7ef119c073c464::t_0699dca8a0f065 24
+apps/backend/pyproject.toml
+  s_7ef119c073c464::t_0699dca8a0f065 3
+apps/backend/uv.lock
+  s_7ef119c073c464::t_0be7d2b2051b14 73,126,133,135,140,147,149,377,379,381,398,403,405-414,475,483,485,729,731,733,738,740,742,899,904,906,1078,1084,1086,1121,1130,1132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6648c5c172d2ba547ac63068763227228ee0626b",
+  "prompts": {},
+  "sessions": {
+    "s_7ef119c073c464": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e599b68d-f80a-4be5-9438-1fb2129c5af7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}

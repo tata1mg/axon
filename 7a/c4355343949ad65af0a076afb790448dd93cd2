@@ -1,0 +1,45 @@
+apps/cli/src/logging/process-logger-preload.cjs
+  s_3c39706ba5118a::t_cd1f0254622f9a 18-20,34-37,71,79-87,89,95,97-125,129-146,175,201-203,224-226,256-257,275,282
+  s_3c39706ba5118a::t_5237f582c736a1 54,307
+apps/cli/tests/log-retention.test.ts
+  s_3c39706ba5118a::t_810656fd274b39 1-53,55-59,61-88
+  s_3c39706ba5118a::t_7114ba272fcb85 54,60
+apps/cli/tests/logging.test.ts
+  s_3c39706ba5118a::t_88fd13da897169 1,3-24,26-45,98
+  s_3c39706ba5118a::t_70ea8490eed7e6 2,46-52,54-97
+  s_3c39706ba5118a::t_56353f36664b32 25
+  s_3c39706ba5118a::t_4bd0e7dcabeef3 53
+apps/cli/src/index.ts
+  s_3c39706ba5118a::t_5237f582c736a1 10,38,63
+apps/cli/src/logging/logger.ts
+  s_3c39706ba5118a::t_6f78b5c83b0702 1,14,38,40-42,44,109-111
+  s_3c39706ba5118a::t_fcc957c3ad16de 27-28,39,78-79
+  s_3c39706ba5118a::t_5237f582c736a1 5-9,17,21,43,48-56,123
+apps/cli/src/product/paths.ts
+  s_3c39706ba5118a::t_fcc957c3ad16de 8,52-53
+apps/cli/src/logging/retention.ts
+  s_3c39706ba5118a::t_ce7a597a5d58a7 1-101
+apps/cli/src/logging/process-logger.cjs
+  s_3c39706ba5118a::t_cd1f0254622f9a 17-19,33-36,70,78-86,88,94,96-124,128-145,174,200-202,223-225,255-256,274,281
+  s_3c39706ba5118a::t_5237f582c736a1 53
+apps/cli/src/cli/commands/paths.ts
+  s_3c39706ba5118a::t_fcc957c3ad16de 6
+apps/cli/src/cli/auth/relay-diagnostics.ts
+  s_3c39706ba5118a::t_fcc957c3ad16de 124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7ac4355343949ad65af0a076afb790448dd93cd2",
+  "prompts": {},
+  "sessions": {
+    "s_3c39706ba5118a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d69a456b-0a5a-444e-af89-223b6e6ff9e4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
