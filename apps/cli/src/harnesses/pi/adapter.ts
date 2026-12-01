@@ -165,6 +165,7 @@ export function createPiAdapter(): HarnessAdapter {
         }
         const axonSafehouse = context.axonSafehouse;
         if (!axonSafehouse) throw axonSafehouseFailure("Axon Safehouse is required");
+        // One parent relay owns Hub, Safehouse operations, and authenticated backend traffic.
         relay = startAuthenticatedRequestRelay(context.paths, {
           ...(axonSafehouse.disabled
             ? {}
@@ -182,6 +183,10 @@ export function createPiAdapter(): HarnessAdapter {
                 ),
               }),
           allowPiConfigRefresh: !setup.offline,
+          // RPC clients run on this machine, so /axon-hub can open the local browser.
+          ...(setup.invocationKind === "interactive" || setup.rpc
+            ? { piHub: createPiHub(context.paths, { offline: setup.offline }) }
+            : {}),
           ...(context.authenticationDeferred ? { signedOut: { session: encryptedSession } } : {}),
           allowTelemetry: config?.telemetry?.enabled === true,
           allowAxonSafehouseConfiguration:
@@ -217,17 +222,6 @@ export function createPiAdapter(): HarnessAdapter {
           ),
         };
         const effectiveProviderEnvironment = { ...context.environment, ...featureOverrides };
-        // Pi receives only a per-launch loopback capability. The relay reads the
-        // live session for each request and owns refresh persistence and recovery.
-        // The relay above also owns backup and telemetry credentials outside Safehouse.
-        relay = startAuthenticatedRequestRelay(context.paths, {
-          allowPiConfigRefresh: !setup.offline,
-          // RPC clients run on this machine, so /axon-hub opens the same local browser.
-          ...(setup.invocationKind === "interactive" || setup.rpc
-            ? { piHub: createPiHub(context.paths, { offline: setup.offline }) }
-            : {}),
-          ...(context.authenticationDeferred ? { signedOut: { session: encryptedSession } } : {}),
-        });
         // Startup discovery seeds fresh models, but Pi restores its cached catalog over
         // them. Old per-launch relay URLs would then hide otherwise available models.
         // Keep the cache intact whenever the provider will not discover replacements.

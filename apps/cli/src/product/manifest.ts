@@ -17,9 +17,6 @@ import customRunExtensionAsset from "../harnesses/pi/resources/extensions/custom
 import customWorkflowsExtensionAsset from "../harnesses/pi/resources/extensions/custom-workflows.ts" with {
   type: "file",
 };
-import gitAiExtensionAsset from "../harnesses/pi/resources/extensions/git-ai.mjs" with {
-  type: "file",
-};
 import managedConfigExtensionAsset from "../harnesses/pi/resources/extensions/managed-config.ts" with {
   type: "file",
 };

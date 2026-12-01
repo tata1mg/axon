@@ -18,8 +18,6 @@ const PI_PROCESS_OVERRIDES = Object.freeze({
   PI_AXON_BACKUP_HOME: undefined,
   // Set again per launch from the backend and the user's exported values, for TUI launches only.
   ...TUI_DEFAULT_MODEL_REMOVALS,
-  // PI_* markers survive the launcher's final Axon-control-variable filter.
-  PI_AXON_BACKUP_SERVICE_ORIGIN: BUILD_INFO.serviceOrigin,
   PI_MODEL_RECOMMENDER_URL: resolveServiceUrl(
     BUILD_INFO.serviceOrigin,
     SERVICE_ENDPOINTS.models.recommendations,

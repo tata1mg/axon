@@ -85,8 +85,8 @@ export async function preparePiSetup(
   if (!offline) {
     try {
       const tools = await preparePiTools(context);
-      if (debug) printDebugResult({ id: "tools", run: preparePiTools }, tools);
-      if (tools.warning && !debug)
+      if (debug) console.error(`${PRODUCT_IDENTITY.command}: pi tools: ${tools.summary}`);
+      if (tools.warning)
         console.error(`${PRODUCT_IDENTITY.command}: pi tools warning: ${tools.warning}`);
     } catch (error) {
       // Downloads are best effort; do not turn a network outage into a launch failure.

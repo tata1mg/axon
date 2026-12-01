@@ -24,7 +24,6 @@ import {
   validateFilesystemPreferences,
   validateFilesystemProject,
 } from "./filesystem.ts";
-import { resolveGitAiBinary } from "./git-ai-binary.ts";
 import { type NetworkProxy, startNetworkProxy } from "./package-proxy.ts";
 import { installedPackagePaths, PACKAGE_WRITE_FILTERS, type PackageScanCache } from "./packages.ts";
 import { type AxonSafehouseAuthorization, axonSafehouseFailure } from "./policy.ts";
@@ -431,14 +430,6 @@ export async function createAxonSafehouseLaunchSpec(
         rules.push(...ancestorRules(path), pathRule("allow file-read* file-write*", path));
       }
     }
-    // Discover optional user-installed git-ai outside Seatbelt, then expose only
-    // its executable, never the rest of ~/.git-ai or another PATH directory.
-    const gitAiCandidate =
-      !catalogOnly && (purpose === "session" || purpose === "operation")
-        ? await resolveGitAiBinary(specification.environment, home)
-        : undefined;
-    const gitAiBinary = gitAiCandidate ? await canonicalPath(gitAiCandidate) : undefined;
-    if (gitAiBinary) rules.push(...(await readGrant(gitAiBinary)));
     for (const path of SYSTEM_READ_PATHS) rules.push(...(await readGrant(path)));
     for (const path of options.runtimeReadPaths ?? []) {
       const file = await canonicalPath(path, specification.cwd);
@@ -622,7 +613,6 @@ export async function createAxonSafehouseLaunchSpec(
           join(paths.pi, "bin"),
           join(paths.pi, "extensions"),
           join(paths.home, "axon-safehouse", "runtime"),
-          ...(gitAiBinary ? [gitAiBinary] : []),
         ].map((path) => canonicalPath(path)),
       )
     ).filter((path) => !isWithin(axonHome, path));
@@ -723,8 +713,6 @@ export async function createAxonSafehouseLaunchSpec(
       };
       if (purpose === "session") {
         environment["PI_CODING_AGENT_DIR"] = paths.pi;
-        // Pin discovery to the canonical file granted above, including symlinked installs.
-        if (gitAiBinary) environment["PI_AXON_GIT_AI_BIN"] = gitAiBinary;
       }
       if (purpose !== "session") {
         // Setup cannot inherit ambient provider credentials or the main session's relay capability.

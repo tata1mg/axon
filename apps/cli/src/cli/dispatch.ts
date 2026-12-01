@@ -38,6 +38,26 @@ async function runDefaultHarness(): Promise<void> {
   await dispatch(["pi"]);
 }
 
+/** Applies launch-wide opt-ins before anything inspects the arguments or environment. */
+export function prepareLaunchArguments(
+  argumentsVector: readonly string[],
+  environment: NodeJS.ProcessEnv = process.env,
+): readonly string[] {
+  const [head, ...harnessArguments] = argumentsVector;
+  if (head === undefined || (head !== "--no-safehouse" && !resolveHarnessRegistration(head))) {
+    return argumentsVector;
+  }
+  return [head, ...ignoreOfflineRequest(environment, harnessArguments)];
+}
+
+/** Best effort: a missing wrapper must never block Axon itself. */
+async function refreshPiWrapper(): Promise<void> {
+  try {
+    const paths = resolveAxonPaths();
+    if (await isRunningManagedBinary(paths)) await ensurePiWrapper(paths);
+  } catch {}
+}
+
 export async function dispatch(
   argumentsVector: readonly string[],
   options: { readonly safehouseDisabled?: boolean } = {},
@@ -51,33 +71,9 @@ export async function dispatch(
     );
     return;
   }
-  const safehouseDisabled =
-    options.safehouseDisabled === true ||
-    (head === "pi" && remainingArguments[0] === "--no-safehouse");
-  const harnessArguments =
-    head === "pi" && remainingArguments[0] === "--no-safehouse"
-      ? remainingArguments.slice(1)
-      : remainingArguments;
-/** Applies launch-wide opt-ins before anything inspects the arguments or environment. */
-export function prepareLaunchArguments(
-  argumentsVector: readonly string[],
-  environment: NodeJS.ProcessEnv = process.env,
-): readonly string[] {
-  const [head, ...harnessArguments] = argumentsVector;
-  if (head === undefined || resolveHarnessRegistration(head) === undefined) return argumentsVector;
-  return [head, ...ignoreOfflineRequest(environment, harnessArguments)];
-}
-
-/** Best effort: a missing wrapper must never block Axon itself. */
-async function refreshPiWrapper(): Promise<void> {
-  try {
-    const paths = resolveAxonPaths();
-    if (await isRunningManagedBinary(paths)) await ensurePiWrapper(paths);
-  } catch {}
-}
-
-export async function dispatch(argumentsVector: readonly string[]): Promise<void> {
-  const [head, ...harnessArguments] = argumentsVector;
+  const inlineOptOut = head === "pi" && remainingArguments[0] === "--no-safehouse";
+  const safehouseDisabled = options.safehouseDisabled === true || inlineOptOut;
+  const harnessArguments = inlineOptOut ? remainingArguments.slice(1) : remainingArguments;
   if (head === undefined) {
     await runDefaultHarness();
     return;
