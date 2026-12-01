@@ -61,3 +61,49 @@ await spawnHarness({
     stderr: "",
   });
 }, 15_000);
+
+test("revoking a Safehouse profile starts its replacement instead of exiting Axon", async () => {
+  const ready = join(root, "ready");
+  const first = join(root, "first.ts");
+  await Bun.write(
+    first,
+    `console.log("original started");
+await Bun.write(${JSON.stringify(ready)}, "1");
+await Bun.sleep(5000);
+process.exit(3);
+`,
+  );
+  const launcher = join(root, "launcher.ts");
+  await Bun.write(
+    launcher,
+    `import { existsSync } from "node:fs";
+import { spawnHarness } from ${JSON.stringify(resolve(import.meta.dir, "../src/launcher/spawn-harness.ts"))};
+const profile = new AbortController();
+const poll = setInterval(() => {
+  if (!existsSync(${JSON.stringify(ready)})) return;
+  clearInterval(poll);
+  profile.abort();
+}, 20);
+const inherited = { executable: process.execPath, cwd: process.cwd(), environment: process.env, offline: true };
+await spawnHarness({ ...inherited, arguments: [${JSON.stringify(first)}], revoked: profile.signal },
+  async () => ({ ...inherited, arguments: ["--eval", 'console.log("replacement started"); process.exit(7);'] }));
+`,
+  );
+  const run = Bun.spawn([process.execPath, launcher], {
+    cwd: root,
+    env: { ...process.env, HOME: root, AXON_HOME: join(root, ".axon") },
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 10_000,
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    run.exited,
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+  ]);
+  expect({ exitCode, stdout: stdout.trim(), stderr }).toEqual({
+    exitCode: 7,
+    stdout: "original started\nreplacement started",
+    stderr: "",
+  });
+});

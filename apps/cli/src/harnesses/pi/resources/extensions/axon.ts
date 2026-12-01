@@ -18,15 +18,14 @@ import {
   VERSION,
 } from "@earendil-works/pi-coding-agent";
 import {
+  type Component,
+  Container,
   formatProgramResume,
   formatProgramResumeClear,
   type ProgramResumeCommand,
-    type Component,
-  Container,
   Spacer,
   Text,
   type TUI,
-  Text,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,

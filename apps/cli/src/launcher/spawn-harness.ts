@@ -164,10 +164,12 @@ async function runHarness(
   }
 
   const result = { exitCode: subprocess.exitCode, signalCode: subprocess.signalCode };
-  if (result.exitCode === 0 && result.signalCode === null) {
+  if (restarting) {
+    log.info("Restarting harness after Safehouse profile changed", result);
+  } else if (result.exitCode === 0 && result.signalCode === null) {
     log.info("Harness exited", result);
   } else {
     log.error("Harness exited", result);
   }
-  return exitLikeChild(result);
+  return { ...result, restart: restarting };
 }

@@ -32,11 +32,10 @@ import requestContextExtensionAsset from "../harnesses/pi/resources/extensions/r
 import sessionBackupExtensionAsset from "../harnesses/pi/resources/extensions/session-backup.mjs" with {
   type: "file",
 };
-import subagentProviderExtensionAsset from "../harnesses/pi/resources/extensions/subagent-provider.ts" with {
+import sessionNamingExtensionAsset from "../harnesses/pi/resources/extensions/session-naming.ts" with {
   type: "file",
 };
-
-import sessionNamingExtensionAsset from "../harnesses/pi/resources/extensions/session-naming.ts" with {
+import subagentProviderExtensionAsset from "../harnesses/pi/resources/extensions/subagent-provider.ts" with {
   type: "file",
 };
 import t3CodemodeExposureExtensionAsset from "../harnesses/pi/resources/extensions/t3-codemode-exposure.ts" with {

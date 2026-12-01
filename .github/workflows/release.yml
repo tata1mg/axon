@@ -165,8 +165,14 @@ jobs:
 
       - name: Smoke-test signed executable
         run: |
-          test "$("$RELEASE_BINARY_PATH" --version)" = "$RELEASE_VERSION"
-          "$RELEASE_BINARY_PATH" harnesses
+          # Axon builds with release channels also report the local update channel.
+          REPORTED_VERSION=$("$RELEASE_BINARY_PATH" --version)
+          case "$REPORTED_VERSION" in
+            "$RELEASE_VERSION"|"$RELEASE_VERSION (channel: stable)"|"$RELEASE_VERSION (channel: beta)") ;;
+            *) echo "Executable reports $REPORTED_VERSION, expected $RELEASE_VERSION" >&2; exit 1 ;;
+          esac
+          # Smoke-test subcommand dispatch without requiring an Axon login in CI.
+          "$RELEASE_BINARY_PATH" harnesses --help
 
       - name: Package reproducible archive
         run: |

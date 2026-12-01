@@ -160,6 +160,32 @@ describe("Axon prompt context", () => {
       }
     });
   }
+
+  test("adds Safehouse review guidance only when Safehouse enforces the session", () => {
+    const previous = process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+    const guidance = (value: string | undefined) => {
+      // Register first: the brokered file tools need a fuller Pi API than this harness provides.
+      delete process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+      const { handlers } = setup("tui");
+      if (value !== undefined) process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] = value;
+      const options = { sections: {} as Record<string, string> };
+      handlers.get("before_agent_start")?.(
+        { messageType: "user", systemPrompt: "", systemPromptOptions: options },
+        {} as ExtensionContext,
+      );
+      return options.sections["axon"] ?? "";
+    };
+    try {
+      expect(guidance("1")).toContain("When Safehouse blocks filesystem access");
+      expect(guidance("1")).toContain("Do not retry the same path");
+      // --no-safehouse and backend-disabled launches never set it.
+      expect(guidance(undefined)).not.toContain("Safehouse");
+      expect(guidance(undefined)).toContain("Project-local configuration still uses .pi/.");
+    } finally {
+      if (previous === undefined) delete process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+      else process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] = previous;
+    }
+  });
 });
 
 describe("Axon resume hint", () => {

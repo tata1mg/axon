@@ -243,7 +243,7 @@ describe("Axon startup release tracking", () => {
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
     expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(
-      required(AXON_RELEASES.find(({ version }) => version === "1.1.0")).markdown,
+      required(AXON_RELEASES.find(({ version }) => version === "1.2.0")).markdown,
     );
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
@@ -324,16 +324,26 @@ test("latest applicable changelog entry matches the CLI release version", async 
 });
 
 test("skipped releases include all unseen entries, newest first", () => {
-  expect(newReleaseNotes("1.0.0", "1.2.0")).toBe(
-    [
-      AXON_RELEASES[0].markdown,
-      AXON_RELEASES[1].markdown,
-      AXON_RELEASES[2].markdown,
-      AXON_RELEASES[3].markdown,
-      AXON_RELEASES[4].markdown,
-      AXON_RELEASES[5].markdown,
-    ].join("\n\n"),
+  const versions = [
+    "1.2.0",
+    "1.1.0",
+    "1.1.0-beta.5",
+    "1.1.0-beta.4",
+    "1.1.0-beta.3",
+    "1.1.0-beta.2",
+    "1.1.0-beta.1",
+    "1.1.0-beta.0",
+    "1.0.4",
+    "1.0.3",
+    "1.0.2",
+    "1.0.1",
+  ];
+  const notes = versions.map(
+    (version) => required(AXON_RELEASES.find((entry) => entry.version === version)).markdown,
   );
+  expect(newReleaseNotes("1.0.0", "1.2.0")).toBe(notes.join("\n\n"));
+  expect(newReleaseNotes("1.0.0", "1.1.0")).toBe(notes.slice(1).join("\n\n"));
+  expect(newReleaseNotes("1.0.0", "1.1.0-beta.5")).toBe(notes.slice(2).join("\n\n"));
   expect(newReleaseNotes("1.0.0", "1.0.2")).not.toContain("## 1.0.0");
   expect(newReleaseNotes("1.0.1", "1.0.2")).not.toContain("## 1.0.1");
 });
