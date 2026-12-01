@@ -32,7 +32,7 @@ test("actual SDK histograms honor all standard units, boundaries, zero counts an
   const { resourceMetrics, errors } = await reader.collect();
   assert.equal(errors.length, 0);
   const metrics = resourceMetrics.scopeMetrics.flatMap((s) => s.metrics);
-  assert.equal(metrics.length, 5);
+  assert.equal(metrics.length, Object.keys(GEN_AI_HISTOGRAMS).length);
   for (const metric of metrics) {
     assert.equal(metric.dataPointType, DataPointType.HISTOGRAM);
     if (metric.dataPointType !== DataPointType.HISTOGRAM) throw new Error("not a histogram");

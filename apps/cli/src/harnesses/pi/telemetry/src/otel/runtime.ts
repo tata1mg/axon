@@ -41,6 +41,7 @@ import {
 import {
   ATTR_HOST_ARCH,
   ATTR_IDENTITY_SOURCE,
+  ATTR_LAUNCH_HOST,
   ATTR_OS_TYPE,
   ATTR_PI_VERSION,
   ATTR_RUNTIME_NAME,
@@ -335,6 +336,8 @@ export function createOtelRuntime(
     // Constant per process, so it adds no per-process series; enables terminal breakdowns on
     // backends that do not promote resource attributes to labels.
     [ATTR_TERMINAL_TYPE]: environment.terminalType,
+    // Same reasoning: one bounded value per process (Paseo, T3 Code, Ghostex, or direct).
+    [ATTR_LAUNCH_HOST]: environment.launchHost,
     // Same reasoning: one bounded value per process, set only by workflow-driven launches.
     ...(environment.workflowName ? { [ATTR_WORKFLOW_NAME]: environment.workflowName } : {}),
     // One bounded value per process; splits every signal by sandbox on/off.
@@ -358,6 +361,7 @@ export function createOtelRuntime(
       [ATTR_RUNTIME_NAME]: environment.runtimeName,
       [ATTR_RUNTIME_VERSION]: environment.runtimeVersion,
       [ATTR_TERMINAL_TYPE]: environment.terminalType,
+      [ATTR_LAUNCH_HOST]: environment.launchHost,
       ...(environment.workflowName ? { [ATTR_WORKFLOW_NAME]: environment.workflowName } : {}),
       ...(environment.safehouse ? { [ATTR_SAFEHOUSE]: environment.safehouse } : {}),
     }),

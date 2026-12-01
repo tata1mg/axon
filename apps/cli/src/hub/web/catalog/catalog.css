@@ -1,79 +1,399 @@
-/* Organization catalog: Discover sections, the install dialog, and step blocks. */
+/* Organization catalog: the parts table, the datasheet, the install dialog, and step blocks. */
 
-/* List */
+/* Layout: parts on the left, the selected part's sheet on the right. */
+.discover {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 40px;
+  align-items: start;
+}
+.discover-parts {
+  min-width: 0;
+}
+.parts-section + .parts-section {
+  margin-top: 36px;
+}
+.parts-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 22px;
+  margin-bottom: 10px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* Parts table */
+.parts {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 2px solid var(--ink-rule);
+}
+.parts th {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--ink-rule);
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 650;
+  text-align: left;
+  white-space: nowrap;
+}
+.parts td {
+  padding: 14px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.parts th:first-child,
+.parts td:first-child {
+  padding-left: 12px;
+}
+.part {
+  cursor: pointer;
+  transition: background 120ms;
+}
+.part:hover {
+  background: var(--hover);
+}
+.part.is-selected {
+  background: var(--select);
+}
+.part.is-selected td {
+  border-bottom-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.part-main {
+  min-width: 0;
+  width: 46%;
+}
+.part-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-align: left;
+}
+.part-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.part-summary {
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: 13px;
+  max-width: 60ch;
+}
+.part-summary.placeholder {
+  color: var(--text-3);
+}
+.part-code {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.part-package,
+.part-pins {
+  white-space: nowrap;
+  font-size: 13px;
+}
+.part-package code {
+  display: block;
+  margin-top: 2px;
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.part-meta {
+  display: none;
+}
+.part-action {
+  text-align: right;
+  white-space: nowrap;
+}
+.part-status .status {
+  margin-top: 1px;
+}
+
+/* Datasheet */
+.sheet {
+  position: sticky;
+  top: 24px;
+  padding: 20px 22px 22px;
+  border: 2px solid var(--ink-rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+/* With section titles over the tables, the sheet starts on the first table's rule. */
+.discover:has(.parts-title:not(.sr-only)) .sheet {
+  margin-top: 32px;
+}
+.sheet-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.sheet-head h2 {
+  font-size: 19px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+.sheet-head .part-code {
+  margin-top: 2px;
+}
+.sheet-summary {
+  margin-top: 12px;
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+.pinout-figure {
+  margin: 18px -6px 4px;
+}
+.pinout {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.pinout-body {
+  fill: var(--surface-sunken);
+  stroke: var(--ink-rule);
+  stroke-width: 1.5;
+}
+.pinout-notch {
+  fill: var(--surface);
+  stroke: var(--ink-rule);
+  stroke-width: 1.5;
+}
+.pinout-name {
+  fill: var(--text);
+  font: 750 14px var(--sans);
+  letter-spacing: 0.08em;
+}
+.pin-lead {
+  stroke: var(--ink-rule);
+  stroke-width: 1.5;
+  stroke-dasharray: 34;
+  stroke-dashoffset: 34;
+  animation: pin-draw 420ms var(--ease-out) forwards;
+}
+.pin-end {
+  fill: var(--surface);
+  stroke: var(--ink-rule);
+  stroke-width: 1.5;
+  opacity: 0;
+  animation: pin-end 240ms var(--ease-out) forwards;
+}
+.pin-input .pin-end {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+.pin-found .pin-end {
+  fill: var(--success);
+  stroke: var(--success);
+}
+.pin-missing .pin-end {
+  fill: var(--warn);
+  stroke: var(--warn);
+}
+.pin-info .pin-end {
+  stroke: var(--text-3);
+}
+.pin-label {
+  fill: var(--text);
+  font: 600 12px var(--mono);
+}
+.pin-info .pin-label {
+  fill: var(--text-2);
+}
+.pin-missing .pin-label {
+  fill: var(--warn);
+}
+.pin-number {
+  fill: var(--text-3);
+  font: 600 10px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.d1 * {
+  animation-delay: 40ms;
+}
+.d2 * {
+  animation-delay: 80ms;
+}
+.d3 * {
+  animation-delay: 120ms;
+}
+.d4 * {
+  animation-delay: 160ms;
+}
+.d5 *,
+.d6 *,
+.d7 *,
+.d8 *,
+.d9 * {
+  animation-delay: 200ms;
+}
+@keyframes pin-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes pin-end {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.pinout-none {
+  fill: var(--text-3);
+  font: 600 12px var(--sans);
+}
+.pinout-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 10px 6px 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.pinout-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pinout-legend li::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-rule);
+}
+.legend-input::before {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.legend-found::before {
+  background: var(--success);
+  border-color: var(--success);
+}
+.legend-missing::before {
+  background: var(--warn);
+  border-color: var(--warn);
+}
+
+.spec {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  margin: 16px 0 0;
+  border-top: 2px solid var(--ink-rule);
+  font-size: 13px;
+}
+.spec > div {
+  display: contents;
+}
+.spec dt,
+.spec dd {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.spec dt {
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 20px;
+}
+.spec dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.spec dd code {
+  font-size: 12px;
+}
+.spec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.spec-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+}
+.spec-aside {
+  color: var(--text-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.spec a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.inline-icon {
+  width: 12px;
+  height: 12px;
+}
+.sheet-state {
+  margin-top: 16px;
+}
+.sheet-note {
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.sheet-action {
+  margin-top: 18px;
+}
+.sheet-action .btn {
+  width: 100%;
+  height: 38px;
+}
+
+/* Loading */
 .cat-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  overflow: hidden;
+  border-top: 2px solid var(--ink-rule);
 }
-.page > .cat-list,
-.page > .banner + .cat-list {
-  margin-top: 24px;
-}
-/* Discover: one section per catalog kind, under the kind filter */
 .cat-body-spaced {
-  margin-top: 24px;
-}
-.cat-section + .cat-section {
-  margin-top: 32px;
-}
-.cat-section-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.cat-card {
-  display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
-  gap: 16px;
-  align-items: start;
-  padding: 18px 20px;
-}
-.cat-card + .cat-card {
-  border-top: 1px solid var(--border);
+  margin-top: 8px;
 }
 .cat-card.skeleton {
-  grid-template-columns: 36px 1fr;
-}
-.cat-avatar {
   display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-weight: 650;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  padding: 18px 12px;
+  border-bottom: 1px solid var(--border);
 }
-.cat-card[data-state="installed"] .cat-avatar {
-  background: var(--success-soft);
-  color: var(--success);
-}
-.cat-main {
-  min-width: 0;
+.cat-card.skeleton .skeleton-icon {
+  width: 30%;
+  height: 14px;
+  border-radius: 2px;
 }
 .cat-skipped {
   margin-top: 16px;
 }
 
-/* Tags used by the catalog and the "From catalog" marker on My MCP servers */
+/* Tags left in dialogs */
 .tag-ok {
-  border-color: color-mix(in srgb, var(--success) 40%, transparent);
-  background: var(--success-soft);
   color: var(--success);
 }
 .tag-accent {
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  background: var(--accent-soft);
   color: var(--accent-text);
 }
 h1 .tag {
@@ -100,10 +420,6 @@ h1 .tag {
 }
 .cat-summary {
   color: var(--text-2);
-}
-.cat-docs a,
-.cat-text a {
-  color: var(--accent-text);
 }
 .cat-note {
   font-size: 13px;
@@ -132,14 +448,14 @@ h1 .tag {
 .cat-command-label {
   margin-bottom: 4px;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 600;
 }
 .cat-command-box {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 6px 6px 6px 12px;
-  border: 1px solid var(--border);
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface-sunken);
 }
@@ -181,7 +497,7 @@ h1 .tag {
 }
 .cat-prereq-head strong {
   flex: 1;
-  font-weight: 550;
+  font-weight: 600;
 }
 .cat-prereq-path {
   display: block;
@@ -213,7 +529,7 @@ h1 .tag {
 .cat-review h3 {
   margin: 0 0 6px;
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 650;
 }
 .cat-review dl {
   display: grid;
@@ -221,8 +537,7 @@ h1 .tag {
   gap: 4px 14px;
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-top: 2px solid var(--ink-rule);
   background: var(--surface-sunken);
   font-size: 12.5px;
 }
@@ -257,7 +572,7 @@ h1 .tag {
 }
 .cat-callout .icon {
   margin-top: 2px;
-  color: var(--accent-text);
+  color: var(--text-2);
 }
 .cat-prereq-head .icon {
   width: 16px;
@@ -278,18 +593,58 @@ h1 .tag {
   color: var(--warn);
 }
 
+@media (max-width: 1100px) {
+  .discover {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+  .sheet {
+    position: static;
+    scroll-margin-top: 110px;
+  }
+}
+
 @media (max-width: 720px) {
-  .cat-card {
-    grid-template-columns: 32px minmax(0, 1fr);
-    gap: 12px;
-    padding: 16px;
+  .parts thead {
+    display: none;
   }
-  .cat-avatar {
-    width: 32px;
-    height: 32px;
+  .parts,
+  .parts tbody,
+  .parts tr,
+  .parts td {
+    display: block;
   }
-  .cat-card .server-actions {
-    grid-column: 2;
+  .parts tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 14px 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .parts td,
+  .parts td:first-child {
+    padding: 0;
+    border: 0;
+  }
+  .part-main {
+    grid-column: 1 / -1;
+    width: auto;
+  }
+  .parts .part-package,
+  .parts .part-pins {
+    display: none;
+  }
+  .part-meta {
+    display: block;
+    margin-top: 2px;
+    color: var(--text-2);
+    font: 12px var(--mono);
+  }
+  .part-status {
+    align-self: center;
+  }
+  .part.is-selected td {
+    border: 0;
   }
   .cat-review dl {
     grid-template-columns: minmax(0, 1fr);

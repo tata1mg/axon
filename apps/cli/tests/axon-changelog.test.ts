@@ -38,7 +38,7 @@ beforeEach(async () => {
   statePath = join(directory, "axon-changelog.json");
   savedEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
   process.env["PI_CODING_AGENT_DIR"] = directory;
-  process.env["PI_AXON_CLI_VERSION"] = "1.1.0";
+  process.env["PI_AXON_CLI_VERSION"] = "1.2.0";
   savedKeybindings = getKeybindings();
   initTheme("dark", false);
 });
@@ -229,7 +229,7 @@ describe("Axon startup release tracking", () => {
     expect(harness.appendEntry).not.toHaveBeenCalled();
     expect(await Bun.file(statePath).json()).toEqual({
       schemaVersion: 1,
-      lastSeenAxonVersion: "1.1.0",
+      lastSeenAxonVersion: "1.2.0",
     });
     expect((await lstat(statePath)).mode & 0o777).toBe(0o600);
     const inode = (await lstat(statePath)).ino;
@@ -238,7 +238,7 @@ describe("Axon startup release tracking", () => {
   });
 
   test("an upgrade shows only unseen Axon entries once, including after a reload", async () => {
-    await writeState("1.1.0-beta.5");
+    await writeState("1.1.0");
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
@@ -247,7 +247,7 @@ describe("Axon startup release tracking", () => {
     );
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.1.0");
+    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.2.0");
   });
 
   test("resumed conversations defer the upgrade notice and leave state unchanged", async () => {
@@ -324,24 +324,16 @@ test("latest applicable changelog entry matches the CLI release version", async 
 });
 
 test("skipped releases include all unseen entries, newest first", () => {
-  const versions = [
-    "1.1.0",
-    "1.1.0-beta.5",
-    "1.1.0-beta.4",
-    "1.1.0-beta.3",
-    "1.1.0-beta.2",
-    "1.1.0-beta.1",
-    "1.1.0-beta.0",
-    "1.0.4",
-    "1.0.3",
-    "1.0.2",
-    "1.0.1",
-  ];
-  const notes = versions.map(
-    (version) => required(AXON_RELEASES.find((entry) => entry.version === version)).markdown,
+  expect(newReleaseNotes("1.0.0", "1.2.0")).toBe(
+    [
+      AXON_RELEASES[0].markdown,
+      AXON_RELEASES[1].markdown,
+      AXON_RELEASES[2].markdown,
+      AXON_RELEASES[3].markdown,
+      AXON_RELEASES[4].markdown,
+      AXON_RELEASES[5].markdown,
+    ].join("\n\n"),
   );
-  expect(newReleaseNotes("1.0.0", "1.1.0")).toBe(notes.join("\n\n"));
-  expect(newReleaseNotes("1.0.0", "1.1.0-beta.5")).toBe(notes.slice(1).join("\n\n"));
   expect(newReleaseNotes("1.0.0", "1.0.2")).not.toContain("## 1.0.0");
   expect(newReleaseNotes("1.0.1", "1.0.2")).not.toContain("## 1.0.1");
 });

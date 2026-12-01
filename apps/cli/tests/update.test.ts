@@ -586,7 +586,7 @@ describe("CLI manual and background updates", () => {
       expect(spawned).toEqual([]);
       expect(f.requests).toEqual([]);
 
-      // A later deadline, such as the holder's own 24-hour throttle, is never shortened.
+      // A later deadline, such as the holder's own hourly throttle, is never shortened.
       const later = Date.now() + 86_400_000;
       await Bun.write(f.paths.updateState, JSON.stringify({ nextCheckAt: later }));
       await runBackgroundUpdate(f.context);

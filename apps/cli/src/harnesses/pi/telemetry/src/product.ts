@@ -1,4 +1,10 @@
-import { type Attributes, ROOT_CONTEXT, SpanStatusCode, trace } from "@opentelemetry/api";
+import {
+  type Attributes,
+  type Context,
+  ROOT_CONTEXT,
+  SpanStatusCode,
+  trace,
+} from "@opentelemetry/api";
 import { sanitizeProductEvent } from "../../../../telemetry/product-events.ts";
 import type { TelemetryRuntime } from "./telemetry-types.ts";
 
@@ -7,6 +13,7 @@ export function recordProductEvent(
   runtime: TelemetryRuntime,
   input: unknown,
   contextAttributes: Attributes = {},
+  parent: Context = ROOT_CONTEXT,
 ): void {
   const event = sanitizeProductEvent(input);
   if (!event) return;
@@ -77,15 +84,19 @@ export function recordProductEvent(
       attributes,
       startTime: endedAt - (event.durationMs ?? 0),
     },
-    ROOT_CONTEXT,
+    parent,
   );
-  if (event.outcome === "failed") span.setStatus({ code: SpanStatusCode.ERROR });
+  if (event.outcome === "failed") {
+    // The bounded reason doubles as the error class so failures group without parsing.
+    span.setAttribute("error.type", event.reason ?? "failed");
+    span.setStatus({ code: SpanStatusCode.ERROR, message: event.reason ?? "failed" });
+  }
   runtime.logs.emit(
     event.outcome === "failed" ? "warn" : "info",
     `${prefix}.${event.stage}`,
     "Axon product operation observed",
     attributes,
-    trace.setSpan(ROOT_CONTEXT, span),
+    trace.setSpan(parent, span),
   );
   span.end(endedAt);
 }

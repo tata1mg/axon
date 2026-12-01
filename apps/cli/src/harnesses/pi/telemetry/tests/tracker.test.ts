@@ -134,9 +134,11 @@ test("tracks parallel tools and infers repeated agent runs", async () => {
     SpanStatusCode.ERROR,
   );
   assert.ok(fixture.metrics.some((metric) => metric.name === "pi.agent.run.repeated"));
-  const errorLog = fixture.logs.find((log) => log.eventName === "pi.tool.error");
+  const errorLog = fixture.logs.find((log) => log.eventName === "gen_ai.execute_tool.exception");
   assert.ok(errorLog);
-  assert.doesNotMatch(String(errorLog.attributes["error.message"]), /secret|\/work\/project/);
+  assert.equal(errorLog.severity, "warn");
+  assert.ok(errorLog.attributes["exception.message"]);
+  assert.doesNotMatch(String(errorLog.attributes["exception.message"]), /secret|\/work\/project/);
 
   await fixture.runtime.shutdown();
 });
@@ -154,7 +156,7 @@ test("preserves provider HTTP failures when the assistant has a normal stop reas
 
   const llm = fixture.spans().find((span) => span.name === "chat model");
   assert.equal(llm?.status.code, SpanStatusCode.ERROR);
-  assert.equal(llm?.attributes["error.type"], "http_error");
+  assert.equal(llm?.attributes["error.type"], "server_error");
   assert.ok(fixture.metrics.some((metric) => metric.name === "pi.llm.errors"));
   await fixture.runtime.shutdown();
 });
