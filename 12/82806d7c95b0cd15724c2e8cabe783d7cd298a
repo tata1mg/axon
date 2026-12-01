@@ -1,0 +1,38 @@
+.github/workflows/release.yml
+  h_dc688f708c4675 168-175
+apps/cli/src/harnesses/pi/resources/extensions/axon.ts
+  h_dc688f708c4675 21-22
+apps/cli/src/harnesses/pi/resources/extensions/pi-org-telemetry.mjs
+  h_dc688f708c4675 231,233,235,238-245,247,249-252,256,258,260-261,263-270
+apps/cli/src/harnesses/pi/resources/extensions/session-backup.mjs
+  h_dc688f708c4675 2,6-10,17-20,23-24,56,58
+apps/cli/src/harnesses/pi/resources/extensions/terminal-permissions.mjs
+  h_dc688f708c4675 2-11,13-14
+apps/cli/src/harnesses/pi/telemetry/grafana-metrics-only.json
+  h_dc688f708c4675 5119,5141,5155,5177,5191,5225,5238,5260,5274,5308,5321,5326,5348,5362,5384,5388
+apps/cli/src/harnesses/pi/telemetry/grafana.json
+  h_dc688f708c4675 5260,5282,5296,5318,5332,5366,5379,5401,5415,5449,5462,5467,5489,5503,5525,5529
+apps/cli/src/harnesses/pi/telemetry/tests/grafana.test.ts
+  h_dc688f708c4675 19,81-88
+apps/cli/src/launcher/spawn-harness.ts
+  h_dc688f708c4675 167-169,174
+apps/cli/src/product/manifest.ts
+  h_dc688f708c4675 35,38
+apps/cli/tests/axon-changelog.test.ts
+  h_dc688f708c4675 246,327-342,344-346
+apps/cli/tests/axon-header.test.ts
+  h_dc688f708c4675 163-188
+apps/cli/tests/spawn-harness-resize.test.ts
+  h_dc688f708c4675 64-109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1282806d7c95b0cd15724c2e8cabe783d7cd298a",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
