@@ -6,6 +6,7 @@ import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../../product/endpoints.ts
 import { PRODUCT_IDENTITY } from "../../product/identity.ts";
 import type { AxonPaths } from "../../product/paths.ts";
 import { randomStartupTip } from "../../product/tips.ts";
+import { TUI_DEFAULT_MODEL_REMOVALS } from "./tui-default-model.ts";
 
 const PI_PROCESS_OVERRIDES = Object.freeze({
   PI_SKIP_VERSION_CHECK: "1",
@@ -15,6 +16,10 @@ const PI_PROCESS_OVERRIDES = Object.freeze({
   // Backup storage is parent-owned; discard obsolete inherited locations too.
   PI_AXON_BACKUP_SERVICE_ORIGIN: undefined,
   PI_AXON_BACKUP_HOME: undefined,
+  // Set again per launch from the backend and the user's exported values, for TUI launches only.
+  ...TUI_DEFAULT_MODEL_REMOVALS,
+  // PI_* markers survive the launcher's final Axon-control-variable filter.
+  PI_AXON_BACKUP_SERVICE_ORIGIN: BUILD_INFO.serviceOrigin,
   PI_MODEL_RECOMMENDER_URL: resolveServiceUrl(
     BUILD_INFO.serviceOrigin,
     SERVICE_ENDPOINTS.models.recommendations,
