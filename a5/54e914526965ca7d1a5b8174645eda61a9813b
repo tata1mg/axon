@@ -1,0 +1,41 @@
+apps/cli/scripts/generate-release-metadata.ts
+  s_ca0d1874e66eac::t_4cce360ef6cde8 15,20,45-47,55,117-127
+  s_ca0d1874e66eac::t_030da3cb24763c 128
+apps/cli/scripts/release-contract.ts
+  s_ca0d1874e66eac::t_dd28846304693f 6,61-103
+  s_ca0d1874e66eac::t_c56d0ebe47565b 104
+apps/cli/docs/shipplan.md
+  s_ca0d1874e66eac::t_6e70c1b77c4699 28
+  s_ca0d1874e66eac::t_d556164ce99946 30
+.github/workflows/release.yml
+  s_ca0d1874e66eac::t_7df24d53fdcdbb 238
+  s_ca0d1874e66eac::t_4283143ebfb2b5 7-17,19-22,191-192,195,197-198,202-204,230-237,239-270,272-277,279-304,306-308,371-398,400-429
+  s_ca0d1874e66eac::t_2c005ad15c5ba3 18,271,278,305,399
+apps/cli/tests/release-metadata.test.ts
+  s_ca0d1874e66eac::t_ed427241a0df8d 1-84
+apps/cli/scripts/prepare-s3-release.ts
+  s_ca0d1874e66eac::t_4cce360ef6cde8 18,22,102,117,122,133-141
+apps/cli/README.md
+  s_ca0d1874e66eac::t_d556164ce99946 662-665,667-687
+  s_ca0d1874e66eac::t_6e70c1b77c4699 666
+apps/cli/tests/release-contract.test.ts
+  s_ca0d1874e66eac::t_eb2c110cf0685b 81-89,114
+  s_ca0d1874e66eac::t_ed427241a0df8d 4,9,75-80,90-113
+  s_ca0d1874e66eac::t_067d90ef9df4a9 115-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a554e914526965ca7d1a5b8174645eda61a9813b",
+  "prompts": {},
+  "sessions": {
+    "s_ca0d1874e66eac": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7f65fbee-9568-42d2-af0f-bbbed8d568ff",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
