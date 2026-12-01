@@ -13,8 +13,7 @@ import {
 const NAME_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const DEFAULT_MODEL = "Use the current Pi model";
 const READ_ONLY_TOOLS = "Read-only: read, grep, find, ls";
-const CODING_TOOLS = "Coding: read, write, edit, bash, grep, find, ls";
-const NO_TOOLS = "No tools: reasoning only";
+const READ_WRITE_TOOLS = "Read + writing: read, write, edit, bash, grep, find, ls";
 const DEFAULT_THINKING = "Use the current Pi thinking level";
 const NO_DELEGATION = "No nested delegation";
 const CHOOSE_DELEGATES = "Choose agents it may delegate to";
@@ -486,10 +485,14 @@ async function collectAgent(
     currentOptionFirst([DEFAULT_MODEL, ...modelNames], existing?.model),
   );
   if (selectedModel === undefined) return;
-  const keepTools = existing ? `Keep current: ${existing.tools.join(", ") || "none"}` : undefined;
+  const currentToolProfile = existing
+    ? existing.tools.some((tool) => ["write", "edit", "bash", "powershell"].includes(tool))
+      ? READ_WRITE_TOOLS
+      : READ_ONLY_TOOLS
+    : undefined;
   const toolProfile = await ctx.ui.select(
     "Agent tool access",
-    currentOptionFirst([READ_ONLY_TOOLS, CODING_TOOLS, NO_TOOLS], keepTools),
+    currentOptionFirst([READ_ONLY_TOOLS, READ_WRITE_TOOLS], currentToolProfile),
   );
   if (toolProfile === undefined) return;
   const thinking = await ctx.ui.select(
@@ -501,13 +504,9 @@ async function collectAgent(
   );
   if (thinking === undefined) return;
   const tools =
-    existing && toolProfile === keepTools
-      ? existing.tools
-      : toolProfile === CODING_TOOLS
-        ? ["read", "write", "edit", "bash", "grep", "find", "ls"]
-        : toolProfile === READ_ONLY_TOOLS
-          ? ["read", "grep", "find", "ls"]
-          : [];
+    toolProfile === READ_WRITE_TOOLS
+      ? ["read", "write", "edit", "bash", "grep", "find", "ls"]
+      : ["read", "grep", "find", "ls"];
   const keepDelegates = existing?.delegates.length
     ? `Keep current delegates: ${existing.delegates.join(", ")}`
     : undefined;

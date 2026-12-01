@@ -294,7 +294,7 @@ describe("real Pi adapter client config integration", () => {
     const paths = resolveAxonPaths({ AXON_HOME: root, HOME: root });
     expect(await loadEncryptedSession(paths)).toBe("rotated-token");
     const settings = await Bun.file(join(paths.pi, "settings.json")).json();
-    expect(settings.defaultTools).toEqual(["+codemode"]);
+    expect(settings.defaultTools).toEqual(["+grep", "+find", "+ls", "+codemode"]);
     expect(settings.notices.cacheMisses).toBe(true);
     // Optional LiteLLM features reach Pi as LITELLM_ENABLE_*, never as managed settings.
     expect(settings.litellm).toBeUndefined();
@@ -378,7 +378,12 @@ describe("real Pi adapter client config integration", () => {
             userArguments: ["--tools", "read,bash", "hello"],
           });
           const settings = await Bun.file(settingsPath).json();
-          expect(settings.defaultTools).toEqual([codemode ? "+codemode" : "-codemode"]);
+          expect(settings.defaultTools).toEqual([
+            "+grep",
+            "+find",
+            "+ls",
+            codemode ? "+codemode" : "-codemode",
+          ]);
           expect(environment["LITELLM_ENABLE_MCP"]).toBe(mcp ? "1" : "0");
         }
       }

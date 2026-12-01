@@ -69,7 +69,7 @@ describe("managed Pi startup defaults", () => {
   test("creates additive codemode defaults without configuring inlineBudget", async () => {
     await applyPiDefaults(paths, { codemodeEnabled: true, litellmMcpEnabled: false });
     expect(await Bun.file(settingsPath).json()).toEqual({
-      defaultTools: ["+codemode"],
+      defaultTools: ["+grep", "+find", "+ls", "+codemode"],
       notices: notices(true),
     });
     expect((await lstat(settingsPath)).mode & 0o777).toBe(0o600);
@@ -140,6 +140,8 @@ describe("managed Pi startup defaults", () => {
       expect((await Bun.file(settingsPath).json()).defaultTools).toEqual([
         "-bash",
         "+grep",
+        "+find",
+        "+ls",
         codemodeEnabled ? "+codemode" : "-codemode",
       ]);
     }
@@ -206,7 +208,7 @@ describe("managed Pi startup defaults", () => {
       ...managed,
       theme: "custom",
       notices: notices(true),
-      defaultTools: ["+codemode"],
+      defaultTools: ["+grep", "+find", "+ls", "+codemode"],
     });
   });
 
@@ -228,7 +230,7 @@ describe("managed Pi startup defaults", () => {
       expect(await Bun.file(settingsPath).json()).toEqual({
         theme: "custom",
         notices: notices(true),
-        defaultTools: ["+codemode"],
+        defaultTools: ["+grep", "+find", "+ls", "+codemode"],
       });
     }
   });
@@ -256,7 +258,7 @@ describe("managed Pi startup defaults", () => {
     expect(await Bun.file(settingsPath).json()).toEqual({
       packages: ["concurrent-package-update"],
       notices: notices(true),
-      defaultTools: ["+codemode"],
+      defaultTools: ["+grep", "+find", "+ls", "+codemode"],
     });
   });
 });
