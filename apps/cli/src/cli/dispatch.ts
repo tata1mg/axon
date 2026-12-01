@@ -20,6 +20,7 @@ import { resolveAxonPaths } from "../product/paths.ts";
 import { runStartupUpdate, scheduleBackgroundUpdate } from "../updater/startup.ts";
 import { runBackgroundUpdate } from "../updater/update.ts";
 import { ensureAuthenticatedSession } from "./auth/ensure-session.ts";
+import { runCustomRun, runCustomRunManagement } from "./commands/custom-run.ts";
 import { runLauncherProgram } from "./launcher-program.ts";
 
 async function runDefaultHarness(): Promise<void> {
@@ -43,7 +44,9 @@ export function prepareLaunchArguments(
   environment: NodeJS.ProcessEnv = process.env,
 ): readonly string[] {
   const [head, ...harnessArguments] = argumentsVector;
-  if (head === undefined || resolveHarnessRegistration(head) === undefined) return argumentsVector;
+  if (head === undefined || (head !== "--no-safehouse" && !resolveHarnessRegistration(head))) {
+    return argumentsVector;
+  }
   return [head, ...ignoreOfflineRequest(environment, harnessArguments)];
 }
 
@@ -68,13 +71,9 @@ export async function dispatch(
     );
     return;
   }
-  const safehouseDisabled =
-    options.safehouseDisabled === true ||
-    (head === "pi" && remainingArguments[0] === "--no-safehouse");
-  const harnessArguments =
-    head === "pi" && remainingArguments[0] === "--no-safehouse"
-      ? remainingArguments.slice(1)
-      : remainingArguments;
+  const inlineOptOut = head === "pi" && remainingArguments[0] === "--no-safehouse";
+  const safehouseDisabled = options.safehouseDisabled === true || inlineOptOut;
+  const harnessArguments = inlineOptOut ? remainingArguments.slice(1) : remainingArguments;
   if (head === undefined) {
     await runDefaultHarness();
     return;
@@ -86,6 +85,21 @@ export async function dispatch(
   const registration = resolveHarnessRegistration(head);
 
   if (registration !== undefined) {
+    // Saved execution is a deterministic headless route, never a parent prompt.
+    // Select the project and validate inputs before authentication or setup.
+    if (registration.id === "pi" && harnessArguments[0] === "run") {
+      await runCustomRun(harnessArguments.slice(1), safehouseDisabled);
+      return;
+    }
+    // Saved-run management; other `workflow ...` text stays an ordinary Pi prompt.
+    if (
+      registration.id === "pi" &&
+      harnessArguments[0] === "workflow" &&
+      ["list", "status", "stop", "retry", "resume"].includes(harnessArguments[1] ?? "")
+    ) {
+      await runCustomRunManagement(harnessArguments.slice(1), safehouseDisabled);
+      return;
+    }
     // Provider diagnostics need the managed version before login. Reading the pin
     // never resolves, installs or executes Pi, so no Axon Safehouse authorization is bypassed.
     if (

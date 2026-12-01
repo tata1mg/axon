@@ -1,112 +1,167 @@
-/* App chrome: header, page layout, banners, empty/error states, footer. */
+/* App chrome: the rail, page layout, banners, empty/error states, footer. */
 
-/* Header */
-.app-header {
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+.shell {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  min-height: 100vh;
+  /* The rail's tint runs the full page height, even past the sticky rail. */
+  background: linear-gradient(
+    to right,
+    var(--rail) 231px,
+    var(--rail-rule) 231px 232px,
+    var(--bg) 232px
+  );
 }
-.app-header-inner {
-  max-width: 1008px;
-  margin: 0 auto;
-  padding: 0 24px;
-  height: 56px;
+
+/* Rail */
+.rail {
+  position: sticky;
+  top: 0;
+  height: 100vh;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   justify-content: space-between;
+  gap: 24px;
+  padding: 22px 14px 18px;
+  background: var(--rail);
+  border-right: 1px solid var(--rail-rule);
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 650;
+  padding: 0 8px;
   font-size: 15px;
-  letter-spacing: -0.01em;
+  font-weight: 750;
+  letter-spacing: -0.015em;
 }
 .brand-mark {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 18px;
-  font-weight: 750;
-  line-height: 1;
-  padding-bottom: 2px;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.75;
 }
-.app-nav {
+.brand-mark rect {
+  fill: var(--text);
+}
+.brand-mark .brand-notch {
+  stroke: var(--rail);
+  stroke-width: 1.5;
+}
+.rail-nav {
   display: flex;
+  flex-direction: column;
   gap: 2px;
-  margin: 0 auto 0 28px;
+  margin-top: 28px;
 }
-.app-tab {
-  height: 32px;
-  padding: 0 12px;
+.rail-tab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius);
   background: none;
   color: var(--text-2);
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
 }
-.app-tab:hover {
-  background: var(--hover);
+.rail-tab:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text);
 }
-.app-tab[aria-current="page"] {
-  background: var(--accent-soft);
-  color: var(--accent-text);
+.rail-tab[aria-current="page"] {
+  background: var(--text);
+  color: var(--bg);
 }
-.local-pill {
+.rail-tab-meta {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  gap: 6px;
   font-size: 12px;
-  color: var(--text-2);
+  font-weight: 700;
 }
-.dot {
+.rail-tab-meta .num {
+  color: var(--text-3);
+  font-weight: 600;
+}
+.rail-tab[aria-current="page"] .rail-tab-meta .num {
+  color: inherit;
+  opacity: 0.7;
+}
+.rail-tab-update {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 0 3px var(--success-soft);
+  background: var(--warn);
+}
+.rail-tab[aria-current="page"] .rail-tab-update {
+  background: var(--warn-border);
+}
+.rail-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 8px 0;
+  border-top: 1px solid var(--rail-rule);
+}
+.rail-note {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.rail-foot .rail-path {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
 }
 
 /* Page */
 .page {
-  max-width: 1008px;
-  margin: 0 auto;
-  padding: 40px 24px 64px;
+  width: 100%;
+  max-width: 1240px;
+  padding: 36px 48px 64px;
 }
 .page-head {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 24px;
+  padding-bottom: 20px;
 }
 h1 {
   font-size: 26px;
-  line-height: 1.2;
-  font-weight: 650;
+  line-height: 1.15;
+  font-weight: 750;
   letter-spacing: -0.025em;
 }
 .lede {
   margin-top: 6px;
   color: var(--text-2);
-  max-width: 60ch;
+  max-width: 68ch;
+  text-wrap: pretty;
+}
+.page-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
-/* Banner */
+/* Banner: a tinted strip with a full border, never a side bar. */
 .banner {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-top: 24px;
-  padding: 10px 8px 10px 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  margin-bottom: 20px;
+  padding: 9px 8px 9px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   background: var(--accent-soft);
   border-radius: var(--radius);
   color: var(--text);
@@ -118,78 +173,89 @@ h1 {
   flex: 1;
   font-size: 13px;
 }
+.banner-recommended {
+  border-color: var(--border-strong);
+  background: var(--surface-sunken);
+}
+.banner-recommended > .icon {
+  color: var(--text-2);
+}
 
 /* Empty / fatal states */
 .state-panel {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 56px 24px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 32px 28px;
+  border-top: 2px solid var(--ink-rule);
+  border-bottom: 1px solid var(--border);
 }
 .page > .state-panel {
-  margin-top: 28px;
+  margin-top: 8px;
 }
 .state-panel h2 {
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 .state-panel p {
   color: var(--text-2);
-  max-width: 46ch;
+  max-width: 60ch;
 }
 .state-panel .btn {
   margin-top: 12px;
 }
+.state-panel .state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.state-panel .state-actions .btn {
+  margin-top: 0;
+}
 .state-panel .state-hint {
   font-size: 13px;
-  margin-top: 4px;
+  color: var(--text-3);
 }
 .state-panel.compact {
-  padding: 28px 24px;
+  padding: 24px 0;
+  border-top-width: 1px;
+  border-top-color: var(--border);
 }
 .state-panel.compact .btn {
-  margin-top: 4px;
+  margin-top: 6px;
 }
 .state-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
   margin-bottom: 6px;
-  border-radius: 12px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  color: var(--text-2);
 }
 .state-icon .icon {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
 }
 .state-icon.danger {
-  background: var(--danger-soft);
   color: var(--danger);
 }
 
 /* Footer */
 .page-foot {
-  margin-top: 32px;
-  padding-top: 20px;
+  margin-top: 40px;
+  padding-top: 16px;
   border-top: 1px solid var(--border);
   color: var(--text-3);
   font-size: 12px;
 }
 .config-path {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px 10px;
-  margin-bottom: 6px;
+  gap: 4px 12px;
+  min-height: 28px;
 }
 .foot-label {
-  font-weight: 600;
+  font-weight: 650;
   color: var(--text-2);
 }
 .config-path code {
@@ -198,35 +264,76 @@ h1 {
 }
 .page-foot p {
   max-width: 80ch;
+  margin-top: 8px;
 }
 .page-foot p code {
   background: none;
+  box-shadow: none;
   padding: 0;
   color: inherit;
 }
 
-@media (max-width: 720px) {
-  .page {
-    padding: 28px 16px 48px;
+@media (max-width: 900px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    background: var(--bg);
   }
-  .app-header-inner {
-    padding: 0 16px;
-    height: auto;
-    min-height: 56px;
+  .banner {
     flex-wrap: wrap;
-    gap: 6px 12px;
-    padding-block: 10px;
   }
-  .app-nav {
-    order: 3;
-    width: 100%;
-    margin: 0;
+  .banner p {
+    flex-basis: calc(100% - 40px);
+  }
+  .rail {
+    position: sticky;
+    z-index: 5;
+    height: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--rail-rule);
+  }
+  .rail-top {
+    flex: 1;
+    min-width: 0;
+  }
+  .brand {
+    padding: 0;
+  }
+  .rail-nav {
+    flex-direction: row;
+    margin: 8px -16px 0;
+    padding: 0 16px 8px;
     overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .rail-tab {
+    flex-shrink: 0;
+    height: 32px;
+  }
+  .rail-foot {
+    position: absolute;
+    top: 12px;
+    right: 16px;
+    padding: 0;
+    border: 0;
+  }
+  .rail-note,
+  .rail-path {
+    display: none;
+  }
+  .page {
+    padding: 24px 16px 48px;
   }
   .page-head {
     flex-direction: column;
     align-items: stretch;
-    gap: 16px;
+    gap: 14px;
+  }
+  .page-actions {
+    justify-content: flex-start;
   }
   h1 {
     font-size: 23px;

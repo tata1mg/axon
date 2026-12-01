@@ -15,9 +15,11 @@ import { buildRelease } from "./build-release.ts";
 import {
   assertCanonicalSemVer,
   assertReleaseCommit,
+  formatCliReleaseConfig,
   optionalEnvironmentVariable,
   readPackageVersion,
   requireEnvironmentVariable,
+  resolveReleaseKeyPrefix,
   resolveS3ReleaseTargets,
 } from "./release-contract.ts";
 
@@ -28,7 +30,6 @@ interface Digest {
 
 interface PreparedTarget {
   readonly target: ReleaseTarget;
-  readonly s3Key: string;
   readonly compressed: Digest;
   readonly binary: Digest;
 }
@@ -67,7 +68,6 @@ async function reportedVersion(executable: string, target: ReleaseTarget): Promi
 async function prepareTarget(
   target: ReleaseTarget,
   version: string,
-  prefix: string,
   output: string,
 ): Promise<PreparedTarget> {
   const names = releaseAssetNames(target);
@@ -99,7 +99,7 @@ async function prepareTarget(
     join(output, names.checksums),
     formatReleaseChecksums(target, compressed.sha256, binary.sha256),
   );
-  return { target, s3Key: `${prefix}${version}/${names.archive}`, compressed, binary };
+  return { target, compressed, binary };
 }
 
 export async function prepareS3Release(): Promise<void> {
@@ -114,20 +114,12 @@ export async function prepareS3Release(): Promise<void> {
   if (version !== (await readPackageVersion(join(process.cwd(), "package.json")))) {
     throw new Error("RELEASE_VERSION must match apps/cli/package.json");
   }
-  const prefix = optionalEnvironmentVariable("RELEASE_KEY_PREFIX") ?? "cli/releases/";
-  if (
-    !/^[A-Za-z0-9_/-]+\/$/.test(prefix) ||
-    prefix.startsWith("/") ||
-    prefix.includes("//") ||
-    prefix.split("/").includes("..")
-  ) {
-    throw new Error("RELEASE_KEY_PREFIX must be a safe relative S3 prefix ending in /");
-  }
+  const prefix = resolveReleaseKeyPrefix(optionalEnvironmentVariable("RELEASE_KEY_PREFIX"));
   const output = join(process.cwd(), "release");
   await mkdir(output, { recursive: true });
   const prepared: PreparedTarget[] = [];
   for (const target of targets) {
-    prepared.push(await prepareTarget(target, version, prefix, output));
+    prepared.push(await prepareTarget(target, version, output));
   }
   const releaseBase = `${resolveServiceUrl(origin, SERVICE_ENDPOINTS.release.base)}/${encodeURIComponent(version)}`;
   await Promise.all([
@@ -138,22 +130,15 @@ export async function prepareS3Release(): Promise<void> {
     Bun.write(join(output, "VERSION"), `${version}\n`),
     Bun.write(
       join(output, "cli-release-config.json"),
-      `${JSON.stringify(
-        {
-          [version]: Object.fromEntries(
-            prepared.map(({ target, s3Key, compressed, binary }) => [
-              target,
-              {
-                s3_key: s3Key,
-                archive_sha256: compressed.sha256,
-                binary_sha256: binary.sha256,
-              },
-            ]),
-          ),
-        },
-        null,
-        2,
-      )}\n`,
+      formatCliReleaseConfig(
+        version,
+        prefix,
+        prepared.map(({ target, compressed, binary }) => ({
+          target,
+          archiveSha256: compressed.sha256,
+          binarySha256: binary.sha256,
+        })),
+      ),
     ),
     Bun.write(
       join(output, "release-metadata.json"),

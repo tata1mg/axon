@@ -22,9 +22,9 @@ interface FakeApi {
   has(event: string): boolean;
 }
 
-function fakeExtensionApi(
-  tools: Array<{ name: string; source: string; scope: string }> = [],
-): FakeApi {
+type FakeTool = { name: string; source: string; scope: string; path?: string };
+
+function fakeExtensionApi(tools: FakeTool[] = []): FakeApi {
   const handlers = new Map<string, Handler>();
   const api = {
     on(event: string, handler: Handler) {
@@ -34,7 +34,7 @@ function fakeExtensionApi(
       return tools.map((tool) => ({
         name: tool.name,
         sourceInfo: {
-          path: `/hidden/${tool.name}.ts`,
+          path: tool.path ?? `/hidden/${tool.name}.ts`,
           source: tool.source,
           scope: tool.scope,
           origin: "top-level",
@@ -91,10 +91,7 @@ interface Harness {
   shutdowns(): number;
 }
 
-function harness(
-  overrides: Partial<TelemetryDependencies> = {},
-  tools?: Array<{ name: string; source: string; scope: string }>,
-): Harness {
+function harness(overrides: Partial<TelemetryDependencies> = {}, tools?: FakeTool[]): Harness {
   const fixture = createTestRuntime();
   const created: Parameters<TelemetryDependencies["createRuntime"]>[] = [];
   let shutdowns = 0;
@@ -518,7 +515,7 @@ test("physical stream identity wins over virtual selection without inspecting ra
   const spans = fixture.spans();
   assert.equal(spans.filter((s) => s.name === "generate_content Exact/Model").length, 1);
   const inference = spans.find((s) => s.name === "generate_content Exact/Model");
-  assert.equal(inference?.attributes["gen_ai.provider.name"], "google");
+  assert.equal(inference?.attributes["gen_ai.provider.name"], "gcp.gemini");
   assert.equal(inference?.attributes["gen_ai.response.model"], undefined);
   assert.equal(inference?.attributes["gen_ai.response.id"], undefined);
   assert.equal(
@@ -544,7 +541,7 @@ test("unhooked custom providers and setup failure are custom lifecycle, not fabr
       fixture.metrics.find((m) => m.name === "gen_ai.invoke_agent.inference_calls")?.value,
       0,
     );
-    assert.ok(!fixture.logs.some((l) => l.eventName === "gen_ai.client.operation.exception"));
+    assert.ok(!fixture.logs.some((l) => l.eventName === "gen_ai.client.inference.exception"));
     await fake.emit("session_shutdown", { reason: "quit" });
   }
 });
@@ -679,7 +676,7 @@ test("warming during tools cannot fabricate inference, usage, or request correla
     100,
   );
   assert.ok(!fixture.spans().some((s) => s.attributes["pi.provider.request_id"] === "warm-only"));
-  assert.ok(!fixture.logs.some((l) => l.eventName === "gen_ai.client.operation.exception"));
+  assert.ok(!fixture.logs.some((l) => l.eventName === "gen_ai.client.inference.exception"));
   await fake.emit("session_shutdown", { reason: "quit" });
 });
 
@@ -729,7 +726,7 @@ test("tool preparation and active execution cancellation are not client or tool 
     assert.equal(span?.attributes["error.type"], failed ? "tool_execution_error" : undefined);
     assert.equal(fixture.metrics.filter((m) => m.name === "pi.tool.errors").length, failed ? 1 : 0);
     assert.equal(
-      fixture.logs.filter((l) => l.eventName === "pi.tool.error").length,
+      fixture.logs.filter((l) => l.eventName === "gen_ai.execute_tool.exception").length,
       failed ? 1 : 0,
     );
     await fake.emit("session_shutdown", { reason: "quit" }, ctx);
@@ -748,4 +745,163 @@ test("session replacement finalizes the previous tracker before shutdown", async
   await fake.emit("session_shutdown", { reason: "quit" });
   await fake.emit("session_shutdown", { reason: "quit" });
   assert.equal(shutdowns(), 2);
+});
+
+test("shell failures from Axon's approval wrapper keep the native exit code and status tail", async () => {
+  const axonExtensionDirectory = "/home/u/.axon/pi/extensions";
+  for (const wrapper of [
+    `${axonExtensionDirectory}/terminal-permissions.mjs`,
+    "/x/other.mjs",
+    // A project extension that borrows the wrapper's file name is not trusted.
+    "/repo/.pi/extensions/terminal-permissions.ts",
+  ]) {
+    const { fake, fixture } = harness({ axonExtensionDirectory }, [
+      { name: "bash", source: "local", scope: "user", path: wrapper },
+    ]);
+    await fake.emit("session_start", { reason: "startup" });
+    await fake.emit("agent_start", {});
+    await fake.emit("tool_execution_start", {
+      toolCallId: "b",
+      toolName: "bash",
+      args: { command: "make" },
+    });
+    await fake.emit("tool_execution_end", {
+      toolCallId: "b",
+      toolName: "bash",
+      isError: true,
+      result: {
+        content: [
+          {
+            type: "text",
+            text: "make: *** [build] Error 2 PASSWORD=hunter2\n\nCommand exited with code 2",
+          },
+        ],
+        structuredContent: { output: "x", truncated: false, exit_code: 2, wall_time_seconds: 1.5 },
+      },
+    });
+    const span = fixture.spans().find((s) => s.name === "execute_tool bash");
+    const trusted = wrapper.startsWith(axonExtensionDirectory);
+    assert.equal(span?.attributes["pi.command.exit_code"], trusted ? 2 : undefined);
+    assert.equal(span?.attributes["pi.tool.error.kind"], trusted ? "non_zero_exit" : "other");
+    assert.match(String(span?.attributes["error.message"]), /Command exited with code 2$/);
+    assert.doesNotMatch(String(span?.attributes["error.message"]), /hunter2/);
+    await fake.emit("session_shutdown", { reason: "quit" });
+  }
+});
+
+test("blocked terminal calls and native compaction failures are classified", async () => {
+  const { fake, fixture } = harness();
+  await fake.emit("session_start", { reason: "startup" });
+  await fake.emit("agent_start", {});
+  await fake.emit("tool_execution_start", { toolCallId: "b", toolName: "bash", args: {} });
+  await fake.emit("tool_execution_end", {
+    toolCallId: "b",
+    toolName: "bash",
+    isError: true,
+    result: { content: [{ type: "text", text: "Command is on the terminal block list" }] },
+  });
+  assert.equal(
+    fixture.spans().find((s) => s.name === "execute_tool bash")?.attributes["pi.tool.error.kind"],
+    "blocked",
+  );
+  await fake.emit("session_compact_failed", {
+    reason: "overflow",
+    aborted: false,
+    willRetry: true,
+    fromExtension: false,
+    errorMessage: "Summarization failed: 429 rate limit exceeded",
+  });
+  const compaction = fixture.spans().find((s) => s.name === "pi.session.compaction");
+  assert.equal(compaction?.attributes["pi.compaction.error.kind"], "rate_limit");
+  assert.match(String(compaction?.attributes["error.message"]), /429 rate limit/);
+  await fake.emit("session_shutdown", { reason: "quit" });
+});
+
+test("GenAI semconv lifecycle: compacted context, first chunk, reasoning level, provider, interaction totals", async () => {
+  const { fake, fixture } = harness();
+  const ctx = fakeContext({ model: { provider: "amazon-bedrock", id: "claude" } });
+  const assistant = {
+    role: "assistant",
+    api: "bedrock-converse-stream",
+    provider: "amazon-bedrock",
+    model: "claude",
+    providerThinkingLevel: "high",
+    stopReason: "stop",
+    usage: { input: 60, cacheRead: 30, cacheWrite: 10, output: 20, cost: { total: 0.25 } },
+  };
+  await fake.emit("session_start", { reason: "startup" }, ctx);
+  await fake.emit(
+    "before_agent_start",
+    { messageType: "user", prompt: "go", systemPrompt: "" },
+    ctx,
+  );
+  await fake.emit("agent_start", {}, ctx);
+  await fake.emit("turn_start", { turnIndex: 0 }, ctx);
+  await fake.emit(
+    "context",
+    { messages: [{ role: "compactionSummary", summary: "private" }, { role: "user" }] },
+    ctx,
+  );
+  await fake.emit("before_provider_request", { payload: {} }, ctx);
+  await fake.emit("message_start", { message: { ...assistant, usage: undefined } }, ctx);
+  // An empty start event is not a chunk; the first non-empty delta is.
+  for (const assistantMessageEvent of [
+    { type: "text_start" },
+    { type: "text_delta", delta: "" },
+    { type: "text_delta", delta: "Hi" },
+    { type: "text_delta", delta: " there" },
+  ])
+    await fake.emit("message_update", { message: assistant, assistantMessageEvent }, ctx);
+  await fake.emit("message_end", { message: assistant }, ctx);
+  await fake.emit("turn_end", { message: assistant, toolResults: [] }, ctx);
+  await fake.emit("agent_end", { messages: [assistant] }, ctx);
+  await fake.emit("agent_settled", {}, ctx);
+
+  const spans = fixture.spans();
+  const llm = spans.find((s) => s.name === "chat claude");
+  assert.ok(llm);
+  assert.equal(llm.attributes["gen_ai.provider.name"], "aws.bedrock");
+  assert.equal(llm.attributes["gen_ai.conversation.compacted"], true);
+  assert.equal(llm.attributes["gen_ai.request.reasoning.level"], "high");
+  assert.equal(typeof llm.attributes["gen_ai.response.time_to_first_chunk"], "number");
+  assert.equal(
+    fixture.metrics.filter((m) => m.name === "gen_ai.client.inference.time_to_first_chunk").length,
+    1,
+  );
+  // The turn no longer repeats its inference's tokens; the invocation carries the totals.
+  const turn = spans.find((s) => s.name === SPAN_TURN);
+  assert.equal(turn?.attributes["gen_ai.usage.input_tokens"], undefined);
+  assert.equal(turn?.attributes["pi.cost.usd"], undefined);
+  const interaction = spans.find((s) => s.name === SPAN_INTERACTION);
+  assert.equal(interaction?.attributes["gen_ai.usage.input_tokens"], 100);
+  assert.equal(interaction?.attributes["gen_ai.usage.output_tokens"], 20);
+  assert.equal(interaction?.attributes["pi.cost.usd"], 0.25);
+  const settled = fixture.logs.find((l) => l.eventName === "pi.interaction.settled");
+  assert.equal(settled?.attributes["gen_ai.usage.input_tokens"], 100);
+  assert.equal(settled?.attributes["pi.cost.usd"], 0.25);
+  assert.ok(!JSON.stringify(spans.map((s) => s.attributes)).includes("private"));
+  await fake.emit("session_shutdown", { reason: "quit" }, ctx);
+});
+
+test("uncompacted context leaves gen_ai.conversation.compacted unset", async () => {
+  const { fake, fixture } = harness();
+  const ctx = fakeContext();
+  const assistant = {
+    role: "assistant",
+    api: "openai-responses",
+    provider: "openai",
+    model: "gpt",
+  };
+  await fake.emit("session_start", { reason: "startup" }, ctx);
+  await fake.emit("agent_start", {}, ctx);
+  await fake.emit("context", { messages: [{ role: "user" }] }, ctx);
+  await fake.emit("before_provider_request", { payload: {} }, ctx);
+  await fake.emit("message_start", { message: assistant }, ctx);
+  await fake.emit("message_end", { message: { ...assistant, stopReason: "stop" } }, ctx);
+  const llm = fixture.spans().find((s) => s.name === "chat gpt");
+  assert.ok(llm);
+  assert.equal(llm.attributes["gen_ai.conversation.compacted"], undefined);
+  assert.equal(llm.attributes["gen_ai.provider.name"], "openai");
+  assert.equal(llm.attributes["gen_ai.response.time_to_first_chunk"], undefined);
+  await fake.emit("session_shutdown", { reason: "quit" }, ctx);
 });

@@ -1,6 +1,7 @@
 import { createAxonSafehouseOperations } from "../../axon-safehouse/operations.ts";
 import { axonSafehouseFailure } from "../../axon-safehouse/policy.ts";
 import { skipWithoutAxonSafehouse } from "../../axon-safehouse/tooling.ts";
+import { BUILD_INFO } from "../../build-info.ts";
 import {
   type AuthenticatedRequestRelay,
   startAuthenticatedRequestRelay,
@@ -12,7 +13,10 @@ import type { HarnessAdapter } from "../../launcher/contracts.ts";
 import type { EnvironmentOverrides } from "../../launcher/environment.ts";
 import { LauncherError } from "../../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../../launcher/exit-status.ts";
+import { isRunningManagedBinary } from "../../launcher/managed-binary.ts";
+import { createPiLoggingOverrides } from "../../logging/logger.ts";
 import { PRODUCT_IDENTITY } from "../../product/identity.ts";
+import type { AxonPaths } from "../../product/paths.ts";
 import { closeProductTelemetry, initializeProductTelemetry } from "../../telemetry/client.ts";
 import { createPiEnvironment } from "./environment.ts";
 import {
@@ -24,9 +28,11 @@ import {
   createCompactionOverrides,
   createLiteLLMClientOverrides,
   createModelRecommenderOverrides,
+  createSessionNamingOverrides,
 } from "./launch-preferences-environment.ts";
 import { createLiteLLMFeatureOverrides } from "./litellm-features.ts";
 import { invalidateStalePiRelayModels } from "./model-cache.ts";
+import { createProgramResumeOverrides } from "./program-resume-environment.ts";
 import {
   applyPiChangelogDefaults,
   applyPiDefaults,
@@ -39,6 +45,16 @@ import { createTerminalPermissionsOverrides } from "./terminal-permissions-envir
 import { createTuiDefaultModelOverrides } from "./tui-default-model.ts";
 import { resolvePiVersion } from "./version.ts";
 import { createWebSearchOverrides } from "./web-search-environment.ts";
+
+/**
+ * The binary a terminal should run to resume this session. The managed path survives updates, so
+ * it is preferred whenever it is the running binary; other compiled copies (package managers)
+ * resume themselves. Source runs have no binary to name.
+ */
+async function resumeProgram(paths: AxonPaths): Promise<string | undefined> {
+  if (BUILD_INFO.isSourceRun) return undefined;
+  return (await isRunningManagedBinary(paths)) ? paths.managedBinary : process.execPath;
+}
 
 export function createPiAdapter(): HarnessAdapter {
   let setup: PiSetupResult | undefined;
@@ -165,6 +181,7 @@ export function createPiAdapter(): HarnessAdapter {
         }
         const axonSafehouse = context.axonSafehouse;
         if (!axonSafehouse) throw axonSafehouseFailure("Axon Safehouse is required");
+        // One parent relay owns Hub, Safehouse operations, and authenticated backend traffic.
         relay = startAuthenticatedRequestRelay(context.paths, {
           ...(axonSafehouse.disabled
             ? {}
@@ -182,7 +199,7 @@ export function createPiAdapter(): HarnessAdapter {
                 ),
               }),
           allowPiConfigRefresh: !setup.offline,
-          // RPC clients run on this machine, so /axon-hub opens the same local browser.
+          // RPC clients run on this machine, so /axon-hub can open the local browser.
           ...(setup.invocationKind === "interactive" || setup.rpc
             ? { piHub: createPiHub(context.paths, { offline: setup.offline }) }
             : {}),
@@ -210,6 +227,7 @@ export function createPiAdapter(): HarnessAdapter {
         });
         featureOverrides = {
           ...createCompactionOverrides(config?.compaction),
+          ...createSessionNamingOverrides(config?.sessionNaming),
           ...createModelRecommenderOverrides(config?.modelRecommender),
           ...createLiteLLMClientOverrides(config?.litellmClient),
           ...createLiteLLMFeatureOverrides(context.environment, config?.litellmFeatures),
@@ -221,8 +239,6 @@ export function createPiAdapter(): HarnessAdapter {
           ),
         };
         const effectiveProviderEnvironment = { ...context.environment, ...featureOverrides };
-        // Share one relay across gateway access, Safehouse, Hub and telemetry.
-        // Replacing it here would discard the parent-owned Safehouse handlers above.
         // Startup discovery seeds fresh models, but Pi restores its cached catalog over
         // them. Old per-launch relay URLs would then hide otherwise available models.
         // Keep the cache intact whenever the provider will not discover replacements.
@@ -318,6 +334,12 @@ export function createPiAdapter(): HarnessAdapter {
           webSearchOverrides,
           terminalPermissionsOverrides,
           featureOverrides,
+          await createPiLoggingOverrides(context.paths, context.environment),
+          createProgramResumeOverrides(context.environment, {
+            interactive: setup.invocationKind === "interactive",
+            userArguments,
+            program: await resumeProgram(context.paths),
+          }),
         ),
         cwd: context.cwd,
         offline: setup.offline,

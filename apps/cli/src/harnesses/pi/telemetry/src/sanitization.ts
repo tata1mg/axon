@@ -135,9 +135,9 @@ export interface ToolOutputSummary {
  * Measure a tool result without retaining it: text lengths and image counts only. Image bytes and
  * structured `details` are never read, and the result is never serialized.
  */
-export function summarizeToolOutput(result: unknown, builtinBash = false): ToolOutputSummary {
+export function summarizeToolOutput(result: unknown, nativeShell = false): ToolOutputSummary {
   const record = objectRecord(result);
-  const structured = builtinBash ? objectRecord(record?.["structuredContent"]) : undefined;
+  const structured = nativeShell ? objectRecord(record?.["structuredContent"]) : undefined;
   const exitCode = structured?.["exit_code"];
   const wallTime = structured?.["wall_time_seconds"];
   const metadata = {

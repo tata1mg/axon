@@ -128,6 +128,7 @@ async function launchSpec(
     userArguments?: readonly string[];
     environment?: NodeJS.ProcessEnv;
     lifecycle?: boolean;
+    relayStatuses?: { hub: number; safehouse: number; telemetry: number };
   } = {},
 ) {
   const script = [
@@ -157,7 +158,24 @@ async function launchSpec(
       ";",
     "await adapter.prepare(context, args);",
     "const spec = await adapter.buildLaunchSpec(context, args);",
-    "console.log(JSON.stringify({ environment: spec.environment, arguments: spec.arguments }));",
+    ...(options.relayStatuses === undefined
+      ? []
+      : [
+          'const headers = { Authorization: "Bearer " + spec.environment.PI_AXON_AUTH_RELAY_KEY };',
+          "const request = async (path, options) => {",
+          "  const response = await fetch(new URL(path, spec.environment.PI_AXON_AUTH_RELAY_URL), options);",
+          "  await response.body?.cancel();",
+          "  return response.status;",
+          "};",
+          'const hub = await request("/_axon/hub/open", { method: "POST", headers: { ...headers, Origin: "null" } });',
+          'const safehouse = await request("/_axon/axon-safehouse/execute", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: "{}" });',
+          'const telemetry = await request("/api/v1/otel/v1/traces", { method: "POST", headers });',
+        ]),
+    "console.log(JSON.stringify({ environment: spec.environment, arguments: spec.arguments" +
+      (options.relayStatuses === undefined
+        ? ""
+        : ", relayStatuses: { hub, safehouse, telemetry }") +
+      " }));",
     ...(options.lifecycle
       ? [
           'emitProductEvent({ category: "startup", stage: "spawn", outcome: "success" });',
@@ -199,6 +217,13 @@ async function launchSpec(
       PI_MODEL_RECOMMENDER_TIMEOUT_MS: "1",
       PI_MODEL_RECOMMENDER_AUTO_SELECT_MS: "1",
       LITELLM_DEFAULT_CONTEXT_WINDOW: "9999",
+      // Do not let an enclosing Axon session supply these startup preferences.
+      LITELLM_ENABLE_MCP: undefined,
+      LITELLM_ENABLE_SKILLS: undefined,
+      LITELLM_ENABLE_BUDGET: undefined,
+      PI_AXON_TUI_MODEL_PROVIDER: undefined,
+      PI_AXON_TUI_MODEL: undefined,
+      PI_AXON_TUI_THINKING_LEVEL: undefined,
       ...options.environment,
     },
     stdin: "ignore",
@@ -212,7 +237,13 @@ async function launchSpec(
   ]);
   expect(status).toBe(0);
   expect(stderr).not.toContain("token");
-  const spec = JSON.parse(stdout) as { environment: Record<string, string>; arguments: string[] };
+  const spec = JSON.parse(stdout) as {
+    environment: Record<string, string>;
+    arguments: string[];
+    relayStatuses?: typeof options.relayStatuses;
+  };
+  if (options.relayStatuses !== undefined)
+    expect(spec.relayStatuses).toEqual(options.relayStatuses);
   if (options.userArguments) {
     expect(spec.arguments.slice(-options.userArguments.length)).toEqual([...options.userArguments]);
   }
@@ -263,8 +294,8 @@ describe("real Pi adapter client config integration", () => {
     const paths = resolveAxonPaths({ AXON_HOME: root, HOME: root });
     expect(await loadEncryptedSession(paths)).toBe("rotated-token");
     const settings = await Bun.file(join(paths.pi, "settings.json")).json();
-    expect(settings.defaultTools).toEqual(["+codemode"]);
-    expect(settings.showCacheMissNotices).toBe(true);
+    expect(settings.defaultTools).toEqual(["+grep", "+find", "+ls", "+codemode"]);
+    expect(settings.notices.cacheMisses).toBe(true);
     // Optional LiteLLM features reach Pi as LITELLM_ENABLE_*, never as managed settings.
     expect(settings.litellm).toBeUndefined();
     expect(environment["LITELLM_ENABLE_MCP"]).toBe("1");
@@ -275,6 +306,18 @@ describe("real Pi adapter client config integration", () => {
     expect(settings.packages).toEqual(
       normalizeManifestPackages(AXON_MANIFEST).map((entry) => entry.configuredSource),
     );
+  });
+
+  test("one launch capability serves Hub, Safehouse and telemetry without opening a browser", async () => {
+    await launchSpec({ relayStatuses: { hub: 403, safehouse: 400, telemetry: 200 } });
+    await launchSpec({
+      userArguments: ["--mode", "rpc"],
+      relayStatuses: { hub: 403, safehouse: 400, telemetry: 200 },
+    });
+    await launchSpec({
+      userArguments: ["-p", "hello"],
+      relayStatuses: { hub: 404, safehouse: 400, telemetry: 200 },
+    });
   });
 
   test("config outage preserves env fallback without breaking the launch", async () => {
@@ -335,7 +378,12 @@ describe("real Pi adapter client config integration", () => {
             userArguments: ["--tools", "read,bash", "hello"],
           });
           const settings = await Bun.file(settingsPath).json();
-          expect(settings.defaultTools).toEqual([codemode ? "+codemode" : "-codemode"]);
+          expect(settings.defaultTools).toEqual([
+            "+grep",
+            "+find",
+            "+ls",
+            codemode ? "+codemode" : "-codemode",
+          ]);
           expect(environment["LITELLM_ENABLE_MCP"]).toBe(mcp ? "1" : "0");
         }
       }
@@ -363,7 +411,7 @@ describe("real Pi adapter client config integration", () => {
         showCacheMissNotices = enabled;
         await launchSpec();
         const settings = await Bun.file(settingsPath).json();
-        expect(settings.showCacheMissNotices).toBe(enabled);
+        expect(settings.notices).toMatchObject({ cacheMisses: enabled, compactionCosts: enabled });
       }
     } finally {
       showCacheMissNotices = undefined;

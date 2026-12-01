@@ -8,6 +8,15 @@ import axonChangelogExtensionAsset from "../harnesses/pi/resources/extensions/ax
 import compactionExtensionAsset from "../harnesses/pi/resources/extensions/compaction.ts" with {
   type: "file",
 };
+import customAgentsExtensionAsset from "../harnesses/pi/resources/extensions/custom-agents.ts" with {
+  type: "file",
+};
+import customRunExtensionAsset from "../harnesses/pi/resources/extensions/custom-run.mjs" with {
+  type: "file",
+};
+import customWorkflowsExtensionAsset from "../harnesses/pi/resources/extensions/custom-workflows.ts" with {
+  type: "file",
+};
 import managedConfigExtensionAsset from "../harnesses/pi/resources/extensions/managed-config.ts" with {
   type: "file",
 };
@@ -21,6 +30,15 @@ import requestContextExtensionAsset from "../harnesses/pi/resources/extensions/r
   type: "file",
 };
 import sessionBackupExtensionAsset from "../harnesses/pi/resources/extensions/session-backup.mjs" with {
+  type: "file",
+};
+import sessionNamingExtensionAsset from "../harnesses/pi/resources/extensions/session-naming.ts" with {
+  type: "file",
+};
+import subagentProviderExtensionAsset from "../harnesses/pi/resources/extensions/subagent-provider.ts" with {
+  type: "file",
+};
+import t3CodemodeExposureExtensionAsset from "../harnesses/pi/resources/extensions/t3-codemode-exposure.ts" with {
   type: "file",
 };
 // Keep the embedded asset distinct from the TypeScript module imported as code.
@@ -50,6 +68,12 @@ const SESSION_BACKUP_RESOURCE = Object.freeze({
   id: "session-backup",
   type: "extension",
   destination: "pi/extensions/session-backup.mjs",
+}) satisfies PiResourceManifestEntry;
+
+const SESSION_NAMING_RESOURCE = Object.freeze({
+  id: "session-naming",
+  type: "extension",
+  destination: "pi/extensions/session-naming.ts",
 }) satisfies PiResourceManifestEntry;
 
 const MANAGED_CONFIG_RESOURCE = Object.freeze({
@@ -100,6 +124,30 @@ const COMPACTION_RESOURCE = Object.freeze({
   destination: "pi/extensions/compaction.ts",
 }) satisfies PiResourceManifestEntry;
 
+const CUSTOM_AGENTS_RESOURCE = Object.freeze({
+  id: "custom-agents",
+  type: "extension",
+  destination: "pi/extensions/custom-agents.ts",
+}) satisfies PiResourceManifestEntry;
+
+const CUSTOM_WORKFLOWS_RESOURCE = Object.freeze({
+  id: "custom-workflows",
+  type: "extension",
+  destination: "pi/extensions/custom-workflows.ts",
+}) satisfies PiResourceManifestEntry;
+
+const CUSTOM_RUN_RESOURCE = Object.freeze({
+  id: "custom-run",
+  type: "extension",
+  destination: "pi/extensions/custom-run.mjs",
+}) satisfies PiResourceManifestEntry;
+
+const SUBAGENT_PROVIDER_RESOURCE = Object.freeze({
+  id: "subagent-provider",
+  type: "extension",
+  destination: "pi/extensions/subagent-provider.ts",
+}) satisfies PiResourceManifestEntry;
+
 const REQUEST_CONTEXT_RESOURCE = Object.freeze({
   id: "request-context",
   type: "extension",
@@ -116,6 +164,12 @@ const TERMINAL_PERMISSIONS_RESOURCE = Object.freeze({
   id: "terminal-permissions",
   type: "extension",
   destination: "pi/extensions/terminal-permissions.mjs",
+}) satisfies PiResourceManifestEntry;
+
+const T3_CODEMODE_EXPOSURE_RESOURCE = Object.freeze({
+  id: "t3-codemode-exposure",
+  type: "extension",
+  destination: "pi/extensions/t3-codemode-exposure.ts",
 }) satisfies PiResourceManifestEntry;
 
 // A single-file skill: every resource gets its own `--skill` flag, so bundled
@@ -140,7 +194,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "30",
+  revision: "32",
   pi: {
     packages: [
       {
@@ -155,6 +209,13 @@ export const AXON_MANIFEST = parseAxonManifest({
         source: "npm:pi-provider-litellm",
         required: true,
         versionPolicy: { kind: "exact", version: "4.9.0" },
+        install: { action: "pi.install" },
+      },
+      {
+        id: "pi-extensible-workflows",
+        source: "npm:pi-extensible-workflows",
+        required: true,
+        versionPolicy: { kind: "exact", version: "6.4.0" },
         install: { action: "pi.install" },
       },
       {
@@ -175,13 +236,19 @@ export const AXON_MANIFEST = parseAxonManifest({
       AXON_CORE_RESOURCE,
       AXON_CHANGELOG_RESOURCE,
       AXON_AUTH_RESOURCE,
+      CUSTOM_AGENTS_RESOURCE,
+      CUSTOM_WORKFLOWS_RESOURCE,
+      CUSTOM_RUN_RESOURCE,
+      SUBAGENT_PROVIDER_RESOURCE,
       MODEL_RECOMMENDER_RESOURCE,
+      SESSION_NAMING_RESOURCE,
       SESSION_BACKUP_RESOURCE,
       // Close telemetry after backup shutdown has emitted its final outcomes.
       PI_ORG_TELEMETRY_RESOURCE,
       WEB_SEARCH_RESOURCE,
       COMPACTION_RESOURCE,
       REQUEST_CONTEXT_RESOURCE,
+      T3_CODEMODE_EXPOSURE_RESOURCE,
       // Run permission checks after the other managed tool-call handlers.
       TERMINAL_PERMISSIONS_RESOURCE,
       AXON_SKILL_RESOURCE,
@@ -222,8 +289,28 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
     sourcePath: piOrgTelemetryExtensionAsset as unknown as string,
   }),
   Object.freeze({
+    ...CUSTOM_AGENTS_RESOURCE,
+    sourcePath: customAgentsExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...CUSTOM_WORKFLOWS_RESOURCE,
+    sourcePath: customWorkflowsExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...CUSTOM_RUN_RESOURCE,
+    sourcePath: customRunExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...SUBAGENT_PROVIDER_RESOURCE,
+    sourcePath: subagentProviderExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
     ...MODEL_RECOMMENDER_RESOURCE,
     sourcePath: modelRecommenderExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...SESSION_NAMING_RESOURCE,
+    sourcePath: sessionNamingExtensionAsset as unknown as string,
   }),
   Object.freeze({
     ...SESSION_BACKUP_RESOURCE,
@@ -242,8 +329,12 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
     sourcePath: requestContextExtensionAsset as unknown as string,
   }),
   Object.freeze({
+    ...T3_CODEMODE_EXPOSURE_RESOURCE,
+    sourcePath: t3CodemodeExposureExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
     ...TERMINAL_PERMISSIONS_RESOURCE,
-    sourcePath: terminalPermissionsExtensionAsset,
+    sourcePath: terminalPermissionsExtensionAsset as unknown as string,
   }),
   Object.freeze({
     ...AXON_SKILL_RESOURCE,

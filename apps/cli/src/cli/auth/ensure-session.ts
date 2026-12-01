@@ -13,6 +13,8 @@ export interface EnsureSessionOptions {
    * which render Pi's standard dialogs themselves.
    */
   readonly deferLogin?: boolean;
+  /** Abandons online verification (including its lock wait) when aborted. */
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -51,7 +53,11 @@ export async function ensureAuthenticatedSession(
   }
 
   if (encryptedSession !== undefined) {
-    const status = await verifyEncryptedSession(encryptedSession, paths);
+    const status = await verifyEncryptedSession(
+      encryptedSession,
+      paths,
+      options.signal === undefined ? {} : { signal: options.signal },
+    );
     if (status === "VERIFIED") return "verified";
     console.error(
       status === "EXPIRED" ? "Your Axon session has expired." : "Your Axon session is invalid.",

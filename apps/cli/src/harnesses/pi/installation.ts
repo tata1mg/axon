@@ -330,7 +330,8 @@ async function runNpmCi(request: PiNpmCiRequest): Promise<void> {
     // Captured, not inherited, so the registry fallback can classify npm failures.
     { purpose: "provision", writePaths: [request.cwd] },
   );
-  process.stdout.write(result.stdout);
+  // Installer output is diagnostics: stdout belongs to Pi (print/JSON/RPC) and headless runs.
+  process.stderr.write(result.stdout);
   process.stderr.write(result.stderr);
   if (result.signalCode !== null) {
     throw new Error(`npm ci terminated by signal ${result.signalCode}`);

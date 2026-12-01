@@ -135,7 +135,7 @@ describe("standalone LiteLLM web search", () => {
       buildRequestContext(
         { repo: "tata1mg/app", repoDir: ".", piMode: "tui" },
         { branch: "main", commit: "a1b2c3d" },
-        { AXON_WORKFLOW: "pr-review" },
+        { AXON_WORKFLOW: "pr-review", PASEO_AGENT_ID: "6f1c" },
         (toolCallId) => ({
           langfuse_trace_id: "0123456789abcdef0123456789abcdef",
           langfuse_trace_name: "axon-prompt",
@@ -148,7 +148,7 @@ describe("standalone LiteLLM web search", () => {
     await tool?.execute("call-1", { query: "Current docs" }, undefined);
 
     expect(requestHeaders().get("x-litellm-tags")).toBe(
-      "axon_workflow:pr-review,repo:tata1mg/app,pi_mode:tui,call_kind:web_search",
+      "axon_workflow:pr-review,repo:tata1mg/app,pi_mode:tui,launch_host:paseo,call_kind:web_search",
     );
     expect(requestHeaders().get("langfuse_trace_id")).toBe("0123456789abcdef0123456789abcdef");
     expect(requestHeaders().get("langfuse_trace_name")).toBe("axon-prompt");
@@ -159,6 +159,7 @@ describe("standalone LiteLLM web search", () => {
       repo: "tata1mg/app",
       branch: "main",
       commit: "a1b2c3d",
+      launch_host: "paseo",
       call_kind: "web_search",
       tool: "web_search",
       tool_call_id: "call-1",

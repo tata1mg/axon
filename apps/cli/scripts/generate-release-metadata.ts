@@ -12,10 +12,12 @@ import {
   assertCanonicalSemVer,
   assertGitHubRepository,
   assertReleaseCommit,
+  formatCliReleaseConfig,
   formatCliReleaseTag,
   optionalEnvironmentVariable,
   readPackageVersion,
   requireEnvironmentVariable,
+  resolveReleaseKeyPrefix,
 } from "./release-contract.ts";
 
 interface FileDigest {
@@ -40,7 +42,9 @@ function resolveDirectory(environmentName: string, fallback: string): string {
 
 /**
  * Describes every target of one release. Reads dist/axon-<target> binaries and
- * release/axon-<target>.gz archives, and writes alongside the archives.
+ * release/axon-<target>.gz archives, and writes alongside the archives. That
+ * includes cli-release-config.json, the backend `CLI_RELEASES.VERSIONS` entry
+ * that release:publish-s3 needs before it will upload these same archives.
  */
 export async function generateReleaseMetadata(): Promise<void> {
   const version = requireEnvironmentVariable("RELEASE_VERSION");
@@ -48,6 +52,7 @@ export async function generateReleaseMetadata(): Promise<void> {
   const repository = requireEnvironmentVariable("GITHUB_REPOSITORY");
   const serviceEnvironment =
     optionalEnvironmentVariable("RELEASE_SERVICE_ENVIRONMENT") || "production";
+  const keyPrefix = resolveReleaseKeyPrefix(optionalEnvironmentVariable("RELEASE_KEY_PREFIX"));
   const packageVersion = await readPackageVersion(join(process.cwd(), "package.json"));
 
   assertCanonicalSemVer(version, "release version");
@@ -108,6 +113,18 @@ export async function generateReleaseMetadata(): Promise<void> {
     Bun.write(
       join(outputDirectory, "release-metadata.json"),
       `${JSON.stringify(metadata, null, 2)}\n`,
+    ),
+    Bun.write(
+      join(outputDirectory, "cli-release-config.json"),
+      formatCliReleaseConfig(
+        version,
+        keyPrefix,
+        targets.map(({ target, binary, compressed }) => ({
+          target,
+          archiveSha256: compressed.sha256,
+          binarySha256: binary.sha256,
+        })),
+      ),
     ),
   ]);
   await copyFile(

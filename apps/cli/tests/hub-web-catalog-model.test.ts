@@ -1,6 +1,6 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: catalog templates use literal ${input:<id>} references.
 import { describe, expect, test } from "bun:test";
-import { cardFor, enabledKinds, sections } from "../src/hub/web/catalog/kinds.ts";
+import { cardFor, catalogSummary, enabledKinds, sections } from "../src/hub/web/catalog/kinds.ts";
 import {
   actionFor,
   blocker,
@@ -185,5 +185,31 @@ describe("Discover kinds", () => {
       action: { label: "Install", primary: false, disabled: true },
       tag: { label: "Coming soon", tone: "muted" },
     });
+  });
+  test("the Recommended tab counts what the hub could install, and updates", () => {
+    const kinds = enabledKinds({ catalog: true, skills: true });
+    const ok = (items: (McpItem | SkillItem)[]) =>
+      ({ status: "ok", items, skipped: 0, configRevision: "r" }) as const;
+    // Steps-only entries have no server for the hub to install.
+    const { server: _server, ...steps } = redash().spec;
+    const stepsOnly: McpItem = { ...redash(), slug: "steps", spec: steps };
+    expect(
+      catalogSummary(
+        ok([
+          redash(),
+          redash({ state: "name_in_use", name: "redash" }),
+          redash(installed("installed")),
+          redash(installed("update_available")),
+          redash(installed("changed_locally")),
+          stepsOnly,
+          skill,
+        ]),
+        kinds,
+      ),
+    ).toEqual({ available: 2, updates: 1 });
+    expect(catalogSummary(ok([skill]), kinds)).toEqual({ available: 0, updates: 0 });
+    expect(catalogSummary(ok([redash()]), [])).toEqual({ available: 0, updates: 0 });
+    expect(catalogSummary({ status: "signin_required" }, kinds)).toBeUndefined();
+    expect(catalogSummary(undefined, kinds)).toBeUndefined();
   });
 });

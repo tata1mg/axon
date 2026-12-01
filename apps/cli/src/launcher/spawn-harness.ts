@@ -1,4 +1,5 @@
 import type { AxonSafehouseRpcTransport } from "../axon-safehouse/rpc-configuration.ts";
+import { log } from "../logging/logger.ts";
 import { resolveAxonPaths } from "../product/paths.ts";
 import { flushProductTelemetry } from "../telemetry/client.ts";
 import { emitProductEvent } from "../telemetry/product-events.ts";
@@ -48,6 +49,7 @@ async function runHarness(
   // Terminal interrupts are forwarded explicitly because this group is not foreground.
   const detached = specification.revoked !== undefined;
 
+  log.info("Starting harness", { executable: specification.executable, cwd: specification.cwd });
   try {
     specification.revoked?.throwIfAborted();
     subprocess = Bun.spawn([specification.executable, ...specification.arguments], {
@@ -77,6 +79,7 @@ async function runHarness(
     );
   }
 
+  log.info("Harness started", { pid: subprocess.pid });
   emitProductEvent({
     category: "startup",
     stage: "spawn",
@@ -160,9 +163,13 @@ async function runHarness(
     );
   }
 
-  return {
-    exitCode: subprocess.exitCode,
-    signalCode: subprocess.signalCode,
-    restart: restarting,
-  };
+  const result = { exitCode: subprocess.exitCode, signalCode: subprocess.signalCode };
+  if (restarting) {
+    log.info("Restarting harness after Safehouse profile changed", result);
+  } else if (result.exitCode === 0 && result.signalCode === null) {
+    log.info("Harness exited", result);
+  } else {
+    log.error("Harness exited", result);
+  }
+  return { ...result, restart: restarting };
 }

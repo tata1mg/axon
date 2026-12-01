@@ -40,7 +40,7 @@ import {
   type ReleaseClient,
 } from "./release.ts";
 
-const BACKGROUND_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const BACKGROUND_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const FAILED_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 /** Retry delay after losing the lock to another updater; long enough to cover a download. */
 const BUSY_CHECK_INTERVAL_MS = 10 * 60 * 1000;

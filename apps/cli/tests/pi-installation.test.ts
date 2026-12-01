@@ -473,6 +473,7 @@ await mkdir("node_modules/" + name, { recursive: true });
 await Bun.write("node_modules/" + name + "/package.json", JSON.stringify({ name, version }));
 await Bun.write("node_modules/.bin/pi", "#!/bin/sh\\necho " + version + "\\n");
 await chmod("node_modules/.bin/pi", 0o755);
+console.log("added 1 package from fake npm");
 `,
     );
     await chmod(npmPath, 0o755);
@@ -507,15 +508,34 @@ await chmod("node_modules/.bin/pi", 0o755);
         dispose() {},
       },
     };
-    const executable = await resolvePiExecutable(
-      axonSafehouseContext,
-      piRegistration(),
-      launchOptions,
-      {
-        ...productionDependencies,
-        probeToolchain: async () => ({ ...healthyToolchain, npmPath }),
-      },
-    );
+    // Installer output is diagnostics: stdout belongs to Pi and headless results.
+    const [stdoutWrite, stderrWrite] = [process.stdout.write, process.stderr.write];
+    const output = { stdout: "", stderr: "" };
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      output.stdout += String(chunk);
+      return true;
+    }) as typeof process.stdout.write;
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      output.stderr += String(chunk);
+      return true;
+    }) as typeof process.stderr.write;
+    let executable: string;
+    try {
+      executable = await resolvePiExecutable(
+        axonSafehouseContext,
+        piRegistration(),
+        launchOptions,
+        {
+          ...productionDependencies,
+          probeToolchain: async () => ({ ...healthyToolchain, npmPath }),
+        },
+      );
+    } finally {
+      process.stdout.write = stdoutWrite;
+      process.stderr.write = stderrWrite;
+    }
+    expect(output.stdout).not.toContain("added 1 package");
+    expect(output.stderr).toContain("added 1 package from fake npm");
     expect(executable).toBe(managedPiExecutable(fixture.context.paths, PI_INSTALL_VERSION));
     const attempts = (await Bun.file(record).text())
       .trim()

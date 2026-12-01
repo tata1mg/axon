@@ -68,12 +68,6 @@ function createLauncherProgram(): Command {
       printPaths(resolveAxonPaths());
     });
 
-  program
-    .command("hub")
-    .description("open the local browser hub to manage user-level MCP servers")
-    .option("--no-open", "print the private hub link without opening a browser")
-    .action((options: { open: boolean }) => runHub(resolveAxonPaths(), options));
-
   const configureSafehouse = (): never => {
     throw new LauncherError(
       "Axon Safehouse permissions must be reviewed and saved in the active Axon process",
@@ -123,6 +117,11 @@ function createLauncherProgram(): Command {
       .argument(operation === "mode" ? "<read-only|read-write>" : "<paths...>")
       .action(configureSafehouse);
   }
+  program
+    .command("hub")
+    .description("open the local browser hub to manage user-level MCP servers")
+    .option("--no-open", "print the private hub link without opening a browser")
+    .action((options: { open: boolean }) => runHub(resolveAxonPaths(), options));
 
   const auth = program.command("auth").description("manage the local Axon session");
   auth

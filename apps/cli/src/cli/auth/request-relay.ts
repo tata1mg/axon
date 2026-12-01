@@ -484,6 +484,7 @@ export function startAuthenticatedRequestRelay(
     readonly prepareAxonSafehouseRestart?: (session: AxonSafehouseResumeSession) => () => void;
     readonly axonSafehouseOperation?: (request: Request) => Promise<Response>;
     readonly cwd?: string;
+    readonly piHub?: PiHub;
     readonly signedOut?: SessionRecoveryOptions["signedOut"];
   } = {},
 ): AuthenticatedRequestRelay {
@@ -609,8 +610,8 @@ export function startAuthenticatedRequestRelay(
     diagnosticsLogFile: diagnostics.logFile,
     diagnosticsLogLabel: diagnostics.logLabel,
     dispose: () => {
-      options.piHub?.dispose();
       axonSafehouseConfiguration?.dispose();
+      options.piHub?.dispose();
       recovery.dispose();
       void server.stop(true);
     },

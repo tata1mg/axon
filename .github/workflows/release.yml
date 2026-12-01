@@ -4,9 +4,22 @@ name: Release CLI
 # namespaces its tags; this workflow only handles `cli-<version>` tags and
 # exits early for anything else.
 #
-# Each macOS target is compiled and smoke-tested on its own native runner. The
-# publish job uploads nothing until every target has built, so a release never
-# carries a partial set of binaries.
+# Each macOS target is compiled and smoke-tested on its own native runner. Nothing
+# is published until every target has built, so a release never carries a partial
+# set of binaries.
+#
+#   build (per target) -> assemble -> github-release
+#                                  -> publish-s3   (waits for approval)
+#
+# `assemble` hashes the binaries once and writes the backend's
+# CLI_RELEASES.VERSIONS entry to the run summary. An operator adds it to the
+# backend configuration, restarts the backend, and then approves `publish-s3`
+# (environment `production-release`). That job uploads the same bytes `assemble`
+# hashed, from the `cli-release-bundle` artifact; nothing is rebuilt after hashing.
+# Promotion (LATEST_VERSION or a channel) stays a manual backend config change.
+#
+# If publish-s3 fails part-way, use "Re-run failed jobs" on the same run. A new
+# run rebuilds the binaries, whose hashes need not match the staged backend entry.
 
 on:
   release:
@@ -152,8 +165,14 @@ jobs:
 
       - name: Smoke-test signed executable
         run: |
-          test "$("$RELEASE_BINARY_PATH" --version)" = "$RELEASE_VERSION"
-          "$RELEASE_BINARY_PATH" harnesses
+          # Axon builds with release channels also report the local update channel.
+          REPORTED_VERSION=$("$RELEASE_BINARY_PATH" --version)
+          case "$REPORTED_VERSION" in
+            "$RELEASE_VERSION"|"$RELEASE_VERSION (channel: stable)"|"$RELEASE_VERSION (channel: beta)") ;;
+            *) echo "Executable reports $REPORTED_VERSION, expected $RELEASE_VERSION" >&2; exit 1 ;;
+          esac
+          # Smoke-test subcommand dispatch without requiring an Axon login in CI.
+          "$RELEASE_BINARY_PATH" harnesses --help
 
       - name: Package reproducible archive
         run: |
@@ -175,15 +194,20 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    name: Publish release assets
+  assemble:
+    name: Assemble release bundle
     needs: build
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 10
     environment: production
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: apps/cli
+    env:
+      # Optional. Must equal the backend's CLI_RELEASES.KEY_PREFIX; defaults to cli/releases/.
+      RELEASE_KEY_PREFIX: ${{ vars.RELEASE_KEY_PREFIX }}
 
     steps:
       - name: Check out exact release tag
@@ -209,6 +233,85 @@ jobs:
           # `uses:` steps ignore the job's working-directory default.
           path: apps/cli
 
+      - name: Generate release metadata, checksums, and backend entry
+        env:
+          AXON_SERVICE_ORIGIN: ${{ vars.AXON_SERVICE_ORIGIN }}
+        run: |
+          cp install.sh "$RELEASE_OUTPUT_DIR/install.sh"
+          cmp install.sh "$RELEASE_OUTPUT_DIR/install.sh"
+          bun run release:metadata
+          # publish-s3 runs outside this environment; hand it the origin the binaries embed.
+          test -n "$AXON_SERVICE_ORIGIN"
+          printf '%s\n' "$AXON_SERVICE_ORIGIN" > "$RELEASE_OUTPUT_DIR/service-origin.txt"
+
+      - name: Verify packaged hashes
+        run: |
+          for target in darwin-arm64 darwin-x64; do
+            checksums="release/checksums-$target.txt"
+            expected_archive=$(awk -v name="axon-$target.gz" '$2 == name { print $1 }' "$checksums")
+            expected_binary=$(awk -v name="axon-$target" '$2 == name { print $1 }' "$checksums")
+            test "$(shasum -a 256 "release/axon-$target.gz" | awk '{ print $1 }')" = "$expected_archive"
+            test "$(gzip -dc "release/axon-$target.gz" | shasum -a 256 | awk '{ print $1 }')" = "$expected_binary"
+            test "$(bun -e "const c = await Bun.file('release/cli-release-config.json').json(); console.log(c[process.env.RELEASE_VERSION]['$target'].archive_sha256)")" = "$expected_archive"
+          done
+          # Launchers released before x64 support read only arm64 hashes from checksums.txt.
+          cmp release/checksums.txt release/checksums-darwin-arm64.txt
+          test "$(cat release/VERSION)" = "$RELEASE_VERSION"
+
+      - name: Write backend staging instructions
+        run: |
+          {
+            echo "## Stage axon ${RELEASE_VERSION} in the backend"
+            echo
+            echo "1. Merge this entry into \`CLI_RELEASES.VERSIONS\` in the backend configuration."
+            echo "   Its S3 keys assume \`CLI_RELEASES.KEY_PREFIX\` is \`${RELEASE_KEY_PREFIX:-cli/releases/}\`."
+            echo
+            echo '```json'
+            cat release/cli-release-config.json
+            echo '```'
+            echo
+            echo "2. Leave \`LATEST_VERSION\` and \`CHANNELS\` unchanged, then restart the backend."
+            echo "3. Check that \`GET /api/v1/cli/releases/${RELEASE_VERSION}/checksums-darwin-arm64.txt\` returns these hashes."
+            echo "4. Approve the **Publish to S3 and CloudFront** job in this run."
+            echo
+            echo "The same file is in this run's \`cli-release-bundle\` artifact as \`cli-release-config.json\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Keep the bundle at least as long as an approval may wait (30 days).
+      - name: Hand off release bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-release-bundle
+          path: apps/cli/release/
+          if-no-files-found: error
+          retention-days: 30
+
+  github-release:
+    name: Publish GitHub Release assets
+    needs: assemble
+    runs-on: macos-26
+    timeout-minutes: 15
+    environment: production
+    defaults:
+      run:
+        working-directory: apps/cli
+
+    steps:
+      - name: Check out exact release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.release_tag }}
+
+      - name: Derive CLI version from namespaced tag
+        run: printf 'RELEASE_VERSION=%s\n' "${RELEASE_TAG#cli-}" >> "$GITHUB_ENV"
+
+      - name: Collect release bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: cli-release-bundle
+          # `uses:` steps ignore the job's working-directory default.
+          path: apps/cli/release
+
       - name: Refuse existing assets unless recovery replacement is explicit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -232,25 +335,6 @@ jobs:
               exit 1
             fi
           done
-
-      - name: Generate release metadata and checksums
-        run: |
-          cp install.sh "$RELEASE_OUTPUT_DIR/install.sh"
-          cmp install.sh "$RELEASE_OUTPUT_DIR/install.sh"
-          bun run release:metadata
-
-      - name: Verify packaged hashes
-        run: |
-          for target in darwin-arm64 darwin-x64; do
-            checksums="release/checksums-$target.txt"
-            expected_archive=$(awk -v name="axon-$target.gz" '$2 == name { print $1 }' "$checksums")
-            expected_binary=$(awk -v name="axon-$target" '$2 == name { print $1 }' "$checksums")
-            test "$(shasum -a 256 "release/axon-$target.gz" | awk '{ print $1 }')" = "$expected_archive"
-            test "$(gzip -dc "release/axon-$target.gz" | shasum -a 256 | awk '{ print $1 }')" = "$expected_binary"
-          done
-          # Launchers released before x64 support read only arm64 hashes from checksums.txt.
-          cmp release/checksums.txt release/checksums-darwin-arm64.txt
-          test "$(cat release/VERSION)" = "$RELEASE_VERSION"
 
       - name: Upload release assets
         env:
@@ -290,3 +374,62 @@ jobs:
             *-*) echo "Keeping semantic pre-release $RELEASE_TAG marked as a GitHub pre-release." ;;
             *) gh release edit "$RELEASE_TAG" --prerelease=false --latest ;;
           esac
+
+  publish-s3:
+    name: Publish to S3 and CloudFront
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Required reviewers on this environment are the "backend entry is staged" gate.
+    environment: production-release
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/cli
+
+    steps:
+      - name: Check out exact release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.release_tag }}
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Collect release bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: cli-release-bundle
+          # `uses:` steps ignore the job's working-directory default.
+          path: apps/cli/release
+
+      - name: Derive version and service origin from the bundle
+        run: |
+          RELEASE_VERSION=${RELEASE_TAG#cli-}
+          test "$(cat release/VERSION)" = "$RELEASE_VERSION"
+          printf 'RELEASE_VERSION=%s\n' "$RELEASE_VERSION" >> "$GITHUB_ENV"
+          printf 'AXON_SERVICE_ORIGIN=%s\n' "$(cat release/service-origin.txt)" >> "$GITHUB_ENV"
+
+      # Compares the backend's hashes with the bundle before uploading anything, so an
+      # approval given before the backend entry is live fails here without side effects.
+      - name: Upload and verify through CloudFront
+        env:
+          CLI_UPLOAD_AUTH_KEY: ${{ secrets.CLI_UPLOAD_AUTH_KEY }}
+        run: bun run release:publish-s3
+
+      - name: Write promotion instructions
+        run: |
+          version_without_build=${RELEASE_VERSION%%+*}
+          {
+            echo "## axon ${RELEASE_VERSION} is uploaded and verified"
+            echo
+            case "$version_without_build" in
+              *-*) echo "To offer it to beta users, set \`CLI_RELEASES.CHANNELS.beta.VERSION\` to \`${RELEASE_VERSION}\` and restart the backend." ;;
+              *) echo "To offer it to everyone, set \`CLI_RELEASES.LATEST_VERSION\` and \`CLI_RELEASES.CHANNELS.stable.VERSION\` to \`${RELEASE_VERSION}\` and restart the backend. A non-empty stable channel overrides \`LATEST_VERSION\`, so set both." ;;
+            esac
+            echo
+            echo "Then check \`${AXON_SERVICE_ORIGIN}/api/v1/cli/releases/latest/VERSION\` and run \`axon update --check\` from an older managed binary."
+          } >> "$GITHUB_STEP_SUMMARY"

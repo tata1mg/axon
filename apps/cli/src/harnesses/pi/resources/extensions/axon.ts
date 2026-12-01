@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 import {
   type AppKeybinding,
   type BashOperations,
@@ -18,6 +20,9 @@ import {
 import {
   type Component,
   Container,
+  formatProgramResume,
+  formatProgramResumeClear,
+  type ProgramResumeCommand,
   Spacer,
   Text,
   type TUI,
@@ -369,6 +374,187 @@ function createAxonHeader(
     },
   };
 }
+/**
+ * Mirrors Pi's own resume-command quoting. A value with control characters is written as ANSI-C
+ * `$'…'` with escapes instead, so the command still names the real path and no raw control
+ * character reaches the terminal.
+ */
+function shellArgument(value: string): string {
+  if (/\p{Cc}/u.test(value)) {
+    const escaped = value.replace(/[\\']|\p{Cc}/gu, (char) =>
+      char === "\\" || char === "'"
+        ? `\\${char}`
+        : `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
+    );
+    return `$'${escaped}'`;
+  }
+  return value.length > 0 && !/[^a-zA-Z0-9_\-./~:@]/.test(value)
+    ? value
+    : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+interface ResumeSession {
+  getSessionId(): string;
+  getSessionDir(): string;
+  getSessionFile(): string | undefined;
+}
+
+/**
+ * Replace Pi's `pi --session <id>` quit hint with the command that resumes through Axon.
+ *
+ * Pi stops the TUI, awaits `session_shutdown` handlers, then prints its hint only while
+ * `process.stdout.isTTY` is true (interactive-mode.js formatResumeCommand, Pi 1.6–1.7). Hiding
+ * isTTY here suppresses that line; the exit listener prints the Axon one after Pi has
+ * restored the terminal, which also holds for signal shutdowns that dispose before stopping.
+ * Revisit if Pi gains a supported override for the resume command.
+ */
+function replaceResumeHint(session: ResumeSession): void {
+  if (!process.stdout.isTTY) return;
+  const sessionFile = session.getSessionFile();
+  if (!sessionFile) return;
+  const args = ["axon", "pi"];
+  // Axon exports its session directory to Pi, so only a non-default one needs repeating.
+  const launcherSessionDir = process.env["PI_CODING_AGENT_SESSION_DIR"];
+  const sessionDir = session.getSessionDir();
+  if (!launcherSessionDir || resolve(launcherSessionDir) !== resolve(sessionDir)) {
+    args.push("--session-dir", shellArgument(sessionDir));
+  }
+  args.push("--session", shellArgument(session.getSessionId()));
+  const command = args.join(" ");
+  Object.defineProperty(process.stdout, "isTTY", {
+    value: false,
+    configurable: true,
+    writable: true,
+  });
+  process.once("exit", () => {
+    // Pi writes sessions lazily; like Pi, say nothing for a session that never reached disk.
+    if (!existsSync(sessionFile)) return;
+    try {
+      process.stdout.write(`\u001b[2mTo resume this session:\u001b[22m\n${command}\n`);
+    } catch {
+      // The terminal may already be gone after SIGHUP.
+    }
+  });
+}
+
+// Keep in sync with apps/cli/src/harnesses/pi/program-resume-environment.ts.
+const RESUME_TOKEN_VARIABLE = "PI_AXON_RESUME_TOKEN";
+const RESUME_PROGRAM_VARIABLE = "PI_AXON_RESUME_PROGRAM";
+const RESUME_PID_VARIABLE = "PI_AXON_RESUME_PID";
+const PROGRAM_RESUME_STATE = Symbol.for("axon.programResume");
+
+interface ProgramResumeSession extends ResumeSession {
+  getCwd(): string;
+}
+
+interface ProgramResumeState {
+  readonly token: string;
+  /** Absolute path of the Axon binary that started this Pi. */
+  readonly program: string;
+  /** The Axon launcher's pid: the program the command brings back. */
+  readonly pid: number;
+  /** The command the terminal holds, as JSON; undefined when it holds none. */
+  reported: string | undefined;
+  session: ProgramResumeSession | undefined;
+  quit: boolean;
+  signalled: boolean;
+}
+
+function programResumeCommand(
+  state: ProgramResumeState,
+  session: ProgramResumeSession,
+): ProgramResumeCommand | undefined {
+  const sessionFile = session.getSessionFile();
+  if (!sessionFile || !existsSync(sessionFile)) return undefined;
+  const argv = [state.program, "pi"];
+  const launcherSessionDir = process.env["PI_CODING_AGENT_SESSION_DIR"];
+  const sessionDir = resolve(session.getSessionDir());
+  if (!launcherSessionDir || resolve(launcherSessionDir) !== sessionDir) {
+    argv.push("--session-dir", sessionDir);
+  }
+  argv.push("--session", session.getSessionId());
+  return { argv, cwd: resolve(session.getCwd()) };
+}
+
+function sendProgramResume(
+  state: ProgramResumeState,
+  command: ProgramResumeCommand | undefined,
+): void {
+  const sender = { token: state.token, pid: state.pid, time: Math.floor(Date.now() / 1000) };
+  // A command the protocol cannot carry is cleared, so the terminal does not resume an older one.
+  const sequence =
+    (command && formatProgramResume(command, sender)) ?? formatProgramResumeClear(sender);
+  state.reported = command && JSON.stringify(command);
+  try {
+    process.stdout.write(sequence);
+  } catch {
+    // The terminal may already be gone.
+  }
+}
+
+/** Report the current command; `force` repeats it even if unchanged, as after Ctrl+Z. */
+function reportProgramResume(state: ProgramResumeState, force = false): void {
+  const command = state.session && programResumeCommand(state, state.session);
+  const serialized = command && JSON.stringify(command);
+  if (
+    force ? command !== undefined || state.reported !== undefined : serialized !== state.reported
+  ) {
+    sendProgramResume(state, command);
+  }
+}
+
+/**
+ * Terminal session resume (OSC 7577) through `axon pi --session <id>`.
+ *
+ * The launcher removes OSC7577_TOKEN so Pi's own reporter, which names `pi --agent-dir …`,
+ * stays off, and passes the token here under Axon's name instead. This mirrors Pi 1.7's
+ * ProgramResumeReporter. The token is taken out of the environment when this module loads:
+ * Pi copies process.env each time it starts a shell or tool, so none of them receive it.
+ * State lives on globalThis so /reload neither loses the token nor registers listeners twice.
+ */
+function programResumeState(): ProgramResumeState | undefined {
+  const store = globalThis as Record<symbol, ProgramResumeState | null | undefined>;
+  const existing = store[PROGRAM_RESUME_STATE];
+  if (existing !== undefined) return existing ?? undefined;
+  const token = Reflect.get(process.env, RESUME_TOKEN_VARIABLE) as string | undefined;
+  const program = Reflect.get(process.env, RESUME_PROGRAM_VARIABLE) as string | undefined;
+  const pid = Number(Reflect.get(process.env, RESUME_PID_VARIABLE));
+  for (const name of [RESUME_TOKEN_VARIABLE, RESUME_PROGRAM_VARIABLE, RESUME_PID_VARIABLE]) {
+    Reflect.deleteProperty(process.env, name);
+  }
+  if (!token || !program || !isAbsolute(program) || !Number.isSafeInteger(pid) || pid <= 0) {
+    store[PROGRAM_RESUME_STATE] = null;
+    return undefined;
+  }
+  const state: ProgramResumeState = {
+    token,
+    program,
+    pid,
+    reported: undefined,
+    session: undefined,
+    quit: false,
+    signalled: false,
+  };
+  store[PROGRAM_RESUME_STATE] = state;
+  // The terminal ending Pi (SIGHUP, SIGTERM) must keep the command: that is when it resumes it.
+  // Pi emits session_shutdown "quit" for both, so decide at exit, after every signal listener ran.
+  for (const signal of ["SIGHUP", "SIGTERM"] as const) {
+    process.prependListener(signal, () => {
+      state.signalled = true;
+    });
+  }
+  // After Ctrl+Z, a program that ran in the foreground may have replaced the command.
+  process.on("SIGCONT", () => reportProgramResume(state, true));
+  process.on("exit", () => {
+    if (state.quit && !state.signalled && state.reported !== undefined) {
+      sendProgramResume(state, undefined);
+    }
+  });
+  return state;
+}
+
+const programResume = programResumeState();
+
 // Keep in sync with axon-auth.ts; each extension ships standalone.
 function authRelayConfiguration(): { origin: string; capability: string } | undefined {
   const origin = Reflect.get(process.env, "PI_AXON_AUTH_RELAY_URL") as string | undefined;
@@ -940,10 +1126,23 @@ export default function axonExtension(pi: ExtensionAPI): void {
       },
     };
   });
+  if (programResume !== undefined) {
+    // A new session gets its file, and a command to resume, with its first message.
+    const reportIfNone = () => {
+      if (programResume.reported === undefined) reportProgramResume(programResume);
+    };
+    pi.on("message_start", reportIfNone);
+    pi.on("agent_settled", reportIfNone);
+  }
   pi.on("session_start", (_event, ctx) => {
     axonSafehouseDisplay?.dispose();
     axonSafehouseDisplay = createAxonSafehouseScopeDisplay(ctx);
     void axonSafehouseDisplay?.refresh();
+    if (programResume !== undefined && ctx.mode === "tui") {
+      programResume.session = ctx.sessionManager;
+      programResume.quit = false;
+      reportProgramResume(programResume);
+    }
     if (ctx.mode === "tui") {
       ctx.ui.setHeader((tui, theme) => {
         const component = createAxonHeader(
@@ -989,12 +1188,16 @@ export default function axonExtension(pi: ExtensionAPI): void {
       refreshHeader();
     }
   });
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", (event, ctx) => {
     refreshHeader = undefined;
     backupState = undefined;
     terminalState = undefined;
     axonSafehouseDisplay?.dispose();
     axonSafehouseDisplay = undefined;
+    if (event?.reason === "quit" && ctx?.mode === "tui") {
+      if (programResume !== undefined) programResume.quit = true;
+      replaceResumeHint(ctx.sessionManager);
+    }
   });
 
   pi.registerEntryRenderer(ENTRY_TYPE, (entry, _options, theme) => {
@@ -1175,6 +1378,54 @@ export default function axonExtension(pi: ExtensionAPI): void {
   pi.registerCommand("safehouse", {
     description: "Save project-specific Axon Safehouse filesystem rules and blocked hosts",
     handler: (args, ctx) => configureAxonSafehouse(args, ctx),
+  });
+
+  pi.registerCommand("axon-hub", {
+    description: "Open Axon Hub in your browser to manage MCP servers",
+    handler: async (args, ctx) => {
+      if (!ctx.hasUI) return;
+      if (args.trim()) {
+        ctx.ui.notify("Usage: /axon-hub", "warning");
+        return;
+      }
+      const relay = authRelayConfiguration();
+      // The launcher serves the Hub only to the TUI and local RPC clients.
+      if ((ctx.mode !== "tui" && ctx.mode !== "rpc") || relay === undefined) {
+        ctx.ui.notify("Run axon hub from a terminal to open Axon Hub.", "warning");
+        return;
+      }
+      try {
+        const response = await fetch(new URL("/_axon/hub/open", relay.origin), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${relay.capability}` },
+          redirect: "error",
+          cache: "no-store",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (response.status === 204) {
+          ctx.ui.notify("Axon Hub opened. Run /reload after saving MCP changes.", "info");
+          return;
+        }
+        if (response.ok) {
+          const { launchUrl } = (await response.json()) as { launchUrl?: unknown };
+          if (
+            typeof launchUrl === "string" &&
+            /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/_axon\/hub\/#token=[a-f0-9]{64}$/.test(launchUrl)
+          ) {
+            ctx.ui.notify(
+              `Could not open the browser. Open this private link manually: ${launchUrl}`,
+              "warning",
+            );
+            return;
+          }
+        } else {
+          await response.body?.cancel();
+        }
+      } catch {
+        // Do not surface raw fetch errors or relay credentials in the TUI.
+      }
+      ctx.ui.notify("Could not open Axon Hub. Try axon hub from a terminal.", "warning");
+    },
   });
 
   pi.registerCommand("axon-status", {

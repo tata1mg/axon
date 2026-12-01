@@ -207,7 +207,7 @@ test("summary requests to LiteLLM carry the session's request context as compact
     buildRequestContext(
       { repo: "tata1mg/app", repoDir: ".", piMode: "tui" },
       { branch: "main", commit: "a1b2c3d" },
-      { AXON_WORKFLOW: "pr-review" },
+      { AXON_WORKFLOW: "pr-review", PASEO_AGENT_ID: "6f1c" },
       () => ({
         langfuse_trace_id: "0123456789abcdef0123456789abcdef",
         langfuse_trace_name: "axon-prompt",
@@ -218,7 +218,7 @@ test("summary requests to LiteLLM carry the session's request context as compact
   const headers = fixture.requests[1]?.headers ?? {};
   expect(headers["x-litellm-session-id"]).toBe("session-1");
   expect(headers["x-litellm-tags"]).toBe(
-    "axon_workflow:pr-review,repo:tata1mg/app,pi_mode:tui,call_kind:compaction",
+    "axon_workflow:pr-review,repo:tata1mg/app,pi_mode:tui,launch_host:paseo,call_kind:compaction",
   );
   expect(headers["langfuse_trace_id"]).toBe("0123456789abcdef0123456789abcdef");
   expect(headers["langfuse_trace_name"]).toBe("axon-prompt");
@@ -226,6 +226,7 @@ test("summary requests to LiteLLM carry the session's request context as compact
     repo: "tata1mg/app",
     branch: "main",
     commit: "a1b2c3d",
+    launch_host: "paseo",
     call_kind: "compaction",
   });
 

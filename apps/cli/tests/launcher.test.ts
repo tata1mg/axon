@@ -95,6 +95,7 @@ console.log(JSON.stringify({
       "OTEL_EXPORTER_OTLP_ENDPOINT",
       "OTEL_EXPORTER_OTLP_HEADERS",
       "PI_ORG_OTEL_ENABLED",
+      "OSC7577_TOKEN",
     ].includes(name)),
   ),
   cwd: process.cwd(),
@@ -300,6 +301,7 @@ describe("launcher dispatch", () => {
       OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel.example",
       OTEL_EXPORTER_OTLP_HEADERS: "authorization=secret",
       PI_ORG_OTEL_ENABLED: "true",
+      OSC7577_TOKEN: "terminal-resume-token",
     });
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(subprocess.stdout).json(),
@@ -356,7 +358,17 @@ describe("launcher dispatch", () => {
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "pi-org-telemetry.mjs"),
       "--extension",
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "custom-agents.ts"),
+      "--extension",
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "custom-workflows.ts"),
+      "--extension",
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "custom-run.mjs"),
+      "--extension",
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "subagent-provider.ts"),
+      "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "model-recommender.ts"),
+      "--extension",
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "session-naming.ts"),
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "session-backup.mjs"),
       "--extension",
@@ -365,6 +377,8 @@ describe("launcher dispatch", () => {
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "compaction.ts"),
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "request-context.mjs"),
+      "--extension",
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "t3-codemode-exposure.ts"),
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "terminal-permissions.mjs"),
       "--skill",
@@ -398,8 +412,8 @@ describe("launcher dispatch", () => {
     expect(initialStderr).toBe("");
     expect(initialStatus).toBe(0);
 
-    // Every project shares the release channel's Pi package lock.
-    const lockPath = resolveAxonPaths(environment).piPackageLock;
+    // Required packages use the managed global lock, just like the launcher.
+    const { piPackageLock: lockPath } = resolveAxonPaths(environment);
     await mkdir(lockPath);
     const owner = {
       createdAt: Date.now(),
