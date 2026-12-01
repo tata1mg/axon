@@ -1,0 +1,26 @@
+apps/cli/src/harnesses/pi/settings-defaults.ts
+  s_e0d948fd75c9f7::t_9e98383512203e 59-63,65-71
+  s_e0d948fd75c9f7::t_96bcd6d331ce95 64
+apps/cli/src/harnesses/pi/resources/extensions/custom-agents.ts
+  s_e0d948fd75c9f7::t_afe2c97cfb6b5b 16,488-492,495,507-509
+apps/cli/tests/pi-settings-defaults.test.ts
+  s_e0d948fd75c9f7::t_8816d150516642 72,143-144,211,233,261
+apps/cli/tests/pi-client-config.test.ts
+  s_e0d948fd75c9f7::t_682e8de38139b8 297,381-386
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "78b286a3deae22cd5c8395f4f4bbbeb821ad8c19",
+  "prompts": {},
+  "sessions": {
+    "s_e0d948fd75c9f7": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "512096",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
