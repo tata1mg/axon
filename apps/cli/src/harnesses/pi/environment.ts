@@ -14,8 +14,6 @@ const PI_PROCESS_OVERRIDES = Object.freeze({
   PI_AXON_CLI_VERSION: BUILD_INFO.version,
   // Only a live managed relay can supply a diagnostic destination.
   PI_AXON_RELAY_LOG_FILE: undefined,
-  // Set again per launch from the backend and the user's exported values, for TUI launches only.
-  ...TUI_DEFAULT_MODEL_REMOVALS,
   // Backup storage is parent-owned; discard obsolete inherited locations too.
   PI_AXON_BACKUP_SERVICE_ORIGIN: undefined,
   PI_AXON_BACKUP_HOME: undefined,

@@ -474,7 +474,6 @@ export function startAuthenticatedRequestRelay(
   paths: AxonPaths,
   options: {
     readonly allowPiConfigRefresh?: boolean;
-    readonly piHub?: PiHub;
     readonly allowTelemetry?: boolean;
     readonly allowAxonSafehouseConfiguration?: boolean;
     /** Required for /safehouse saves: validates against the invocation's compiled policy. */

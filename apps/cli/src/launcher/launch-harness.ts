@@ -1,12 +1,15 @@
 import { homedir } from "node:os";
+import { confirm, note } from "@clack/prompts";
 import { validateAxonSafehouseResumeSession } from "../axon-safehouse/configuration-relay.ts";
 import { canonicalPath, isBlockedProjectDirectory } from "../axon-safehouse/filesystem.ts";
 import { authorizeAxonSafehouseBootstrap, axonSafehouseFailure } from "../axon-safehouse/policy.ts";
 import { createAxonSafehouseRpcTransport } from "../axon-safehouse/rpc-configuration.ts";
 import { withAxonSafehouseSession } from "../axon-safehouse/session.ts";
+import { prepareSafehouseWithPermissionRetry } from "../axon-safehouse/startup-permissions.ts";
 import { measureSafehouseAuthorization } from "../axon-safehouse/telemetry.ts";
 import { piRestartArguments } from "../harnesses/pi/restart.ts";
 import {
+  classifyPiInvocation,
   isPiOffline,
   isPiRpcMode,
   piOptionTokens,
@@ -216,8 +219,27 @@ async function launchAxonSafehouseHarness(
         packageAdministration,
       },
     );
+  const canPromptForRetry =
+    classifyPiInvocation(userArguments) === "interactive" && process.stderr.isTTY === true;
   try {
-    specification = await wrap(originalSpecification);
+    specification = await prepareSafehouseWithPermissionRetry(
+      () => wrap(originalSpecification),
+      canPromptForRetry
+        ? async (error) => {
+            const output = process.stderr;
+            note([error.message, error.remediation].join("\n"), "Axon Safehouse", { output });
+            const retry = await confirm({
+              message: "Retry Safehouse setup now?",
+              initialValue: false,
+              output,
+            });
+            if (retry !== true) return false;
+            // The user may have spent time restoring access; do not retry with a changed policy.
+            await axonSafehouseContext.axonSafehouse.configurationPolicy();
+            return true;
+          }
+        : undefined,
+    );
   } catch (error) {
     specification.dispose?.();
     if (error instanceof LauncherError) throw error;

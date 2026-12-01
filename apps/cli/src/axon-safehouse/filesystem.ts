@@ -9,6 +9,7 @@ import { projectConfigurationKey, resolveProjectDirectory } from "../product/pro
 import { atomicJson, readJson } from "../sessions/files.ts";
 import { blockedHostsSchema } from "./network.ts";
 import { type AxonSafehousePolicy, axonSafehouseFailure } from "./policy.ts";
+import { AxonSafehouseProtectedPathPermissionError } from "./startup-permissions.ts";
 
 const PROTECTED_HOME_PATHS = [
   ".deputydev",
@@ -205,7 +206,21 @@ export async function protectedFilesystemPaths(
       paths.sharedAuthDirectory,
       ...PROTECTED_HOME_PATHS.map((path) => join(homedir(), path)),
       ...backendPaths,
-    ].map((path) => canonicalPath(path)),
+    ].map(async (path) => {
+      try {
+        return await canonicalPath(path);
+      } catch (error) {
+        // Do not substitute an unresolved path: the denial must cover its symlink target too.
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          (error.code === "EACCES" || error.code === "EPERM")
+        ) {
+          throw new AxonSafehouseProtectedPathPermissionError(path, error);
+        }
+        throw error;
+      }
+    }),
   );
 }
 

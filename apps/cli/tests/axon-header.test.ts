@@ -63,6 +63,7 @@ function setup(mode: ExtensionContext["mode"] = "tui", cwd?: string) {
   const emitTerminal = (data: unknown) => listeners.get("axon:terminal-status")?.(data);
   const setHeader = mock((_factory: Parameters<ExtensionContext["ui"]["setHeader"]>[0]) => {});
   const setStatus = mock((_key: string, _text: string | undefined) => {});
+  const registerCommand = mock((_name: string) => {});
   axonExtension({
     events: {
       on(channel: string, handler: (data: unknown) => void) {
@@ -76,7 +77,7 @@ function setup(mode: ExtensionContext["mode"] = "tui", cwd?: string) {
     },
     registerProvider() {},
     registerEntryRenderer() {},
-    registerCommand() {},
+    registerCommand,
   } as unknown as ExtensionAPI);
   handlers.get("session_start")?.({}, {
     mode,
@@ -84,8 +85,16 @@ function setup(mode: ExtensionContext["mode"] = "tui", cwd?: string) {
     hasUI: mode === "tui" || mode === "rpc",
     ui: { setHeader, setStatus },
   } as unknown as ExtensionContext);
-  return { handlers, setHeader, setStatus, emitBackup, emitTerminal };
+  return { handlers, setHeader, setStatus, emitBackup, emitTerminal, registerCommand };
 }
+
+test("registers /axon-hub and /safehouse exactly once", () => {
+  const { registerCommand } = setup();
+  const commands = registerCommand.mock.calls.map(([name]) => name);
+  for (const name of ["axon-hub", "safehouse"]) {
+    expect(commands.filter((command) => command === name)).toHaveLength(1);
+  }
+});
 
 const plainTheme = (fg: (color: string, text: string) => string = (_color, text) => text): Theme =>
   ({ fg, bold: (text: string) => text }) as unknown as Theme;
