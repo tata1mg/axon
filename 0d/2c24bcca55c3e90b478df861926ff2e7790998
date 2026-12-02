@@ -1,0 +1,24 @@
+apps/cli/README.md
+  h_dc688f708c4675 103-104
+apps/cli/src/axon-safehouse/filesystem.ts
+  h_dc688f708c4675 12,209-223
+apps/cli/src/axon-safehouse/startup-permissions.ts
+  h_dc688f708c4675 1-32
+apps/cli/src/launcher/launch-harness.ts
+  h_dc688f708c4675 2,8,12,222-223,225-242
+apps/cli/tests/axon-header.test.ts
+  h_dc688f708c4675 66,80,88,91-98
+apps/cli/tests/axon-safehouse-startup-permissions.test.ts
+  h_dc688f708c4675 1-84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0d2c24bcca55c3e90b478df861926ff2e7790998",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+apps/cli/src/axon-safehouse/launch.ts
+  s_24d2678f8d09e3::t_98dcbc75d99ae0 476-482,644-654,668
+apps/cli/src/axon-safehouse/operations.ts
+  s_24d2678f8d09e3::t_dbcea38421e995 6
+  s_24d2678f8d09e3::t_da5db441f4762e 2,113-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a2dfe32b85edf0e2a327142bb304c93ee84382ab",
+  "prompts": {},
+  "sessions": {
+    "s_24d2678f8d09e3": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "512162",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
