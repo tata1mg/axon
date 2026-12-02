@@ -83,7 +83,6 @@ import {
   semconvProviderName,
 } from "./attributes.ts";
 import { textMessages, toolArgumentsContent, toolResultContent } from "./content.ts";
-import type { SpanIds } from "./trace-context.ts";
 import {
   classifyLlmError,
   errorSnippet,
@@ -94,6 +93,7 @@ import {
 import { recordProductEvent } from "./product.ts";
 import { sanitizeError, type ToolOutputSummary } from "./sanitization.ts";
 import type { TelemetryRuntime } from "./telemetry-types.ts";
+import type { SpanIds } from "./trace-context.ts";
 
 interface SpanSlot {
   readonly span: Span;

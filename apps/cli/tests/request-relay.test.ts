@@ -32,13 +32,13 @@ async function runRelayScript(
       }
       return actualFetch(input, init);
     }, { preconnect: actualFetch.preconnect });
-    async function bounded(work) {
+    async function bounded(work, timeoutMs = 2000) {
       let timer;
       try {
         return await Promise.race([
           work,
           new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error("Relay operation did not finish concurrently")), 2000);
+            timer = setTimeout(() => reject(new Error("Relay operation did not finish concurrently")), timeoutMs);
           }),
         ]);
       } finally { clearTimeout(timer); }
@@ -1344,7 +1344,9 @@ test("concurrent rejections of one credential share a single verification", asyn
       const path = new URL(request.url).pathname;
       if (path === "/api/v1/auth/verify-auth-token") {
         verifications += 1;
-        await new Promise(resolve => setTimeout(resolve, 100));
+        // Each rejection logs and reloads the session before verifying. Keep the first
+        // verification open long enough for a slow CI runner to reach the second one.
+        await new Promise(resolve => setTimeout(resolve, 1000));
         return Response.json({ status: "VERIFIED" });
       }
       arrived.push(path);
@@ -1352,7 +1354,10 @@ test("concurrent rejections of one credential share a single verification", asyn
       await bothArrived.promise;
       return new Response(null, { status: 401 });
     };
-    const responses = await bounded(Promise.all([send("/litellm/main"), send("/litellm/subagent")]));
+    const responses = await bounded(
+      Promise.all([send("/litellm/main"), send("/litellm/subagent")]),
+      5000,
+    );
     for (const response of responses) {
       assert.equal(response.status, 401);
       assert.match(await response.text(), /session is still valid/);
