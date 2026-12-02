@@ -17,6 +17,7 @@ type Model = NonNullable<ExtensionContext["model"]>;
 const environmentKeys = [
   "ENABLED",
   "MODEL",
+  "THINKING_LEVEL",
   "THRESHOLD_TOKENS",
   "MAX_OUTPUT_TOKENS",
   "TIMEOUT_MS",
@@ -50,6 +51,7 @@ function setup(policy: unknown, failure?: "auth" | "missing" | "empty" | "timeou
   } as Model;
   const requests: {
     model: Model;
+    reasoning?: string;
     maxTokens?: number;
     signal: AbortSignal;
     headers?: Record<string, string>;
@@ -165,6 +167,9 @@ function setup(policy: unknown, failure?: "auth" | "missing" | "empty" | "timeou
       requestContextExtension({ ...host, exec });
     },
     compactions: () => compactions,
+    setSessionThinkingLevel: (level: string | undefined) => {
+      Object.assign(ctx, { thinkingLevel: level });
+    },
     setIdle: (value: boolean) => {
       idle = value;
     },
@@ -181,6 +186,39 @@ function setup(policy: unknown, failure?: "auth" | "missing" | "empty" | "timeou
       }),
   };
 }
+
+test("a managed thinking level replaces the session level for the summary request", async () => {
+  const fixture = setup({ thinkingLevel: "low" });
+  Object.assign(fixture.model, { reasoning: true });
+  fixture.setSessionThinkingLevel("xhigh");
+  const result = (await fixture.compact("threshold")) as { compaction?: { summary: string } };
+  expect(result.compaction?.summary).toContain("safe summary");
+  expect(fixture.requests.map((request) => request.reasoning)).toEqual(["low"]);
+});
+
+test("a managed off level sends no reasoning even when the session reasons", async () => {
+  const fixture = setup({ thinkingLevel: "off" });
+  Object.assign(fixture.model, { reasoning: true });
+  fixture.setSessionThinkingLevel("high");
+  await fixture.compact("manual");
+  expect(fixture.requests).toHaveLength(1);
+  expect(fixture.requests[0]?.reasoning).toBeUndefined();
+});
+
+test("without a managed thinking level the summary keeps the session level", async () => {
+  const fixture = setup({ model: "litellm/team/summary" });
+  Object.assign(fixture.model, { reasoning: true });
+  fixture.setSessionThinkingLevel("medium");
+  await fixture.compact("manual");
+  expect(fixture.requests.map((request) => request.reasoning)).toEqual(["medium"]);
+});
+
+test("an invalid local thinking level cancels compaction instead of falling back", async () => {
+  const fixture = setup({ model: "litellm/team/summary" });
+  process.env["PI_COMPACTION_THINKING_LEVEL"] = "turbo";
+  expect(await fixture.compact("manual")).toEqual({ cancel: true });
+  expect(fixture.requests).toHaveLength(0);
+});
 
 test("managed model/output/timeout environment is consumed by the pinned Pi compaction implementation", async () => {
   const fixture = setup({

@@ -18,6 +18,14 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.2.1",
+    markdown: `## 1.2.1
+
+### Changed
+- Your organization can set the reasoning level for compaction summaries with \`COMPACTION.THINKING_LEVEL\`, or locally with \`PI_COMPACTION_THINKING_LEVEL\`. Without it, summaries use the session's thinking level.
+- When a link or service can't be read because no tool covers it (for example Confluence or Jira), Axon names the missing integration and suggests installing its MCP server from Axon Hub.`,
+  },
+  {
     version: "1.2.0",
     markdown: `## 1.2.0
 

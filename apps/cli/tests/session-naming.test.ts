@@ -75,7 +75,11 @@ function setup(options: { flag?: string | undefined; replies?: Reply[]; branch?:
   const replies = [...(options.replies ?? [])];
   const find = mock(() => (options.replies ? MODEL : undefined));
   const streamSimple = mock(
-    (_model: unknown, request: { messages: Array<{ content: string }> }) => ({
+    (
+      _model: unknown,
+      request: { messages: Array<{ content: string }> },
+      _options?: { headers?: Record<string, string> },
+    ) => ({
       result: async () => replies.shift() ?? failed,
       request,
     }),
@@ -219,6 +223,9 @@ describe("first prompt", () => {
     expect(fake.find).toHaveBeenCalledWith("litellm", "anthropic/claude-haiku-5-5");
     expect(fake.streamSimple.mock.calls[0]?.[1].messages[0]?.content).toBe(
       "User request:\nFix the login bug",
+    ); // LiteLLM's Langfuse generation is named instead of an opaque per-request default.
+    expect(fake.streamSimple.mock.calls[0]?.[2]?.headers?.["langfuse_generation_name"]).toBe(
+      "session-title",
     );
   });
 

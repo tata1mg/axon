@@ -444,6 +444,28 @@ describe("Pi telemetry environment", () => {
     });
   });
 
+  test("content capture and Langfuse linking follow the backend, never the inherited environment", () => {
+    const managed = { home: "/tmp/managed" };
+    const inherited = { PI_ORG_OTEL_CAPTURE_CONTENT: "true", PI_AXON_LANGFUSE_LINK: "true" };
+    expect(
+      createTelemetryOverrides(
+        {},
+        { ...policy, captureContent: true, langfuse: true },
+        false,
+        managed,
+      ),
+    ).toMatchObject({ PI_ORG_OTEL_CAPTURE_CONTENT: "true", PI_AXON_LANGFUSE_LINK: "true" });
+    for (const overrides of [
+      createTelemetryOverrides(inherited, policy, false, managed),
+      createTelemetryOverrides(inherited, { ...policy, enabled: false }, false, managed),
+      createTelemetryOverrides(inherited),
+      createTelemetryOverrides(inherited, policy, true),
+    ]) {
+      expect(overrides).toHaveProperty("PI_ORG_OTEL_CAPTURE_CONTENT", undefined);
+      expect(overrides).toHaveProperty("PI_AXON_LANGFUSE_LINK", undefined);
+    }
+  });
+
   test("missing/unavailable policy preserves env fallback", () => {
     const environment = {
       OTEL_EXPORTER_OTLP_ENDPOINT: "https://old.test",

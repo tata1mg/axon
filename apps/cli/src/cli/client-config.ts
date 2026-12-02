@@ -20,6 +20,10 @@ const telemetrySchema = z
     batchScheduleDelayMs: z.number().int().min(100).max(60_000).default(1_000),
     maxExportBatchSize: z.number().int().min(1).max(4_096).default(256),
     maxQueueSize: z.number().int().min(64).max(16_384).default(2_048),
+    // Attach prompt, answer and tool content to spans; the backend decides where it goes.
+    captureContent: z.boolean().optional(),
+    // The backend forwards agent and tool spans to Langfuse, so LiteLLM's generations link to them.
+    langfuse: z.boolean().optional(),
   })
   .refine(
     (telemetry) => telemetry.maxExportBatchSize <= telemetry.maxQueueSize,
@@ -102,6 +106,8 @@ const piSchema = z
     (pi) => (pi.defaultProvider === undefined) === (pi.defaultModel === undefined),
     "defaultProvider and defaultModel must be set together",
   );
+// Pi's thinking levels.
+const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const positiveInteger = z.number().int().min(1).max(2_147_483_647);
 const countdown = z.number().int().min(1).max(300_000);
 const compactionSchema = z.object({
@@ -119,6 +125,9 @@ const compactionSchema = z.object({
       );
     }, "Expected a trimmed provider/model-id without control characters"),
   ),
+  // Reasoning for the summary request; absent keeps the session's current thinking level.
+  // Unlike tuiDefaultModel, an unknown level rejects the section: the backend validates the same list.
+  thinkingLevel: optionalOverride(z.enum(PI_THINKING_LEVELS)),
   thresholdTokens: optionalOverride(positiveInteger),
   maxOutputTokens: optionalOverride(positiveInteger),
   timeoutMs: optionalOverride(positiveInteger),
@@ -143,8 +152,6 @@ const litellmFeaturesSchema = z.object({
   skills: z.boolean(),
   budget: z.boolean(),
 });
-// Pi's thinking levels. An unknown level (a newer Pi's) is dropped; the model still applies.
-const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const modelReferenceText = z
   .string()
   .min(1)
@@ -154,6 +161,7 @@ const modelReferenceText = z
     "Expected trimmed text without control characters",
   );
 // The model a new TUI session starts with while the user has no saved Pi default model.
+// An unknown thinking level (a newer Pi's) is dropped; the model still applies.
 const tuiDefaultModelSchema = z.object({
   provider: modelReferenceText,
   model: modelReferenceText,

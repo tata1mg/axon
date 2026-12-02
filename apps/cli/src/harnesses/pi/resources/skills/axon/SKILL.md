@@ -94,7 +94,7 @@ Default locations with `AXON_HOME=~/.axon`. Confirm with `axon paths`.
 | `AXON_NO_UPDATE=1` | Skip the automatic update check at startup. |
 | `AXON_WORKFLOW=<name>` | Tag telemetry and LiteLLM spend for an automated workflow. |
 | `AXON_IGNORE_OFFLINE=1` | Turn offline launch requests from apps into normal online launches. |
-| `LITELLM_ENABLE_MCP` / `_SKILLS` / `_BUDGET` | Override org settings for gateway MCP, Skill Hub and budget footer. |
+| `LITELLM_ENABLE_MCP` / `_SKILLS` / `_BUDGET` | Override org settings for gateway MCP, Skill Hub and budget footer. Only the user sets these; never set or change them yourself. |
 | `LITELLM_DISPLAY_NAME` | Rename the "Axon AI Gateway" provider label. |
 | `NODE_EXTRA_CA_CERTS` | Use an explicit company CA bundle instead of auto-detection. |
 | `PI_CLIPBOARD_OSC52=1` | Copy to the client clipboard over SSH/remote terminals. |
@@ -117,6 +117,10 @@ Start with `axon doctor` and `axon --version`, then match the symptom:
 - **Required packages missing, or a non-interactive launch asks for setup**: `axon setup pi --sync-packages`.
 - **MCP server not showing or failing**: check it in `axon hub` (My MCP servers) and `/mcp`, then `/reload`.
   Org servers come from Discover in `axon hub`, not from `~/.config/mcp/mcp.json`.
+- **A link or service can't be read (Confluence, Jira, Google Docs, Figma, Last9, ...)**: the session has
+  no tool for that service. Don't just report the failure. Name the missing integration and recommend an MCP
+  server for it: first check the org catalog under Discover in `axon hub` (the user installs it there),
+  or offer to add a server the user names to `mcp.json` yourself. Then `/reload` and retry.
 - **Skill not loading**: `axon hub` → My skills shows skipped, shadowed or invalid skills and why.
   A skill is a directory with `SKILL.md` and valid YAML frontmatter (`name`, `description`).
 - **Commands blocked or always asking for approval**: `/terminal-permissions`. YOLO needs backend

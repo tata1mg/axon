@@ -147,6 +147,8 @@ describe("Axon prompt context", () => {
         expect(guidance).toContain("skills in skills/");
         expect(guidance).toContain("extensions in extensions/");
         expect(guidance).toContain("Project-local configuration still uses .pi/");
+        expect(guidance).toContain("name the missing integration");
+        expect(guidance).toContain("Axon Hub (/axon-hub, Discover)");
         expect(options).toEqual({
           ...original,
           sections: { ...original.sections, axon: guidance },

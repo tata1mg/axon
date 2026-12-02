@@ -5,6 +5,7 @@ import type { TelemetryConfig } from "../../cli/client-config.ts";
 import type { EnvironmentOverrides } from "../../launcher/environment.ts";
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../../product/endpoints.ts";
 import { createTelemetryBatchEnvironment } from "../../telemetry/batching.ts";
+import { LANGFUSE_LINK_ENV } from "./telemetry/src/trace-context.ts";
 
 export function isTelemetryDisabled(environment: NodeJS.ProcessEnv): boolean {
   const value = (Reflect.get(environment, "PI_ORG_OTEL_ENABLED") as string | undefined)
@@ -22,6 +23,8 @@ export interface ManagedTelemetryOptions {
 const CLEAR_MANAGED = {
   PI_ORG_OTEL_MANAGED_ENDPOINT: undefined,
   PI_ORG_OTEL_MANAGED_HOME: undefined,
+  PI_ORG_OTEL_CAPTURE_CONTENT: undefined,
+  [LANGFUSE_LINK_ENV]: undefined,
 };
 
 export function createTelemetryOverrides(
@@ -55,6 +58,8 @@ export function createTelemetryOverrides(
     OTEL_TRACES_SAMPLER: "parentbased_traceidratio",
     OTEL_TRACES_SAMPLER_ARG: String(telemetry.traceSampleRatio),
     OTEL_METRIC_EXPORT_INTERVAL: String(telemetry.metricExportIntervalMs),
+    PI_ORG_OTEL_CAPTURE_CONTENT: telemetry.captureContent === true ? "true" : undefined,
+    [LANGFUSE_LINK_ENV]: telemetry.langfuse === true ? "true" : undefined,
     ...createTelemetryBatchEnvironment(telemetry),
   };
   const transportFields = [

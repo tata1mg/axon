@@ -1,6 +1,7 @@
 """Validated CLI defaults and telemetry for our authenticated config endpoint."""
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Annotated, Literal, TypeVar
 from urllib.parse import urlsplit
@@ -23,6 +24,11 @@ class CliTelemetryConfig(BaseModel):
     batch_schedule_delay_ms: int = Field(default=1000, alias="batchScheduleDelayMs", ge=100, le=60000, strict=True)
     max_export_batch_size: int = Field(default=256, alias="maxExportBatchSize", ge=1, le=4096, strict=True)
     max_queue_size: int = Field(default=2048, alias="maxQueueSize", ge=64, le=16384, strict=True)
+    # Tells the CLI to attach prompt/tool content attributes to agent and tool spans.
+    capture_content: bool = Field(default=False, alias="captureContent", strict=True)
+    # Derived from PROXY.LANGFUSE, never set under TELEMETRY: the CLI links LiteLLM's Langfuse
+    # generations to the agent/tool spans the proxy translates.
+    langfuse: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def validate_batch_capacity(self) -> "CliTelemetryConfig":
@@ -203,6 +209,8 @@ class CliCompactionConfig(BaseModel):
 
     enabled: bool | None = Field(default=None, strict=True)
     model: str | None = Field(default=None, strict=True, max_length=256)
+    # Reasoning for the summary request; unset keeps the session's current thinking level.
+    thinking_level: CliThinkingLevel | None = Field(default=None, alias="thinkingLevel")
     threshold_tokens: PositiveInteger | None = Field(default=None, alias="thresholdTokens")
     max_output_tokens: PositiveInteger | None = Field(default=None, alias="maxOutputTokens")
     timeout_ms: PositiveInteger | None = Field(default=None, alias="timeoutMs")
@@ -281,6 +289,7 @@ def parse_cli_compaction(raw: dict[str, object]) -> CliCompactionConfig | None:
         {
             "ENABLED": "enabled",
             "MODEL": "model",
+            "THINKING_LEVEL": "thinkingLevel",
             "THRESHOLD_TOKENS": "thresholdTokens",
             "MAX_OUTPUT_TOKENS": "maxOutputTokens",
             "TIMEOUT_MS": "timeoutMs",
@@ -317,6 +326,20 @@ def parse_cli_litellm_client(raw: dict[str, object]) -> CliLiteLLMClientConfig |
 
 
 @dataclass(frozen=True, slots=True)
+class LangfuseSettings:
+    """Server-side Langfuse OTLP destination for translated agent/tool spans."""
+
+    base_url: str
+    public_key: str
+    secret_key: str = field(repr=False)
+    environment: str | None = None
+    max_queue_spans: int = 10000
+    max_batch_spans: int = 500
+    flush_interval_ms: int = 1000
+    request_timeout_seconds: int = 10
+
+
+@dataclass(frozen=True, slots=True)
 class OtelProxySettings:
     upstream_url: str
     headers: dict[str, str] = field(repr=False)
@@ -326,6 +349,9 @@ class OtelProxySettings:
     max_decoded_body_bytes: int = 4194304
     max_concurrent_requests: int = 20
     rate_limit_per_minute: int = 120
+    # False strips prompt/tool content attributes from the collector copy.
+    forward_content: bool = False
+    langfuse: LangfuseSettings | None = None
 
 
 def collector_url(value: object) -> str:
@@ -404,6 +430,89 @@ def _proxy_limits(proxy: dict[str, object]) -> dict[str, int]:
     return integers
 
 
+_LANGFUSE_KEYS = {
+    "ENABLED",
+    "BASE_URL",
+    "PUBLIC_KEY",
+    "SECRET_KEY",
+    "ENVIRONMENT",
+    "MAX_QUEUE_SPANS",
+    "MAX_BATCH_SPANS",
+    "FLUSH_INTERVAL_MS",
+    "REQUEST_TIMEOUT_SECONDS",
+}
+_LANGFUSE_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+# Langfuse reserves environments starting with "langfuse".
+_LANGFUSE_ENVIRONMENT = re.compile(r"(?!langfuse)[a-z0-9_-]{1,40}")
+
+
+def langfuse_url(value: object) -> str:
+    """HTTPS Langfuse base URL (optional path prefix); plain HTTP only for loopback development."""
+    if not isinstance(value, str):
+        raise ValueError("Invalid Langfuse URL")
+    parsed = urlsplit(value)
+    if (
+        not parsed.hostname
+        or (parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in _LANGFUSE_LOOPBACK))
+        or parsed.port == 0
+        or parsed.username is not None
+        or parsed.password is not None
+        or "?" in value
+        or "#" in value
+        or "\\" in value
+        or any(ord(char) < 33 or ord(char) > 126 for char in value)
+    ):
+        raise ValueError("Invalid Langfuse URL")
+    return value.rstrip("/")
+
+
+def _langfuse_key(value: object) -> str:
+    if not isinstance(value, str) or not value or len(value) > 1024 or any(ord(c) < 33 or ord(c) > 126 for c in value):
+        raise ValueError("Langfuse keys must be non-empty printable ASCII strings")
+    return value
+
+
+def _langfuse_limits(langfuse: dict[str, object]) -> dict[str, int]:
+    integers = {}
+    for name, default, minimum, maximum in [
+        ("MAX_QUEUE_SPANS", 10000, 100, 1_000_000),
+        ("MAX_BATCH_SPANS", 500, 1, 5000),
+        ("FLUSH_INTERVAL_MS", 1000, 100, 60000),
+        ("REQUEST_TIMEOUT_SECONDS", 10, 1, 60),
+    ]:
+        value = langfuse.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+            raise ValueError("Invalid Langfuse limit")
+        integers[name.lower()] = value
+    return integers
+
+
+def parse_langfuse(proxy: dict[str, object]) -> LangfuseSettings | None:
+    """PROXY.LANGFUSE; absent, null, or ENABLED false turns Langfuse fan-out off."""
+    langfuse = proxy.get("LANGFUSE")
+    if langfuse is None:
+        return None
+    if not isinstance(langfuse, dict) or set(langfuse) - _LANGFUSE_KEYS:
+        raise ValueError("PROXY.LANGFUSE must contain only supported settings")
+    enabled = langfuse.get("ENABLED", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("PROXY.LANGFUSE.ENABLED must be a boolean")
+    if not enabled:
+        return None
+    environment = langfuse.get("ENVIRONMENT")
+    if environment is not None and (
+        not isinstance(environment, str) or not _LANGFUSE_ENVIRONMENT.fullmatch(environment)
+    ):
+        raise ValueError("Invalid Langfuse environment")
+    return LangfuseSettings(
+        base_url=langfuse_url(langfuse.get("BASE_URL")),
+        public_key=_langfuse_key(langfuse.get("PUBLIC_KEY")),
+        secret_key=_langfuse_key(langfuse.get("SECRET_KEY")),
+        environment=environment,
+        **_langfuse_limits(langfuse),
+    )
+
+
 def parse_otel_proxy(raw: dict[str, object]) -> OtelProxySettings | None:
     section = raw.get("CLI_CLIENT_CONFIG")
     if section is None:
@@ -417,9 +526,14 @@ def parse_otel_proxy(raw: dict[str, object]) -> OtelProxySettings | None:
         raise ValueError("PROXY must be an object with boolean ENABLED")
     if not proxy.get("ENABLED", False):
         return None
+    forward_content = proxy.get("FORWARD_CONTENT", False)
+    if not isinstance(forward_content, bool):
+        raise ValueError("PROXY.FORWARD_CONTENT must be a boolean")
     return OtelProxySettings(
         upstream_url=_approved_upstream(section, proxy),
         headers=_proxy_headers(proxy),
+        forward_content=forward_content,
+        langfuse=parse_langfuse(proxy),
         **_proxy_limits(proxy),
     )
 
@@ -445,10 +559,17 @@ def parse_cli_telemetry(raw: dict[str, object]) -> CliTelemetryConfig | None:
         "BATCH_SCHEDULE_DELAY_MS": "batchScheduleDelayMs",
         "MAX_EXPORT_BATCH_SIZE": "maxExportBatchSize",
         "MAX_QUEUE_SIZE": "maxQueueSize",
+        "CAPTURE_CONTENT": "captureContent",
     }
     if set(telemetry) - set(fields):
         raise ValueError("Unknown telemetry setting")
-    config = CliTelemetryConfig.model_validate({fields[key]: value for key, value in telemetry.items()})
-    if config.enabled and parse_otel_proxy(raw) is None:
+    proxy = parse_otel_proxy(raw)
+    config = CliTelemetryConfig.model_validate(
+        {
+            **{fields[key]: value for key, value in telemetry.items()},
+            "langfuse": proxy is not None and proxy.langfuse is not None,
+        }
+    )
+    if config.enabled and proxy is None:
         raise ValueError("Managed telemetry requires an enabled proxy")
     return config

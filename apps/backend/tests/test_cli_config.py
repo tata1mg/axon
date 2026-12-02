@@ -36,6 +36,8 @@ POLICY = {
     "batchScheduleDelayMs": 30000,
     "maxExportBatchSize": 1024,
     "maxQueueSize": 8192,
+    "captureContent": True,
+    "langfuse": False,
 }
 
 
@@ -233,6 +235,7 @@ def settings_raw() -> dict:
                 "BATCH_SCHEDULE_DELAY_MS": 30000,
                 "MAX_EXPORT_BATCH_SIZE": 1024,
                 "MAX_QUEUE_SIZE": 8192,
+                "CAPTURE_CONTENT": True,
             },
         },
     }
@@ -330,7 +333,10 @@ def test_template_has_explicit_disabled_telemetry_defaults() -> None:
         "BATCH_SCHEDULE_DELAY_MS": 1000,
         "MAX_EXPORT_BATCH_SIZE": 256,
         "MAX_QUEUE_SIZE": 2048,
+        "CAPTURE_CONTENT": False,
     }
+    assert raw["CLI_CLIENT_CONFIG"]["PROXY"]["FORWARD_CONTENT"] is False
+    assert raw["CLI_CLIENT_CONFIG"]["PROXY"]["LANGFUSE"]["ENABLED"] is False
     telemetry = parse_cli_telemetry(raw)
     assert telemetry is not None
     assert telemetry.enabled is False

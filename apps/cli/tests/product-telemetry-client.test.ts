@@ -12,6 +12,7 @@ import {
   initializeProductTelemetry,
 } from "../src/telemetry/client.ts";
 import { emitProductEvent, takeProductEvents } from "../src/telemetry/product-events.ts";
+import { requestBody } from "./fixtures/otlp-body.ts";
 
 const policy = {
   enabled: true,
@@ -47,7 +48,7 @@ test.each(
           path: new URL(request.url).pathname,
           auth: request.headers.get("authorization"),
           contentType: request.headers.get("content-type"),
-          body: Buffer.from(await request.arrayBuffer()),
+          body: await requestBody(request),
         });
         return new Response(null, {
           status: 200,
@@ -178,7 +179,7 @@ test("a short-lived CLI process exports product metrics, traces and logs before 
       assert.equal(request.headers.get("authorization"), "Bearer exit-test-session");
       const path = new URL(request.url).pathname;
       const bodies = received.get(path) ?? [];
-      bodies.push(Buffer.from(await request.arrayBuffer()));
+      bodies.push(await requestBody(request));
       received.set(path, bodies);
       return new Response(null, { headers: { "content-type": "application/x-protobuf" } });
     },
@@ -242,7 +243,7 @@ test("launcher honors managed delay and full-batch export despite conflicting lo
       assert.equal(request.headers.get("authorization"), "Bearer batching-session");
       received.push({
         path: new URL(request.url).pathname,
-        body: Buffer.from(await request.arrayBuffer()),
+        body: await requestBody(request),
       });
       return new Response(null, { headers: { "content-type": "application/x-protobuf" } });
     },

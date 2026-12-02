@@ -1,5 +1,7 @@
 import { isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 
 import {
   createOtlpNetworkExportDelegate,
@@ -28,6 +30,9 @@ import { resolveAxonPaths } from "../../../../../product/paths.ts";
 import { parseServiceOrigin } from "../../../../../product/service-origin.ts";
 
 const MAX_RESPONSE_BYTES = 65536;
+/** Smaller batches gain nothing from compression; captured content compresses several-fold. */
+const GZIP_MINIMUM_BYTES = 1024;
+const gzipAsync = promisify(gzip);
 const RETRYABLE = new Set([429, 502, 503, 504]);
 
 async function boundedBody(response: Response, signal: AbortSignal): Promise<Uint8Array> {
@@ -111,6 +116,9 @@ export class ManagedOtlpTransport implements IExporterTransport {
     signal: AbortSignal,
   ): Promise<ExportResponse> {
     try {
+      // Compressed once for every attempt; the backend accepts gzip and bounds what it inflates.
+      const compressed = data.byteLength >= GZIP_MINIMUM_BYTES;
+      const body = compressed ? await gzipAsync(data) : Buffer.from(data);
       for (let attempt = 0; attempt < 3; attempt++) {
         signal.throwIfAborted();
         const session = await loadEncryptedSession(this.paths);
@@ -119,8 +127,12 @@ export class ManagedOtlpTransport implements IExporterTransport {
         if (session === this.rejectedSession) throw new Error("Rejected managed session");
         const response = await fetch(this.url, {
           method: "POST",
-          headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/x-protobuf" },
-          body: Buffer.from(data),
+          headers: {
+            Authorization: `Bearer ${session}`,
+            "Content-Type": "application/x-protobuf",
+            ...(compressed ? { "Content-Encoding": "gzip" } : {}),
+          },
+          body,
           redirect: "error",
           cache: "no-store",
           signal,

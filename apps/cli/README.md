@@ -466,6 +466,7 @@ existing extension/provider defaults. Removing a field restores that fallback on
 | --- | --- |
 | `COMPACTION.ENABLED` | `PI_COMPACTION_ENABLED` |
 | `COMPACTION.MODEL` | `PI_COMPACTION_MODEL` |
+| `COMPACTION.THINKING_LEVEL` | `PI_COMPACTION_THINKING_LEVEL` |
 | `COMPACTION.THRESHOLD_TOKENS` | `PI_COMPACTION_THRESHOLD_TOKENS` |
 | `COMPACTION.MAX_OUTPUT_TOKENS` | `PI_COMPACTION_MAX_OUTPUT_TOKENS` |
 | `COMPACTION.TIMEOUT_MS` | `PI_COMPACTION_TIMEOUT_MS` |
@@ -491,7 +492,10 @@ silently switching summary models. Pi 1.4 summaries use the model's output limit
 `compaction.reserveTokens` controls only when native compaction starts. An explicit
 `COMPACTION.MAX_OUTPUT_TOKENS` / `PI_COMPACTION_MAX_OUTPUT_TOKENS` cap is clamped to the
 selected summary model's known positive output limit. Positive limits are not a guarantee of
-a sensible combination.
+a sensible combination. `COMPACTION.THINKING_LEVEL` / `PI_COMPACTION_THINKING_LEVEL`
+(`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) sets the summary request's reasoning;
+without it, summaries use the session's current thinking level. Pi sends reasoning only to
+reasoning models and moves the level to one the summary model supports.
 Automatic session naming titles a session from its first prompt, in the background, so the title
 appears within seconds instead of after the first run finishes. It uses
 `litellm/anthropic/claude-haiku-5-5` unless `SESSION_NAMING.MODEL` names another model, and makes

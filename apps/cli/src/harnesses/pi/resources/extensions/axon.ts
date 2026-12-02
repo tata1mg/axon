@@ -528,7 +528,11 @@ export default function axonExtension(pi: ExtensionAPI): void {
       "You are running through Axon Pi, not Pi directly. " +
       "Use PI_CODING_AGENT_DIR (normally ~/.axon/pi), not ~/.pi/agent, for user-level configuration: " +
       "MCP servers in mcp.json, skills in skills/, and extensions in extensions/. " +
-      "Project-local configuration still uses .pi/.";
+      "Project-local configuration still uses .pi/. " +
+      "If a task needs a service you have no tool for (for example a Confluence, Jira, Google Docs or Figma link " +
+      "that cannot be fetched), do not stop at reporting the failure: name the missing integration, recommend " +
+      "installing its MCP server from the org catalog in Axon Hub (/axon-hub, Discover), or offer to add one to " +
+      "mcp.json yourself, then /reload and retry.";
   });
 
   let backupState: BackupHeaderState | undefined;

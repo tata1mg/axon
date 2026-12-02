@@ -9,6 +9,7 @@ import {
 } from "../../../../telemetry/product-events.ts";
 import { semconvProviderName } from "./attributes.ts";
 import { resolveConfig as defaultResolveConfig, type OrgTelemetryConfig } from "./config.ts";
+import { messageText } from "./content.ts";
 import {
   readPiVersion as defaultReadPiVersion,
   describeEnvironment,
@@ -35,6 +36,15 @@ import {
   summarizeToolOutput,
 } from "./sanitization.ts";
 import type { TelemetryRuntime } from "./telemetry-types.ts";
+import {
+  configuredAgentName,
+  formatTraceparent,
+  LANGFUSE_LINK_ENV,
+  parseTraceparent,
+  TRACE_CONTEXT_CHANNEL,
+  TRACEPARENT_ENV,
+  type TraceContextAccessor,
+} from "./trace-context.ts";
 import {
   AgentTelemetryTracker,
   type AssistantDetails,
@@ -289,6 +299,22 @@ export function createPiOrgTelemetry(
   return function piOrgTelemetry(pi: ExtensionAPI): void {
     let runtime: TelemetryRuntime | undefined;
     let tracker: AgentTelemetryTracker | undefined;
+    let captureContent = false;
+    // Read once, before this process's own tools overwrite it for their children.
+    const inheritedTraceparent = process.env[TRACEPARENT_ENV];
+    const parentSpan = parseTraceparent(inheritedTraceparent);
+    const traceContext: TraceContextAccessor = {
+      agent: (options) => (options?.reserve ? tracker?.reserveAgent() : tracker?.currentAgent()),
+      toolSpanId: (toolCallId) => tracker?.toolSpanId(toolCallId),
+      compaction: () => tracker?.compactionSpan(),
+    };
+    /** Points processes started from now on at the running tool, or back at the inherited parent. */
+    const syncTraceparent = (): void => {
+      const context = tracker?.propagationContext();
+      if (context) process.env[TRACEPARENT_ENV] = formatTraceparent(context);
+      else if (inheritedTraceparent === undefined) delete process.env[TRACEPARENT_ENV];
+      else process.env[TRACEPARENT_ENV] = inheritedTraceparent;
+    };
     const pendingProducts: ProductEvent[] = [];
     const extensionStartedAt = Date.now();
     let recordedLaunch = false;
@@ -403,9 +429,13 @@ export function createPiOrgTelemetry(
     pi.on(
       "session_start",
       guard("session_start", async (event, ctx) => {
+        // Synchronously, before any await: listeners are registered by now, and requests made
+        // while the runtime starts simply get no ids.
+        pi.events?.emit(TRACE_CONTEXT_CHANNEL, traceContext);
         const previous = runtime;
         tracker?.endSession("replaced");
         tracker = undefined;
+        syncTraceparent();
         runtime = undefined;
         activeRun = false;
         pendingRequest = undefined;
@@ -425,7 +455,15 @@ export function createPiOrgTelemetry(
             deps.readPiVersion(),
           ]);
           runtime = deps.createRuntime(config, identity, describeEnvironment(piVersion), { quiet });
-          tracker = new AgentTelemetryTracker(runtime);
+          captureContent = config.captureContent;
+          const agentName = configuredAgentName(process.env, parentSpan !== undefined);
+          tracker = new AgentTelemetryTracker(runtime, Date.now, {
+            captureContent,
+            ...(parentSpan ? { parentSpan } : {}),
+            ...(agentName ? { agentName } : {}),
+            // Request context links LiteLLM's generations to these spans under the same switch.
+            langfuseLinked: process.env[LANGFUSE_LINK_ENV] === "true",
+          });
           const sessionId = ctx.sessionManager.getSessionId();
           const sessionFile = ctx.sessionManager.getSessionFile();
           const inheritedSessionId = process.env.PI_SESSION_ID?.trim();
@@ -489,6 +527,7 @@ export function createPiOrgTelemetry(
         activeRun = false;
         pendingRequest = undefined;
         tracker = undefined;
+        syncTraceparent();
         const currentRuntime = runtime;
         runtime = undefined;
         await currentRuntime?.shutdown();
@@ -516,11 +555,23 @@ export function createPiOrgTelemetry(
       "before_agent_start",
       guard("before_agent_start", (event) => {
         if (event.messageType === "user") {
-          tracker?.startInteraction(event.prompt.length, event.images?.length ?? 0);
+          tracker?.startInteraction(
+            event.prompt.length,
+            event.images?.length ?? 0,
+            captureContent ? event.prompt : undefined,
+          );
         } else {
-          // Custom-message runs have no user prompt or image-count attributes.
-          tracker?.startInteraction();
+          // Custom-message runs have no user prompt or image-count attributes; with content
+          // capture, the message an extension sent is the prompt.
+          tracker?.startInteraction(
+            undefined,
+            undefined,
+            captureContent
+              ? messageText((event as { message?: { content?: unknown } }).message?.content)
+              : undefined,
+          );
         }
+        syncTraceparent();
       }),
     );
 
@@ -546,7 +597,10 @@ export function createPiOrgTelemetry(
 
     pi.on(
       "agent_settled",
-      guard("agent_settled", () => tracker?.endInteraction("settled")),
+      guard("agent_settled", () => {
+        tracker?.endInteraction("settled");
+        syncTraceparent();
+      }),
     );
 
     pi.on(
@@ -647,6 +701,11 @@ export function createPiOrgTelemetry(
       guard("message_end", (event) => {
         const message = asRecord(event.message);
         if (message?.role === "assistant") {
+          if (captureContent)
+            tracker?.noteAssistantText(
+              messageText(message.content),
+              stringValue(message, "stopReason"),
+            );
           tracker?.endLlm(summarizeAssistant(message, cwd));
           requestPhase = false;
           pendingRequest = undefined;
@@ -668,8 +727,11 @@ export function createPiOrgTelemetry(
           {
             ...toolProvenance(event.toolName),
             ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
+            ...(captureContent ? { arguments: event.args } : {}),
           },
         );
+        // Pi emits this before it runs the tool, so a subagent the tool spawns sees the variable.
+        syncTraceparent();
       }),
     );
 
@@ -691,7 +753,16 @@ export function createPiOrgTelemetry(
             errorSnippet(text, ctx.cwd, { fromEnd }),
           );
         }
-        tracker.endTool(event.toolCallId, failed, error, output, undefined, aborted);
+        tracker.endTool(
+          event.toolCallId,
+          failed,
+          error,
+          output,
+          undefined,
+          aborted,
+          captureContent ? event.result : undefined,
+        );
+        syncTraceparent();
       }),
     );
 
@@ -723,10 +794,12 @@ export function createPiOrgTelemetry(
       guard("session_compact", (event) => {
         if (tracker?.consumeHandledCompactionOutcome()) return;
         const usage = summarizeUsage(event.compactionEntry.usage);
+        const summary: unknown = event.compactionEntry.summary;
         tracker?.endCompaction({
           outcome: "ok",
           fromExtension: event.fromExtension,
           ...(usage ? { usage } : {}),
+          ...(typeof summary === "string" ? { summary } : {}),
         });
       }),
     );
