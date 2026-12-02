@@ -1,8 +1,9 @@
 import { realpath } from "node:fs/promises";
-import { dirname } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
+import { managedPiDirectory, resolveConfiguredPiVersion } from "../harnesses/pi/installation.ts";
 import type { AxonSafehouseSession, LaunchSpec } from "../launcher/contracts.ts";
 import type { AxonPaths } from "../product/paths.ts";
 import { createFilesystemAccessRequest } from "./access-requests.ts";
@@ -109,10 +110,14 @@ export function createAxonSafehouseOperations(
         } else {
           if (!node)
             throw axonSafehouseFailure("Node.js is required for Axon Safehouse file operations");
-          toolsModule ??= realpath(specification.executable).then(
-            (path) =>
-              pathToFileURL(Bun.resolveSync("@earendil-works/pi-coding-agent", dirname(path))).href,
-          );
+          // Compiled launchers cannot reliably resolve bare packages from Pi's bundle.
+          // Use the same managed SDK entry as restore/custom-run, never project dependencies.
+          toolsModule ??= realpath(
+            join(
+              managedPiDirectory(paths, resolveConfiguredPiVersion(specification.environment)),
+              "node_modules/@earendil-works/pi-coding-agent/dist/index.js",
+            ),
+          ).then((path) => pathToFileURL(path).href);
           executable = node;
           argumentsVector = ["--input-type=module", "--eval", FILE_TOOL_RUNNER, await toolsModule];
           stdin = JSON.stringify(operation);

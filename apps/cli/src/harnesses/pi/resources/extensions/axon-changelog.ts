@@ -32,6 +32,24 @@ export const AXON_RELEASES = [
 - Non-interactive sessions check for updates in the background every hour instead of once a day.`,
   },
   {
+    version: "1.2.0-beta.1",
+    markdown: `## 1.2.0-beta.1
+
+### New Features
+- Save and reuse personal subagents and multi-step workflows with \`/custom-agent\` and \`/custom-workflow\`. Run them from scripts with \`axon pi run agent <name>\` or \`axon pi run workflow <name>\`.
+- Axon can name sessions from the first prompt without replacing names you've set. Terminals that support OSC 7577 can resume an Axon session after a restart.
+- Axon and Pi write per-process diagnostic logs. Run \`axon paths\` to find the logs directory. Logs from stopped processes are cleaned up after seven days of inactivity.
+
+### Changed
+- Updated Pi to 1.7.0.
+- T3 Code MCP tools are exposed through codemode instead of being declared individually to the model.
+- Non-interactive sessions check for updates in the background once an hour instead of once a day.
+- LiteLLM request logs and Grafana now show which app launched the session.
+
+### Fixed
+- If Safehouse cannot inspect a protected path at startup, interactive launches show the affected path and offer one retry.`,
+  },
+  {
     version: "1.1.0",
     markdown: `## 1.1.0
 

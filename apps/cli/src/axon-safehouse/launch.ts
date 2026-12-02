@@ -473,11 +473,14 @@ export async function createAxonSafehouseLaunchSpec(
     // Every launch purpose can read/write the entire managed home, including
     // shared helpers, project Pi state, atomic-write siblings and runtime packages.
     const writableDirectories = [axonHome, temporary, ...SYSTEM_WRITE_PATHS, tmpdir()];
-    if (purpose === "session" && !catalogOnly) {
+    // pi-extensible-workflows keeps run journals and session leases in ~/.pi/workflows
+    // and offers no override, so sessions get exactly that directory, not the rest of ~/.pi.
+    const workflowStore =
+      purpose === "session" && !catalogOnly
+        ? await canonicalPath(join(home, ".pi", "workflows"))
+        : undefined;
+    if (workflowStore) {
       await privateDirectory(paths.piSessions);
-      // pi-extensible-workflows keeps run journals and session leases in ~/.pi/workflows
-      // and offers no override, so sessions get exactly that directory, not the rest of ~/.pi.
-      const workflowStore = join(home, ".pi", "workflows");
       await privateDirectory(workflowStore);
       writableDirectories.push(workflowStore);
     }
@@ -638,12 +641,20 @@ export async function createAxonSafehouseLaunchSpec(
       ? managedCodePaths.filter((path) => !writePaths.some((target) => isWithin(path, target)))
       : managedCodePaths;
     const metadataWriteDenials = purpose === "administration" ? metadata : readOnlyMetadata;
+    // Brokered project/grant writes go through the parent, but workflow leases and
+    // journals are session-owned. A parent grant such as ~/.pi must not revoke that
+    // narrow store grant. Explicit read-only paths, blocks and code protections still win.
+    const brokeredWriteFilters = brokeredSession
+      ? [project, ...policyWritePaths, ...preferences.writePaths, ...metadata].map((path) => {
+          const filter = `(subpath ${quoted(path)})`;
+          return workflowStore
+            ? `(require-all ${filter} (require-not (subpath ${quoted(workflowStore)})))`
+            : filter;
+        })
+      : [];
     const deniedWritePaths = [
       ...deniedReadPaths,
       ...preferences.readPaths,
-      ...(brokeredSession
-        ? [project, ...policyWritePaths, ...preferences.writePaths, ...metadata]
-        : []),
       ...(projectAccess && preferences.projectMode === "read-only" ? [project] : []),
       ...managedWriteDenials,
       ...metadataWriteDenials,
@@ -654,7 +665,7 @@ export async function createAxonSafehouseLaunchSpec(
       deniedReadPaths,
       deniedWritePaths,
       [],
-      provisioningPackageFilters,
+      [...brokeredWriteFilters, ...provisioningPackageFilters],
     );
     // Explicit package grants must not inherit session-only read-only exclusions.
     // Backend/user denies, managed code and the project's Git metadata still win.
