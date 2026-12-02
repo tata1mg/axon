@@ -1,0 +1,22 @@
+apps/cli/src/harnesses/pi/telemetry/src/tracker.ts
+  s_a8f3dd5c42630d::t_ba3b3fdc51f08c 96
+apps/cli/tests/request-relay.test.ts
+  s_a8f3dd5c42630d::t_b6dfbf52be264c 1347-1349,1357-1360
+  s_a8f3dd5c42630d::t_3afc3185490004 35,41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f00ff52b6a63604296279d1d5bc2389c60667977",
+  "prompts": {},
+  "sessions": {
+    "s_a8f3dd5c42630d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "920aa31a-cc40-4407-b25b-fb4736825bb8",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
