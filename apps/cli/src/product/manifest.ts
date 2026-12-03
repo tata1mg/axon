@@ -5,6 +5,9 @@ import axonAuthExtensionAsset from "../harnesses/pi/resources/extensions/axon-au
 import axonChangelogExtensionAsset from "../harnesses/pi/resources/extensions/axon-changelog.ts" with {
   type: "file",
 };
+import axonUpdateNoticeExtensionAsset from "../harnesses/pi/resources/extensions/axon-update-notice.ts" with {
+  type: "file",
+};
 import compactionExtensionAsset from "../harnesses/pi/resources/extensions/compaction.ts" with {
   type: "file",
 };
@@ -88,6 +91,12 @@ const AXON_CHANGELOG_RESOURCE = Object.freeze({
   destination: "pi/extensions/axon-changelog.ts",
 }) satisfies PiResourceManifestEntry;
 
+const AXON_UPDATE_NOTICE_RESOURCE = Object.freeze({
+  id: "axon-update-notice",
+  type: "extension",
+  destination: "pi/extensions/axon-update-notice.ts",
+}) satisfies PiResourceManifestEntry;
+
 const AXON_AUTH_RESOURCE = Object.freeze({
   id: "axon-auth",
   type: "extension",
@@ -158,7 +167,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "32",
+  revision: "33",
   pi: {
     packages: [
       {
@@ -192,6 +201,7 @@ export const AXON_MANIFEST = parseAxonManifest({
       TUI_DEFAULT_MODEL_RESOURCE,
       AXON_CORE_RESOURCE,
       AXON_CHANGELOG_RESOURCE,
+      AXON_UPDATE_NOTICE_RESOURCE,
       AXON_AUTH_RESOURCE,
       MODEL_RECOMMENDER_RESOURCE,
       SESSION_NAMING_RESOURCE,
@@ -232,6 +242,10 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
   Object.freeze({
     ...AXON_CHANGELOG_RESOURCE,
     sourcePath: axonChangelogExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...AXON_UPDATE_NOTICE_RESOURCE,
+    sourcePath: axonUpdateNoticeExtensionAsset as unknown as string,
   }),
   Object.freeze({
     ...AXON_AUTH_RESOURCE,

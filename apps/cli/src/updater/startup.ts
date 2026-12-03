@@ -6,6 +6,7 @@ import {
   type PiInvocationEnvironment,
 } from "../harnesses/pi/setup/packages/invocation.ts";
 import { FileLockTimeoutError } from "../launcher/file-lock.ts";
+import { isRunningManagedBinary } from "../launcher/managed-binary.ts";
 import { spawnHarness } from "../launcher/spawn-harness.ts";
 import { type AxonPaths, resolveAxonPaths } from "../product/paths.ts";
 import { type UpdateProgressView, updateProgressView, withUpdateProgress } from "./progress.ts";
@@ -122,6 +123,62 @@ export async function scheduleBackgroundUpdate(
     // An optional update must never affect the launch it piggybacks on.
     return false;
   }
+}
+
+/** Cheap: each tick reads update.json; the worker it may start checks at most hourly. */
+const SESSION_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+
+interface SessionUpdateCheckOptions extends BackgroundUpdateScheduleOptions {
+  readonly isManagedBinary?: (paths: AxonPaths) => Promise<boolean>;
+  readonly intervalMs?: number;
+}
+
+/**
+ * An interactive session can stay open for days after its startup check. While it runs, keep
+ * starting the same throttled background worker so a new release is installed for the session
+ * to announce (resources/extensions/axon-update-notice.ts). The worker runs the managed binary,
+ * which may already be newer than this launcher. Returns a function that stops the checks.
+ */
+export async function startSessionUpdateChecks(
+  argumentsVector: readonly string[],
+  options: SessionUpdateCheckOptions = {},
+): Promise<() => void> {
+  const environment = options.environment ?? process.env;
+  const invocation = options.invocation ?? currentPiInvocationEnvironment(environment);
+  const build = options.build ?? BUILD_INFO;
+  const paths = options.paths ?? resolveAxonPaths(environment);
+  try {
+    if (
+      !automaticUpdatesAllowed(build, environment) ||
+      invocation.ci ||
+      classifyPiInvocation(argumentsVector, invocation) !== "interactive" ||
+      isPiOffline(environment, argumentsVector) ||
+      // A package-manager copy must not start updating the managed installation.
+      !(await (options.isManagedBinary ?? isRunningManagedBinary)(paths))
+    ) {
+      return () => {};
+    }
+  } catch {
+    return () => {};
+  }
+
+  const spawn = options.spawn ?? spawnDetachedWorker;
+  let checking = false;
+  const timer = setInterval(async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      if (await backgroundCheckDue(paths)) {
+        spawn([paths.managedBinary, "__background-update"], environment);
+      }
+    } catch {
+      // An optional update must never affect the running session.
+    } finally {
+      checking = false;
+    }
+  }, options.intervalMs ?? SESSION_CHECK_INTERVAL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 function spawnDetachedWorker(command: readonly string[], environment: NodeJS.ProcessEnv): void {

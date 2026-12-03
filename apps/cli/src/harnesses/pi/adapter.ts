@@ -40,6 +40,7 @@ import { inspectPiPackages } from "./setup/packages/doctor.ts";
 import { createTelemetryOverrides } from "./telemetry-environment.ts";
 import { createTerminalPermissionsOverrides } from "./terminal-permissions-environment.ts";
 import { createTuiDefaultModelOverrides } from "./tui-default-model.ts";
+import { createUpdateNoticeOverrides } from "./update-notice-environment.ts";
 import { resolvePiVersion } from "./version.ts";
 import { createWebSearchOverrides } from "./web-search-environment.ts";
 
@@ -276,6 +277,9 @@ export function createPiAdapter(): HarnessAdapter {
             interactive: setup.invocationKind === "interactive",
             userArguments,
             program: await resumeProgram(context.paths),
+          }),
+          await createUpdateNoticeOverrides(context.paths, {
+            interactive: setup.invocationKind === "interactive",
           }),
         ),
         cwd: context.cwd,

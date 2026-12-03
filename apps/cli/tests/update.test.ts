@@ -15,7 +15,12 @@ import {
 } from "../src/product/release-targets.ts";
 import { type UpdateProgressView, withUpdateProgress } from "../src/updater/progress.ts";
 import { latestReleaseVersion, releaseHashes } from "../src/updater/release.ts";
-import { runStartupUpdate, scheduleBackgroundUpdate } from "../src/updater/startup.ts";
+import {
+  runStartupUpdate,
+  scheduleBackgroundUpdate,
+  startSessionUpdateChecks,
+} from "../src/updater/startup.ts";
+import { binaryIdentity } from "../src/updater/status.ts";
 import {
   automaticUpdatesAllowed,
   checkForUpdate,
@@ -413,6 +418,42 @@ describe("CLI manual and background updates", () => {
     );
   });
 
+  test("records the installed release and the binary it describes for running sessions", async () => {
+    const f = await fixture();
+    expect(await installUpdate(f.context)).toBe(version);
+    expect(await Bun.file(f.paths.updateStatus).json()).toEqual({
+      schemaVersion: 1,
+      installedVersion: version,
+      latestVersion: version,
+      binary: await binaryIdentity(f.paths.managedBinary),
+    });
+    expect((await stat(f.paths.updateStatus)).mode & 0o077).toBe(0);
+  });
+
+  test("records an up-to-date check, clearing an older available release", async () => {
+    const f = await fixture();
+    f.setVersion("0.1.0");
+    expect(await installUpdate(f.context)).toBeUndefined();
+    expect(await Bun.file(f.paths.updateStatus).json()).toMatchObject({
+      installedVersion: "0.1.0",
+      latestVersion: "0.1.0",
+      binary: await binaryIdentity(f.paths.managedBinary),
+    });
+  });
+
+  test("records a release it could not install as available, describing the unchanged binary", async () => {
+    const f = await fixture();
+    f.setHash("0".repeat(64));
+    await expect(installUpdate(f.context)).rejects.toMatchObject({
+      exitStatus: LAUNCHER_EXIT_STATUS.updateFailure,
+    });
+    expect(await Bun.file(f.paths.updateStatus).json()).toMatchObject({
+      installedVersion: "0.1.0",
+      latestVersion: version,
+      binary: await binaryIdentity(f.paths.managedBinary),
+    });
+  });
+
   test("updates below /axon without prefixing the redirected storage URL", async () => {
     const f = await fixture(version, "/axon");
     expect(await installUpdate(f.context)).toBe(version);
@@ -614,6 +655,61 @@ describe("background update scheduling", () => {
         },
       }),
     ).toBe(false);
+  });
+});
+
+describe("session update checks", () => {
+  const build: BuildInfo = { ...BUILD_INFO, kind: "binary", target };
+
+  async function watch(
+    args: readonly string[],
+    overrides: {
+      invocation?: typeof interactive;
+      environment?: NodeJS.ProcessEnv;
+      build?: BuildInfo;
+      managed?: boolean;
+      nextCheckAt?: number;
+    } = {},
+  ): Promise<{ spawned: (readonly string[])[]; paths: ReturnType<typeof resolveAxonPaths> }> {
+    const root = await mkdtemp(join(tmpdir(), "axon-session-checks-"));
+    roots.push(root);
+    const paths = resolveAxonPaths({}, root);
+    if (overrides.nextCheckAt !== undefined) {
+      await Bun.write(paths.updateState, JSON.stringify({ nextCheckAt: overrides.nextCheckAt }));
+    }
+    const spawned: (readonly string[])[] = [];
+    const stop = await startSessionUpdateChecks(args, {
+      build: overrides.build ?? build,
+      environment: overrides.environment ?? {},
+      invocation: overrides.invocation ?? interactive,
+      paths,
+      isManagedBinary: async () => overrides.managed ?? true,
+      spawn: (command) => spawned.push(command),
+      intervalMs: 5,
+    });
+    await Bun.sleep(40);
+    stop();
+    return { spawned, paths };
+  }
+
+  test("an open interactive session starts the managed binary's worker when a check is due", async () => {
+    const { spawned, paths } = await watch([]);
+    expect(spawned.length).toBeGreaterThan(0);
+    expect(spawned[0]).toEqual([paths.managedBinary, "__background-update"]);
+  });
+
+  test("respects the worker's check interval", async () => {
+    expect((await watch([], { nextCheckAt: Date.now() + 60_000 })).spawned).toEqual([]);
+  });
+
+  test("skips non-interactive, offline, opted-out, CI, source, and unmanaged launches", async () => {
+    const piped = { ci: false, stdinIsTty: false, stdoutIsTty: false };
+    expect((await watch(["--mode", "rpc"], { invocation: piped })).spawned).toEqual([]);
+    expect((await watch(["--offline"])).spawned).toEqual([]);
+    expect((await watch([], { environment: { AXON_NO_UPDATE: "1" } })).spawned).toEqual([]);
+    expect((await watch([], { invocation: { ...interactive, ci: true } })).spawned).toEqual([]);
+    expect((await watch([], { build: { ...build, kind: "dev" } })).spawned).toEqual([]);
+    expect((await watch([], { managed: false })).spawned).toEqual([]);
   });
 });
 

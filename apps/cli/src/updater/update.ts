@@ -17,6 +17,7 @@ import { isCiEnvironment } from "../harnesses/pi/setup/packages/invocation.ts";
 import { LauncherError } from "../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../launcher/exit-status.ts";
 import { FileLockTimeoutError, withFileLock } from "../launcher/file-lock.ts";
+import { sameFile } from "../launcher/managed-binary.ts";
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../product/endpoints.ts";
 import { type AxonPaths, resolveAxonPaths } from "../product/paths.ts";
 import {
@@ -31,6 +32,7 @@ import {
   latestReleaseVersion,
   type ReleaseClient,
 } from "./release.ts";
+import { recordUpdateStatus } from "./status.ts";
 
 const BACKGROUND_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const FAILED_CHECK_INTERVAL_MS = 60 * 60 * 1000;
@@ -215,10 +217,33 @@ async function performUpdate(context: UpdateContext): Promise<UpdateOutcome> {
   const target = supportedTarget(context);
   await assertManagedInstallation(context);
   const version = await checkForUpdate(context);
-  if (!version) return { version: undefined, installedHere: false };
+  if (!version) {
+    // Clears an older "available" status once this build has caught up.
+    await recordUpdateStatus(context.paths, context.build.version, context.build.version);
+    return { version: undefined, installedHere: false };
+  }
+  // The process that installed it recorded the status.
   if (await alreadyInstalled(context, version)) return { version, installedHere: false };
   context.onProgress?.({ stage: "download", version });
+  try {
+    await activateRelease(context, target, version);
+  } catch (error) {
+    // Sessions can still offer the release, for `axon update` to retry. Label the managed
+    // binary with this build's version only while it is still this build.
+    if (await sameFile(context.executable, context.paths.managedBinary)) {
+      await recordUpdateStatus(context.paths, context.build.version, version);
+    }
+    throw error;
+  }
+  await recordUpdateStatus(context.paths, version, version);
+  return { version, installedHere: true };
+}
 
+async function activateRelease(
+  context: UpdateContext,
+  target: ReleaseTarget,
+  version: string,
+): Promise<void> {
   // The staging directory lives on the same filesystem as the installed binary.
   const staging = await mkdtemp(join(context.paths.bin, ".axon-update-"));
   try {
@@ -239,7 +264,6 @@ async function performUpdate(context: UpdateContext): Promise<UpdateOutcome> {
       await rename(backup, context.paths.managedBinary);
       throw error;
     }
-    return { version, installedHere: true };
   } finally {
     await rm(staging, { recursive: true, force: true });
   }

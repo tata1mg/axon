@@ -21,6 +21,9 @@ export const AXON_RELEASES = [
     version: "1.2.1",
     markdown: `## 1.2.1
 
+### New Features
+- Open sessions show when an Axon update is ready, with a footer hint to restart.
+
 ### Changed
 - Your organization can set the reasoning level for compaction summaries with \`COMPACTION.THINKING_LEVEL\`, or locally with \`PI_COMPACTION_THINKING_LEVEL\`. Without it, summaries use the session's thinking level.
 - When a link or service can't be read because no tool covers it (for example Confluence or Jira), Axon names the missing integration and suggests installing its MCP server from Axon Hub.`,

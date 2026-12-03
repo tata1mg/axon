@@ -977,6 +977,7 @@ describe("package and resource locks", () => {
       "tui-default-model.ts",
       "axon.ts",
       "axon-changelog.ts",
+      "axon-update-notice.ts",
       "axon-auth.ts",
       "pi-org-telemetry.mjs",
       "model-recommender.ts",
