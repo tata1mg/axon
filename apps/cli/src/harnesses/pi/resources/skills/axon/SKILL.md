@@ -37,6 +37,7 @@ and session backups. Pi is the only harness. Treat this as the user's environmen
 | `axon setup pi --sync-packages` | Install or repair Pi, required packages and resources. |
 | `axon setup paseo` / `axon setup t3code` | Register Axon as a provider in Paseo / T3 Code. |
 | `axon update [--check]` | Check for or install the latest verified release. |
+| `axon update --channel beta\|stable` | Switch release channels; returning to stable may downgrade and asks first (`--yes` skips). Chats are kept. |
 | `axon uninstall [--remove-runtimes]` | Remove the managed binary; keeps sessions and settings. |
 | `axon --version`, `axon harnesses` | Version; supported harness IDs. |
 

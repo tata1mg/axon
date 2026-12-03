@@ -23,6 +23,7 @@ export const AXON_RELEASES = [
 
 ### New Features
 - Open sessions show when an Axon update is ready, with a footer hint to restart.
+- Try beta with \`axon update --channel beta\`; return with \`axon update --channel stable\`.
 
 ### Changed
 - Your organization can set the reasoning level for compaction summaries with \`COMPACTION.THINKING_LEVEL\`, or locally with \`PI_COMPACTION_THINKING_LEVEL\`. Without it, summaries use the session's thinking level.

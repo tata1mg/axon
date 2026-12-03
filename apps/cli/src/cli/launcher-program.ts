@@ -1,3 +1,4 @@
+import { confirm, isCancel } from "@clack/prompts";
 import { Command, CommanderError } from "commander";
 
 import { BUILD_INFO } from "../build-info.ts";
@@ -7,7 +8,13 @@ import { LauncherError } from "../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../launcher/exit-status.ts";
 import { PRODUCT_IDENTITY } from "../product/identity.ts";
 import { resolveAxonPaths } from "../product/paths.ts";
+import {
+  describeReleaseChannel,
+  isReleaseChannel,
+  releaseChannelForVersion,
+} from "../product/release-channel.ts";
 import { withUpdateProgress } from "../updater/progress.ts";
+import { ReleaseAccessError } from "../updater/release.ts";
 import { checkForUpdate, installUpdate, updateContext } from "../updater/update.ts";
 import { ensureAxonSession } from "./auth/preflight.ts";
 import {
@@ -148,16 +155,55 @@ function createLauncherProgram(): Command {
     .command("update")
     .description("download and install the latest verified macOS release")
     .option("--check", "report whether a newer release is available without installing")
-    .action(async (options: { check?: boolean }) => {
+    .option("--channel <channel>", "switch the update channel to stable or beta")
+    .option("--yes", "confirm returning to stable without prompting")
+    .action(async (options: { check?: boolean; channel?: string; yes?: boolean }) => {
+      if (options.channel !== undefined && !isReleaseChannel(options.channel)) {
+        throw new LauncherError(
+          "Update channel must be stable or beta",
+          LAUNCHER_EXIT_STATUS.usage,
+        );
+      }
+      const context = {
+        ...updateContext(),
+        ...(options.channel === undefined ? {} : { channel: options.channel }),
+      };
+      const channel = context.channel ?? describeReleaseChannel(context.paths.home);
+      // Leaving beta may downgrade Axon; installers and scripts must opt in with --yes.
+      if (
+        options.channel === "stable" &&
+        !options.check &&
+        !options.yes &&
+        (describeReleaseChannel(context.paths.home) !== "stable" ||
+          releaseChannelForVersion(context.build.version) === "beta")
+      ) {
+        if (!process.stdin.isTTY || !process.stdout.isTTY) {
+          throw new LauncherError(
+            "Returning to stable requires confirmation",
+            LAUNCHER_EXIT_STATUS.usage,
+            { remediation: "Run axon update --channel stable interactively, or add --yes." },
+          );
+        }
+        const accepted = await confirm({
+          message: "Return to stable? This may downgrade Axon. Your chats are kept.",
+        });
+        if (isCancel(accepted) || !accepted) return;
+      }
       if (options.check) {
         try {
           const available = await withUpdateProgress((onProgress) =>
-            checkForUpdate({ ...updateContext(), onProgress }),
+            checkForUpdate({ ...context, onProgress }),
           );
-          console.log(available ? `axon ${available} is available` : "axon is up to date");
+          console.log(
+            available
+              ? `axon ${available} is available (${channel})`
+              : `axon is up to date (${channel})`,
+          );
         } catch (error) {
           throw new LauncherError(
-            "could not check for axon updates",
+            error instanceof ReleaseAccessError
+              ? error.message
+              : "could not check for axon updates",
             LAUNCHER_EXIT_STATUS.updateFailure,
             {
               cause: error,
@@ -167,9 +213,12 @@ function createLauncherProgram(): Command {
         }
       } else {
         const installed = await withUpdateProgress((onProgress) =>
-          installUpdate({ ...updateContext(), onProgress }),
+          installUpdate({ ...context, onProgress }),
         );
         console.log(installed ? `Updated axon to ${installed}` : "axon is up to date");
+        console.log(
+          `Update channel: ${context.channel ?? describeReleaseChannel(context.paths.home)}`,
+        );
       }
     });
 
