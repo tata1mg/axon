@@ -1,22 +1,71 @@
 """Private, pooled HTTP client for axon-auth session and identity lookups."""
 
+import time
 from typing import Literal
 
 import httpx
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
 from app.core.config import AuthServiceSettings
+from app.observability.context import REQUEST_ID
 
 AUTH_SERVICE_CLIENT_STATE_KEY = "auth_service_client"
+AUTH_SERVICE_REASON_HEADER = "x-auth-reason"
+# Machine-readable failure reasons axon-auth may report. Anything else is "unknown".
+AUTH_SERVICE_REASONS = frozenset(
+    {
+        "authorization_missing",
+        "session_malformed",
+        "access_token_invalid",
+        "refresh_token_already_used",
+        "refresh_token_not_found",
+        "session_revoked_newer_login",
+        "session_expired",
+        "session_not_found",
+        "refresh_rejected",
+        "refresh_failed",
+        "email_missing",
+        "user_not_found",
+        "team_not_found",
+        "user_team_not_found",
+        "subscription_not_found",
+        "subscription_expired",
+        "supabase_rate_limited",
+        "supabase_unavailable",
+    }
+)
+# Failures detected by this backend rather than reported by axon-auth.
+BACKEND_AUTH_REASONS = frozenset(
+    {
+        "auth_service_timeout",
+        "auth_service_unreachable",
+        "auth_service_invalid_response",
+        "auth_service_error",
+        "auth_service_not_configured",
+        "credential_missing",
+        "identity_incomplete",
+    }
+)
+AUTH_REASONS = AUTH_SERVICE_REASONS | BACKEND_AUTH_REASONS | {"unknown"}
+
+
+def auth_service_reason(value: object) -> str:
+    """Pass through only known axon-auth codes; never echo arbitrary upstream text."""
+    return value if isinstance(value, str) and value in AUTH_SERVICE_REASONS else "unknown"
 
 
 class AuthServiceError(Exception):
-    """The auth service is unavailable or returned an invalid response."""
+    """The auth service is unavailable, rejected the session, or returned an invalid response."""
 
-    def __init__(self, message: str, status_code: int = 503) -> None:
+    def __init__(
+        self, message: str, status_code: int = 503, *, reason: str = "unknown", latency_ms: float | None = None
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        # Reasons reach logs and client headers, so they are always a known code.
+        self.reason = reason if reason in AUTH_REASONS else "unknown"
+        self.latency_ms = latency_ms
 
 
 class AuthData(BaseModel):
@@ -45,6 +94,8 @@ class AuthDataResponse(BaseModel):
 
 class AuthSessionVerification(BaseModel):
     status: Literal["VERIFIED", "NOT_VERIFIED", "EXPIRED"]
+    # Sanitized reason code, present only when the session is not VERIFIED.
+    reason: str | None = None
 
 
 class AuthSessionVerificationResult(AuthSessionVerification):
@@ -53,6 +104,12 @@ class AuthSessionVerificationResult(AuthSessionVerification):
     encrypted_session_data: str | None = Field(
         default=None, exclude=True, repr=False, min_length=1, max_length=1024 * 1024 - 1, pattern=r"^[!-~]+$"
     )
+    # Auth-service call latency for diagnostics; never read from the response body.
+    _latency_ms: float | None = PrivateAttr(default=None)
+
+    @property
+    def latency_ms(self) -> float | None:
+        return self._latency_ms
 
 
 class AuthServiceClient:
@@ -69,18 +126,61 @@ class AuthServiceClient:
             trust_env=False,
         )
 
-    async def get_session(self, session_id: str) -> dict[str, object]:
+    async def _send(
+        self, method: str, url: str, operation: str, *, headers: dict[str, str], params: dict[str, str] | None = None
+    ) -> tuple[httpx.Response, float]:
+        """Call axon-auth, mapping failures to a status and a sanitized reason with latency."""
+        request_id = REQUEST_ID.get()
+        if request_id is not None:
+            # Already validated/normalized by the observability middleware.
+            headers = {**headers, "X-Request-Id": request_id}
+        started = time.monotonic()
         try:
-            response = await self._client.get(
-                "get-session",
-                headers={"X-Unique-Session-Id": session_id},
+            response = await self._client.request(method, url, headers=headers, params=params)
+        except httpx.TimeoutException as exc:
+            raise AuthServiceError(
+                f"Auth service {operation} timed out", reason="auth_service_timeout", latency_ms=_elapsed(started)
+            ) from exc
+        except httpx.TransportError as exc:
+            raise AuthServiceError(
+                f"Auth service {operation} is unreachable",
+                reason="auth_service_unreachable",
+                latency_ms=_elapsed(started),
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise AuthServiceError(
+                f"Auth service {operation} returned an invalid response",
+                reason="auth_service_invalid_response",
+                latency_ms=_elapsed(started),
+            ) from exc
+        except RuntimeError as exc:
+            # httpx raises RuntimeError once the pooled client is closed (shutdown or reload).
+            raise AuthServiceError(
+                f"Auth service {operation} is unreachable",
+                reason="auth_service_unreachable",
+                latency_ms=_elapsed(started),
+            ) from exc
+        latency_ms = _elapsed(started)
+        if not response.is_success:
+            rejected = response.status_code in {401, 403}
+            raise AuthServiceError(
+                f"Auth service {operation} failed",
+                status_code=response.status_code if rejected else 503,
+                reason=_response_reason(response) or ("unknown" if rejected else "auth_service_error"),
+                latency_ms=latency_ms,
             )
-            response.raise_for_status()
+        return response, latency_ms
+
+    async def get_session(self, session_id: str) -> dict[str, object]:
+        response, latency_ms = await self._send(
+            "GET", "get-session", "session lookup", headers={"X-Unique-Session-Id": session_id}
+        )
+        try:
             payload = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise AuthServiceError("Auth service session lookup failed") from exc
+        except ValueError as exc:
+            raise _invalid_response("session lookup", latency_ms) from exc
         if not isinstance(payload, dict):
-            raise AuthServiceError("Auth service returned an invalid session")
+            raise _invalid_response("session lookup", latency_ms)
         return payload
 
     async def get_auth_data(
@@ -89,64 +189,66 @@ class AuthServiceClient:
         grace_params: dict[str, str],
     ) -> AuthDataResponse:
         """Validate a session and return auth data and response headers from axon-auth."""
+        response, latency_ms = await self._send(
+            "GET",
+            "v2/get-auth-data",
+            "identity lookup",
+            headers={"Authorization": authorization},
+            # In-session requests need identity and must preserve any rotated credentials.
+            params={**grace_params, "refresh_expired": "true"},
+        )
         try:
-            response = await self._client.get(
-                "v2/get-auth-data",
-                headers={"Authorization": authorization},
-                # In-session requests need identity and must preserve any rotated credentials.
-                params={**grace_params, "refresh_expired": "true"},
-            )
-            response.raise_for_status()
-            auth_data = AuthDataResponse.model_validate(response.json())
-        except httpx.HTTPStatusError as exc:
-            status_code = exc.response.status_code
-            if status_code not in {401, 403}:
-                status_code = 503
-            raise AuthServiceError("Authentication failed", status_code=status_code) from exc
-        except (httpx.HTTPError, ValueError, ValidationError) as exc:
-            raise AuthServiceError("Auth service identity lookup failed") from exc
-
-        return auth_data
+            return AuthDataResponse.model_validate(response.json())
+        except (ValueError, ValidationError) as exc:
+            raise _invalid_response("identity lookup", latency_ms) from exc
 
     async def verify_identity(self, authorization: str) -> dict[str, object]:
         """Obtain verified telemetry identity, preserving any refreshed session."""
+        response, latency_ms = await self._send(
+            "POST",
+            "verify-auth-token",
+            "identity verification",
+            headers={"Authorization": authorization},
+            params={"use_grace_period": "false", "enable_grace_period": "false"},
+        )
         try:
-            response = await self._client.post(
-                "verify-auth-token",
-                headers={"Authorization": authorization},
-                params={"use_grace_period": "false", "enable_grace_period": "false"},
-            )
-            response.raise_for_status()
             payload = response.json()
-        except httpx.HTTPStatusError as exc:
-            status_code = exc.response.status_code if exc.response.status_code in {401, 403} else 503
-            raise AuthServiceError("Identity verification failed", status_code=status_code) from exc
-        except (httpx.HTTPError, ValueError) as exc:
-            raise AuthServiceError("Auth service identity verification failed") from exc
+        except ValueError as exc:
+            raise _invalid_response("identity verification", latency_ms) from exc
 
         if not isinstance(payload, dict) or payload.get("status") not in ("VERIFIED", "EXPIRED", "NOT_VERIFIED"):
-            raise AuthServiceError("Auth service returned an invalid identity")
+            raise _invalid_response("identity verification", latency_ms)
         if payload["status"] == "NOT_VERIFIED":
-            raise AuthServiceError("Authentication failed", status_code=401)
+            raise AuthServiceError(
+                "Authentication failed",
+                status_code=401,
+                reason=_response_reason(response) or "unknown",
+                latency_ms=latency_ms,
+            )
         return payload
 
     async def verify_auth_token(
         self, authorization: str, *, refresh_expired: bool = False
     ) -> AuthSessionVerificationResult:
         """Verify a session, optionally refreshing expired access tokens for startup."""
+        response, latency_ms = await self._send(
+            "POST",
+            "v2/verify-auth-token",
+            "session verification",
+            headers={"Authorization": authorization},
+            params={"refresh_expired": str(refresh_expired).lower()},
+        )
         try:
-            response = await self._client.post(
-                "v2/verify-auth-token",
-                headers={"Authorization": authorization},
-                params={"refresh_expired": str(refresh_expired).lower()},
-            )
-            response.raise_for_status()
-            return AuthSessionVerificationResult.model_validate(response.json())
-        except httpx.HTTPStatusError as exc:
-            status_code = exc.response.status_code if exc.response.status_code in {401, 403} else 503
-            raise AuthServiceError("Session verification failed", status_code=status_code) from exc
-        except (httpx.HTTPError, ValueError, ValidationError) as exc:
-            raise AuthServiceError("Auth service session verification failed") from exc
+            payload = response.json()
+            if isinstance(payload, dict):
+                # Only the sanitized axon-auth reason code is surfaced, never a body "reason".
+                payload = {key: value for key, value in payload.items() if key != "reason"}
+            result = AuthSessionVerificationResult.model_validate(payload)
+        except (ValueError, ValidationError) as exc:
+            raise _invalid_response("session verification", latency_ms) from exc
+        result.reason = None if result.status == "VERIFIED" else _response_reason(response) or "unknown"
+        result._latency_ms = latency_ms
+        return result
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -158,3 +260,29 @@ def get_auth_service_client(request: Request) -> AuthServiceClient:
     if not isinstance(client, AuthServiceClient):
         raise RuntimeError("Auth service client is not initialized")
     return client
+
+
+def _elapsed(started: float) -> float:
+    return round((time.monotonic() - started) * 1000, 1)
+
+
+def _invalid_response(operation: str, latency_ms: float) -> AuthServiceError:
+    return AuthServiceError(
+        f"Auth service {operation} returned an invalid response",
+        reason="auth_service_invalid_response",
+        latency_ms=latency_ms,
+    )
+
+
+def _response_reason(response: httpx.Response) -> str | None:
+    """Return the sanitized axon-auth reason, or None when an older auth service sent none."""
+    value = response.headers.get(AUTH_SERVICE_REASON_HEADER)
+    if value is None:
+        try:
+            payload = response.json()
+        except ValueError:
+            return None
+        value = payload.get("reason_code") if isinstance(payload, dict) else None
+        if value is None:
+            return None
+    return auth_service_reason(value)

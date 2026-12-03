@@ -61,6 +61,9 @@ PROTECTED_RESPONSE_HEADERS = {
     b"set-cookie",
     b"x-api-key",
     b"x-auth-context",
+    # Only this backend's own auth failures may carry these.
+    b"x-axon-auth-reason",
+    b"x-axon-error-source",
     b"x-encrypted-session-data",
     b"x-litellm-api-key",
     b"x-request-id",

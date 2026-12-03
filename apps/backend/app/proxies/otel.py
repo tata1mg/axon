@@ -16,7 +16,7 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportM
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from starlette.requests import ClientDisconnect
 
-from app.authentication import authenticate_request
+from app.authentication import auth_failure_headers, authenticate_request
 from app.clients.auth_service import AuthServiceError, get_auth_service_client
 from app.core.cli_config import OTEL_PROXY_PATH, OtelProxySettings
 from app.core.config import get_settings
@@ -59,12 +59,14 @@ async def authenticated_attributes(request: Request) -> dict[str, str]:
         if verified.get("status") == "EXPIRED":
             refreshed = _identity_text(verified.get("encrypted_session_data"), 16384)
             if refreshed is None:
-                raise AuthServiceError("Identity verification returned no refreshed session")
+                raise AuthServiceError(
+                    "Identity verification returned no refreshed session", reason="auth_service_invalid_response"
+                )
             request.state.auth_response_headers["x-session-refresh-token"] = refreshed
             # The response middleware must preserve this newest auth-issued rotation.
             auth_data.session_refresh_token = refreshed
     if email is None or "@" not in email:
-        raise AuthServiceError("Auth service returned incomplete telemetry identity")
+        raise AuthServiceError("Auth service returned incomplete telemetry identity", reason="identity_incomplete")
     if auth_data.session_refresh_token and "x-session-refresh-token" not in request.state.auth_response_headers:
         request.state.auth_response_headers["x-session-refresh-token"] = auth_data.session_refresh_token
     attributes = {
@@ -322,7 +324,7 @@ def _session_refresh(request: Request) -> str | None:
 
 def _auth_error(request: Request, exc: AuthServiceError) -> HTTPException:
     detail = {401: "Authentication required", 403: "Access denied"}.get(exc.status_code, "Auth service is unavailable")
-    headers: dict[str, str] = {}
+    headers = auth_failure_headers(exc)
     # Only backend session rejection may suppress subsequent client exports.
     # Collector statuses/headers must never masquerade as this auth signal. auth_data
     # is set once the session itself was accepted: a later identity failure must not

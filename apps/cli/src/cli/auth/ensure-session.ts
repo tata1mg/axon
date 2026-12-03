@@ -3,7 +3,11 @@ import { LAUNCHER_EXIT_STATUS } from "../../launcher/exit-status.ts";
 import type { AxonPaths } from "../../product/paths.ts";
 import { runAuthLogin } from "../commands/auth.ts";
 import { InvalidSessionContentError, loadEncryptedSession } from "./session.ts";
-import { verifyEncryptedSession } from "./verification.ts";
+import {
+  type SessionVerificationResult,
+  verifyEncryptedSession,
+  verifyEncryptedSessionDetailed,
+} from "./verification.ts";
 
 export interface EnsureSessionOptions {
   readonly offline?: boolean;
@@ -20,6 +24,18 @@ export interface EnsureSessionOptions {
  * `"cancelled"` means the user dismissed interactive login.
  */
 export type SessionCheck = "verified" | "deferred" | "cancelled";
+
+/** Includes the server's validated reason and request ID so a forced logout can be traced. */
+export function rejectedSessionMessage(verification: SessionVerificationResult): string {
+  const details = [
+    ...(verification.reason === undefined ? [] : [`reason: ${verification.reason}`]),
+    ...(verification.requestId === undefined ? [] : [`request ${verification.requestId}`]),
+  ];
+  const suffix = details.length === 0 ? "" : ` (${details.join(", ")})`;
+  return verification.status === "EXPIRED"
+    ? `Your Axon session has expired${suffix}.`
+    : `Your Axon session is invalid${suffix}.`;
+}
 
 export async function ensureAuthenticatedSession(
   paths: AxonPaths,
@@ -51,11 +67,9 @@ export async function ensureAuthenticatedSession(
   }
 
   if (encryptedSession !== undefined) {
-    const status = await verifyEncryptedSession(encryptedSession, paths);
-    if (status === "VERIFIED") return "verified";
-    console.error(
-      status === "EXPIRED" ? "Your Axon session has expired." : "Your Axon session is invalid.",
-    );
+    const verification = await verifyEncryptedSessionDetailed(encryptedSession, paths);
+    if (verification.status === "VERIFIED") return "verified";
+    console.error(rejectedSessionMessage(verification));
   } else {
     console.error("Sign in to Axon to continue.");
   }
