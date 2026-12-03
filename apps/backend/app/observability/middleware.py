@@ -17,7 +17,7 @@ from starlette.requests import ClientDisconnect
 from starlette.routing import BaseRoute, Match, Mount
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.observability.context import REQUEST_ID, bind_exception_correlation, request_id
+from app.observability.context import REQUEST_ID, ROUTE_TEMPLATE, bind_exception_correlation, request_id
 from app.observability.exceptions import record_safe_exception
 from app.observability.privacy import HTTP_METHODS
 from app.observability.runtime import ServiceTelemetry
@@ -169,6 +169,7 @@ class BackendObservabilityMiddleware:
         path = self._route_template(scope)
         identifier = request_id(Headers(scope=scope).get("x-request-id"))
         token = REQUEST_ID.set(identifier)
+        route_token = ROUTE_TEMPLATE.set(path)
         # The LiteLLM proxy must reuse the exact normalized ID, including invalid
         # input replaced here. Never forward a caller's invalid raw value.
         scope["headers"] = [(k, v) for k, v in scope.get("headers", []) if k.lower() != b"x-request-id"]
@@ -227,4 +228,5 @@ class BackendObservabilityMiddleware:
                 finally:
                     observation.finish(span)
         finally:
+            ROUTE_TEMPLATE.reset(route_token)
             REQUEST_ID.reset(token)

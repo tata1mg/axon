@@ -1,21 +1,55 @@
 """Reusable Axon session guard for API routes and ASGI proxies."""
 
+import logging
+
 from fastapi import HTTPException, Request, Response
+from opentelemetry import trace
 from pydantic import ValidationError
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.clients.auth_service import AuthData, AuthenticatedUser, AuthServiceError, get_auth_service_client
+from app.observability.context import REQUEST_ID, ROUTE_TEMPLATE
+
+logger = logging.getLogger(__name__)
 
 # Auth-service headers must not replace the route's own representation or framing.
 _EXCLUDED_RESPONSE_HEADERS = {"cache-control", "connection", "content-length", "content-type", "transfer-encoding"}
+# Tell the CLI why auth failed, and that the failure is this backend's auth, not LiteLLM's.
+AUTH_REASON_HEADER = "x-axon-auth-reason"
+AUTH_ERROR_SOURCE_HEADER = "x-axon-error-source"
+
+
+def record_auth_failure(reason: str, status_code: int, latency_ms: float | None = None) -> None:
+    """Log one sanitized line per auth failure; never credentials, emails, or upstream bodies."""
+    rejected = status_code < 500
+    outcome = "reject" if rejected else "unavailable"
+    span = trace.get_current_span()
+    span.set_attribute("auth.reason", reason)
+    span.set_attribute("auth.outcome", outcome)
+    logger.log(
+        logging.WARNING if rejected else logging.ERROR,
+        "auth.%s reason=%s status=%d request_id=%s route=%s auth_latency_ms=%s",
+        outcome,
+        reason,
+        status_code,
+        REQUEST_ID.get() or "none",
+        ROUTE_TEMPLATE.get() or "none",
+        latency_ms if latency_ms is not None else "none",
+    )
+
+
+def auth_failure_headers(exc: AuthServiceError) -> dict[str, str]:
+    """Record an auth failure and return the headers for its error response."""
+    record_auth_failure(exc.reason, exc.status_code, exc.latency_ms)
+    return {"Cache-Control": "no-store", AUTH_REASON_HEADER: exc.reason, AUTH_ERROR_SOURCE_HEADER: "auth"}
 
 
 async def authenticate_request(request: Request, *, parse_body: bool = False) -> AuthData:
     """Validate the caller with axon-auth and attach auth data to the request."""
     credentials = request.headers.getlist("authorization")
     if len(credentials) != 1 or not credentials[0].strip():
-        raise AuthServiceError("Missing or ambiguous authorization", status_code=401)
+        raise AuthServiceError("Missing or ambiguous authorization", status_code=401, reason="credential_missing")
 
     grace_params = {
         name: "true" if request.query_params.get(name, "false").lower() == "true" else "false"
@@ -33,9 +67,10 @@ async def authenticate_request(request: Request, *, parse_body: bool = False) ->
                 grace_params[name] = "true" if payload.get(name) is True else "false"
 
     try:
-        auth_response = await get_auth_service_client(request).get_auth_data(credentials[0], grace_params)
+        client = get_auth_service_client(request)
     except RuntimeError as exc:
-        raise AuthServiceError("Auth service is unavailable") from exc
+        raise AuthServiceError("Auth service is unavailable", reason="auth_service_not_configured") from exc
+    auth_response = await client.get_auth_data(credentials[0], grace_params)
     request.state.auth_data = auth_response.auth_data
     request.state.auth_response_headers = auth_response.response_headers
     return auth_response.auth_data
@@ -46,9 +81,11 @@ def litellm_identity(auth_data: AuthData) -> AuthenticatedUser:
     try:
         identity = AuthenticatedUser.model_validate(auth_data.model_dump())
     except ValidationError as exc:
-        raise AuthServiceError("Auth service returned incomplete LiteLLM identity") from exc
+        raise AuthServiceError(
+            "Auth service returned incomplete LiteLLM identity", reason="identity_incomplete"
+        ) from exc
     if not identity.user_email.strip():
-        raise AuthServiceError("Auth service returned an invalid identity")
+        raise AuthServiceError("Auth service returned an invalid identity", reason="identity_incomplete")
     return identity
 
 
@@ -74,7 +111,9 @@ class AuthenticatedSessionMiddleware:
         try:
             credentials = request.headers.getlist("authorization")
             if len(credentials) != 1:
-                raise AuthServiceError("Missing or ambiguous authorization", status_code=401)
+                raise AuthServiceError(
+                    "Missing or ambiguous authorization", status_code=401, reason="credential_missing"
+                )
             scheme, separator, encrypted_session = credentials[0].partition(" ")
             if (
                 scheme.lower() != "bearer"
@@ -82,7 +121,9 @@ class AuthenticatedSessionMiddleware:
                 or not encrypted_session
                 or any(not 33 <= ord(character) <= 126 for character in encrypted_session)
             ):
-                raise AuthServiceError("Invalid encrypted session credential", status_code=401)
+                raise AuthServiceError(
+                    "Invalid encrypted session credential", status_code=401, reason="credential_missing"
+                )
 
             # Only axon-auth decrypts and validates the session. Never trust
             # identity or session headers supplied separately by the caller.
@@ -92,9 +133,7 @@ class AuthenticatedSessionMiddleware:
             detail = {401: "Authentication required", 403: "Access denied"}.get(
                 exc.status_code, "Auth service is unavailable"
             )
-            response = JSONResponse(
-                {"detail": detail}, status_code=exc.status_code, headers={"Cache-Control": "no-store"}
-            )
+            response = JSONResponse({"detail": detail}, status_code=exc.status_code, headers=auth_failure_headers(exc))
             await response(scope, receive, send)
             return
 
@@ -152,7 +191,7 @@ async def require_authenticated_user(request: Request, response: Response) -> Au
         raise HTTPException(
             status_code=exc.status_code,
             detail=detail,
-            headers={"Cache-Control": "no-store"},
+            headers=auth_failure_headers(exc),
         ) from exc
 
     for name, value in request.state.auth_response_headers.items():

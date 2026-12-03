@@ -5,6 +5,8 @@ from contextvars import ContextVar
 from uuid import uuid4
 
 REQUEST_ID: ContextVar[str | None] = ContextVar("axon_request_id", default=None)
+# Trusted route template of the current request, never a caller-controlled raw path.
+ROUTE_TEMPLATE: ContextVar[str | None] = ContextVar("axon_route_template", default=None)
 SAFE_IDENTIFIER = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 # Unhandled exceptions are logged by Starlette/uvicorn after the request context
 # has been reset. The middleware binds its IDs to the exception so those later

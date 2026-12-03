@@ -193,6 +193,8 @@ def test_auth_failure_never_forwards_or_leaks(monkeypatch: pytest.MonkeyPatch, c
         assert response.status_code == code
         assert response.headers.get("x-axon-otel-error") == ("session_rejected" if code == 401 else None)
         assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-axon-error-source"] == "auth"
+        assert response.headers["x-axon-auth-reason"] == "unknown"
         assert "credential" not in response.text
         assert not seen
 
@@ -294,6 +296,7 @@ def test_preserves_collector_status_retry_and_protobuf_response(
         assert result.status_code == expected
         assert "x-axon-otel-error" not in result.headers
         assert "location" not in result.headers
+        assert "x-axon-error-source" not in result.headers
         if status != 302:
             assert result.content == b"\x0a\x00"
             assert result.headers["retry-after"] == "2"

@@ -1,4 +1,5 @@
 import { BUILD_INFO } from "../build-info.ts";
+import { logDroppedRotation } from "../cli/auth/auth-log.ts";
 import { loadEncryptedSession, refreshEncryptedSession } from "../cli/auth/session.ts";
 import { fetchClientConfig, type TelemetryConfig } from "../cli/client-config.ts";
 import { isPiOffline } from "../harnesses/pi/setup/packages/invocation.ts";
@@ -49,15 +50,22 @@ export async function initializeProductTelemetry(
         if (!decision.offline) {
           let session = await loadEncryptedSession(paths);
           if (session) {
-            const result = await fetchClientConfig(session, options);
+            const result = await fetchClientConfig(session, {
+              ...options,
+              authLog: { paths, source: "telemetry_init" },
+            });
+            const usedSession = session;
             if (
               result.sessionRefreshToken &&
-              (await refreshEncryptedSession(
-                paths,
-                session,
-                result.sessionRefreshToken,
-                AbortSignal.timeout(700),
-              ))
+              (await refreshEncryptedSession(paths, usedSession, result.sessionRefreshToken, {
+                signal: AbortSignal.timeout(700),
+                source: "telemetry_init",
+              }).catch(async (error: unknown) => {
+                await logDroppedRotation(paths, "telemetry_init", usedSession, {
+                  outcome: "save_failed",
+                });
+                throw error;
+              }))
             )
               session = result.sessionRefreshToken;
             if ((await loadEncryptedSession(paths)) === session)

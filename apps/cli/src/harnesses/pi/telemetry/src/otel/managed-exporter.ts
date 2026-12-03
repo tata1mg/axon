@@ -24,6 +24,7 @@ import type { ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import type { ResourceMetrics } from "@opentelemetry/sdk-metrics";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 
+import { logDroppedRotation } from "../../../../../cli/auth/auth-log.ts";
 import { loadEncryptedSession, refreshEncryptedSession } from "../../../../../cli/auth/session.ts";
 import { SERVICE_ENDPOINTS } from "../../../../../product/endpoints.ts";
 import { resolveAxonPaths } from "../../../../../product/paths.ts";
@@ -143,9 +144,15 @@ export class ManagedOtlpTransport implements IExporterTransport {
           if (refreshed && refreshed.length <= 16384 && /^[\x21-\x7e]+$/.test(refreshed)) {
             // The backend already accepted this batch, and a retry reloads whichever
             // session is stored, so a failed save must not fail the export.
-            await refreshEncryptedSession(this.paths, session, refreshed, signal).catch(
-              () => false,
-            );
+            await refreshEncryptedSession(this.paths, session, refreshed, {
+              signal,
+              source: "otel_exporter",
+            }).catch(async () => {
+              await logDroppedRotation(this.paths, "otel_exporter", session, {
+                outcome: "save_failed",
+              });
+              return false;
+            });
           }
           if (response.status === 200) {
             return { status: "success", data: await boundedBody(response, signal) };

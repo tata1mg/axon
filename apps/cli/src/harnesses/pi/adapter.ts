@@ -1,4 +1,5 @@
 import { BUILD_INFO } from "../../build-info.ts";
+import { logDroppedRotation } from "../../cli/auth/auth-log.ts";
 import {
   type AuthenticatedRequestRelay,
   startAuthenticatedRequestRelay,
@@ -115,6 +116,7 @@ export function createPiAdapter(): HarnessAdapter {
         // All startup preferences share this one bounded fetch, regardless of local switches.
         if (encryptedSession && !setup.offline) {
           const result = await fetchClientConfig(encryptedSession, {
+            authLog: { paths: context.paths, source: "pi_startup" },
             // Startup precedes the TUI, so this is the one place stderr diagnostics are safe.
             onInvalidSection: (section) =>
               console.error(
@@ -125,13 +127,22 @@ export function createPiAdapter(): HarnessAdapter {
           // optional, so a failed local rotation must not prevent Pi launch.
           config = result.config;
           try {
+            const usedSession = encryptedSession;
             if (
               result.sessionRefreshToken &&
               (await refreshEncryptedSession(
                 context.paths,
-                encryptedSession,
+                usedSession,
                 result.sessionRefreshToken,
-              ))
+                {
+                  source: "pi_startup",
+                },
+              ).catch(async (error: unknown) => {
+                await logDroppedRotation(context.paths, "pi_startup", usedSession, {
+                  outcome: "save_failed",
+                });
+                throw error;
+              }))
             ) {
               encryptedSession = result.sessionRefreshToken;
             }

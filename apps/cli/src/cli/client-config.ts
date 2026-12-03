@@ -2,7 +2,9 @@ import { z } from "zod";
 import { BUILD_INFO } from "../build-info.ts";
 import { isSingleCommandPrefix } from "../harnesses/pi/terminal-permissions/command-parser.ts";
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../product/endpoints.ts";
+import type { AxonPaths } from "../product/paths.ts";
 import { emitProductEvent } from "../telemetry/product-events.ts";
+import { type AuthEventSource, logDroppedRotation } from "./auth/auth-log.ts";
 
 export const CLIENT_CONFIG_TIMEOUT_MS = 700;
 const MAX_CONFIG_BYTES = 16 * 1024;
@@ -264,6 +266,8 @@ export interface ClientConfigFetchOptions {
   readonly fetcher?: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
   readonly timeoutMs?: number;
   readonly onInvalidSection?: InvalidSectionHandler;
+  /** Records rotations this fetch discards in the local auth log. */
+  readonly authLog?: { readonly paths: AxonPaths; readonly source: AuthEventSource };
 }
 
 /** No cache, redirects, or body/header logging. Only successful responses may rotate auth. */
@@ -295,6 +299,13 @@ export async function fetchClientConfig(
         reason: response.status >= 500 ? "http_5xx" : "http_4xx",
         durationMs: Date.now() - startedAt,
       });
+      if (options.authLog && response.headers.has("x-session-refresh-token")) {
+        // Only successful responses may rotate auth; record that this one was discarded.
+        await logDroppedRotation(options.authLog.paths, options.authLog.source, encryptedSession, {
+          outcome: "http_error",
+          httpStatus: response.status,
+        });
+      }
       return {};
     }
     const refreshed = response.headers.get("x-session-refresh-token");
