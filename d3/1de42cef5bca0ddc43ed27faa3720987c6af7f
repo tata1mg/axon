@@ -1,0 +1,104 @@
+apps/backend/app/authentication.py
+  s_450f419055bce6::t_545480d85933c0 70,73
+  s_a14d4780c28237::t_bc6c4a9faeb512 3-4,6,12-14,18-45,52,72,84-86,88,114-116,124-126,136,194
+apps/backend/app/proxies/litellm_common.py
+  s_a14d4780c28237::t_e11d31d9a409bb 64-66
+apps/backend/tests/test_cli_session_verification.py
+  s_a14d4780c28237::t_e11d31d9a409bb 51-54
+apps/cli/src/cli/auth/auth-log.ts
+  s_450f419055bce6::t_ea52f6710aa54d 62-63
+  s_a14d4780c28237::t_7c151040a9eb7c 1-61,64-112
+  s_a14d4780c28237::t_fb6a56d92aede7 113-127
+apps/cli/src/cli/auth/verification.ts
+  s_a14d4780c28237::t_7c7ed7fb53dab0 7-11,13-14,20-33,38,40-48,50,52-54,82-83,90-99,107-110,117,119-123,140-142,194-198
+  s_450f419055bce6::t_ea52f6710aa54d 12,144-147
+  s_a14d4780c28237::t_e1fa5038f655d7 51
+  s_a14d4780c28237::t_1c2d1499354f12 118,124-127,135
+  s_a14d4780c28237::t_7fd53ee8afd893 169
+apps/cli/src/harnesses/pi/resources/extensions/session-backup.mjs
+  s_a14d4780c28237::t_20f4ba55be43e6 2,6,17-18,20,23-24,28-30,37,46,50,52-54,56,58-66
+apps/cli/src/sessions/api.ts
+  s_450f419055bce6::t_c7c9c1cac3a56b 3,57-64
+apps/cli/src/cli/auth/ensure-session.ts
+  s_a14d4780c28237::t_652718c31af909 6-10,28-39,70-72
+apps/cli/src/cli/auth/session.ts
+  s_a14d4780c28237::t_2502809eaa3db8 7,98-108,113-114,117,122-123,128,151-170,177,179,183-186,197-198,201,212-219,227,229-234
+apps/backend/app/proxies/otel.py
+  s_a14d4780c28237::t_0e03875fb53dc4 19,62-64,69,327
+apps/backend/tests/test_otel_proxy.py
+  s_a14d4780c28237::t_e11d31d9a409bb 196-197,299
+apps/backend/app/observability/middleware.py
+  s_a14d4780c28237::t_68888ceab3f25c 20,172,231
+apps/cli/src/harnesses/pi/resources/extensions/pi-org-telemetry.mjs
+  s_a14d4780c28237::t_20f4ba55be43e6 231,233,235,238-240,242,245,247,249,251-252,256,258,260-261,263-273
+apps/cli/src/hub/catalog-client.ts
+  s_a14d4780c28237::t_b76681477cb7bc 10,93-98,105-110
+apps/backend/app/observability/context.py
+  s_a14d4780c28237::t_68888ceab3f25c 8-9
+apps/cli/src/cli/auth/request-relay.ts
+  s_a14d4780c28237::t_5aca420e9b49cf 11,100-104,156,175,180,199-202,207,219,306,344-349,351-354,431,457-461,581
+  s_450f419055bce6::t_ea52f6710aa54d 340-343,350,355
+apps/backend/app/routers/browser_login.py
+  s_a14d4780c28237::t_0e03875fb53dc4 20,76,82-100,106,111-112,149-150
+  s_450f419055bce6::t_545480d85933c0 107-110
+apps/backend/tests/test_auth_failure_reasons.py
+  s_450f419055bce6::t_dc167bc0ed9e00 103-122,232,234-242,244,334,336-361,365-370,375-378,384-385,404-415
+  s_a14d4780c28237::t_49a8d20098603b 1-31,34-58,60-102,123-231,233,243,245-333,335,362-364,371-374,379-383,386-403,416-421,423-448
+  s_450f419055bce6::t_52c54b0e711e52 32-33,59,422
+apps/cli/tests/auth-log.test.ts
+  s_a14d4780c28237::t_0c0f325f33ba93 1-19,22-55,58-164,171-239,279
+  s_a14d4780c28237::t_525397549e14b8 20-21,242-278
+  s_a14d4780c28237::t_bc8567ad27c95c 165-170
+  s_450f419055bce6::t_01e6021ac97739 56-57,240-241
+apps/cli/src/harnesses/pi/adapter.ts
+  s_a14d4780c28237::t_fb6a56d92aede7 119,130,141-145
+  s_a14d4780c28237::t_bc8567ad27c95c 2,135,137-140
+apps/cli/src/harnesses/pi/telemetry/src/otel/managed-exporter.ts
+  s_a14d4780c28237::t_b76681477cb7bc 27,147-155
+apps/cli/src/cli/commands/auth.ts
+  s_a14d4780c28237::t_b76681477cb7bc 152,195
+apps/cli/src/telemetry/client.ts
+  s_a14d4780c28237::t_b76681477cb7bc 2,53-57,60-68
+apps/cli/src/cli/auth/bounded-log.ts
+  s_a14d4780c28237::t_4eca40dbe0c85f 1-76
+apps/cli/tests/request-relay.test.ts
+  s_a14d4780c28237::t_2c9d8e040e9e89 1637-1683
+  s_450f419055bce6::t_01e6021ac97739 1684-1716
+  s_450f419055bce6::t_64a4be6208322d 287-299
+apps/cli/src/cli/client-config.ts
+  s_a14d4780c28237::t_fb6a56d92aede7 7,304-305
+  s_a14d4780c28237::t_33d23912b3f233 5,269-270,302-303,306-308
+apps/backend/app/clients/auth_service.py
+  s_a14d4780c28237::t_cc2439d48998a6 3,11,14-55,59,61-63,66-68,129-137,139-155,163-170,172-178,180-181,183,192-199,201-203,207-213,216-217,220,222-227,234-240,247-248,251,263-288
+  s_450f419055bce6::t_545480d85933c0 156-162
+  s_a14d4780c28237::t_3ec1fd4b61bad6 97-98,249
+  s_a14d4780c28237::t_712a365d9de6dd 242-246
+  s_a14d4780c28237::t_badd9e3b22601a 8,107-112,250
+apps/cli/src/cli/auth/relay-diagnostics.ts
+  s_450f419055bce6::t_ea52f6710aa54d 135
+  s_a14d4780c28237::t_0a3fb31203fc9e 2,7-8,134,136-140,207-209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d31de42cef5bca0ddc43ed27faa3720987c6af7f",
+  "prompts": {},
+  "sessions": {
+    "s_450f419055bce6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5177ad09-cece-4c85-bb4d-2a15929b9459",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    },
+    "s_a14d4780c28237": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "883416c8-f23d-45e9-aae8-6a8b80e523fd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
