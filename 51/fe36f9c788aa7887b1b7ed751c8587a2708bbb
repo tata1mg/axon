@@ -1,0 +1,64 @@
+apps/cli/src/updater/startup.ts
+  s_0daf06807a9335::t_f626e91b32b3dc 9,128-182
+  s_0daf06807a9335::t_508264c2b04672 183
+apps/cli/tests/update.test.ts
+  s_0daf06807a9335::t_a2b82a37e4a3d1 19-23,421-456,661-713
+  s_0daf06807a9335::t_e78bc2d72b0853 18,714-715
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_0daf06807a9335::t_2484ec28dfa400 25
+  s_0daf06807a9335::t_af7bd8314a0c01 24,26
+apps/cli/tests/launcher.test.ts
+  s_0daf06807a9335::t_6bf42a7b1a3818 328-329
+apps/cli/src/cli/commands/uninstall.ts
+  s_0daf06807a9335::t_f2665f632d76bd 42-43
+apps/cli/src/harnesses/pi/resources/extensions/session-backup.mjs
+  s_0daf06807a9335::t_96f32ac01ea776 2
+apps/cli/tests/pi-package-setup.test.ts
+  s_0daf06807a9335::t_e99191a223b35f 980
+apps/cli/src/cli/commands/paths.ts
+  s_0daf06807a9335::t_f2665f632d76bd 23
+apps/cli/src/harnesses/pi/update-notice-environment.ts
+  s_0daf06807a9335::t_d9eb4d52b4b591 1-46
+apps/cli/src/product/manifest.ts
+  s_0daf06807a9335::t_e99191a223b35f 8-10,94-99,170,204,246-248
+  s_0daf06807a9335::t_12c101ea9f004c 249
+apps/cli/src/harnesses/pi/resources/extensions/axon-update-notice.ts
+  s_0daf06807a9335::t_d47be88b9b91a4 214-215
+  s_0daf06807a9335::t_c6f4c2d02fb8a7 1-166,171-213,216-220
+  s_0daf06807a9335::t_820e862f373311 167-170
+apps/cli/src/product/paths.ts
+  s_0daf06807a9335::t_ff9c5fca84f333 33,79
+apps/cli/src/cli/dispatch.ts
+  s_0daf06807a9335::t_f626e91b32b3dc 18-22,88-90
+apps/cli/src/updater/update.ts
+  s_0daf06807a9335::t_bd0c6a7f23944a 20,231-235
+  s_0daf06807a9335::t_d1c92903b7378c 35,220-225,228-230,236-240,242-246
+apps/cli/src/updater/status.ts
+  s_0daf06807a9335::t_cc06fd38a3a2f2 1-52
+apps/cli/src/harnesses/pi/resources/extensions/pi-org-telemetry.mjs
+  s_0daf06807a9335::t_999407f99e2997 231,233,235,238,245,249,251-252,256,258,261,264,266,268-271
+apps/cli/src/harnesses/pi/adapter.ts
+  s_0daf06807a9335::t_06106a275a1d1d 43,281-282
+  s_0daf06807a9335::t_3b19a8f59505ae 283
+apps/cli/src/harnesses/pi/environment.ts
+  s_0daf06807a9335::t_06106a275a1d1d 9,20-21
+apps/cli/tests/axon-update-notice.test.ts
+  s_0daf06807a9335::t_0684a4c218d33b 1-233,239-245
+  s_0daf06807a9335::t_820e862f373311 234-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "51fe36f9c788aa7887b1b7ed751c8587a2708bbb",
+  "prompts": {},
+  "sessions": {
+    "s_0daf06807a9335": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fd758cad-0bbf-44a7-bde7-7d57abf55e72",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
