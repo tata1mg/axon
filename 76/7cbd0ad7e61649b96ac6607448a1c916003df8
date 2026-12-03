@@ -1,0 +1,42 @@
+apps/cli/src/product/release-channel.ts
+  s_0daf06807a9335::t_7888f837750298 1-59
+apps/cli/src/updater/release.ts
+  s_0daf06807a9335::t_43e99c1f5ff1e9 4,17,20-22,38,68-72,112-115,121-127
+apps/cli/src/cli/commands/doctor.ts
+  s_0daf06807a9335::t_36b539a31d308d 22,371
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_0daf06807a9335::t_7a118994652a43 26
+apps/cli/src/cli/launcher-program.ts
+  s_0daf06807a9335::t_36b539a31d308d 219-221
+  s_0daf06807a9335::t_18c4e8f96e4724 1,11-15,17,158-191,195-200,204-206,216
+apps/cli/tests/update.test.ts
+  s_0daf06807a9335::t_41210054c09e05 11-15,669-752
+  s_0daf06807a9335::t_0f44fe2c34a992 60,63,77,83-85,88,91
+  s_0daf06807a9335::t_5bc8e174079f38 10,753-754
+apps/cli/README.md
+  s_0daf06807a9335::t_7a118994652a43 70
+apps/cli/src/updater/update.ts
+  s_0daf06807a9335::t_fc2de286d531bc 24-29,40,76-77,164-167,177-179,185-193,198,208-214,256,259-260,284,301-311,348-356
+  s_0daf06807a9335::t_36b539a31d308d 249-250,257-258
+  s_0daf06807a9335::t_a060703d12cbf1 23
+apps/cli/src/harnesses/pi/resources/skills/axon/SKILL.md
+  s_0daf06807a9335::t_7a118994652a43 40
+apps/cli/src/telemetry/client.ts
+  s_0daf06807a9335::t_36b539a31d308d 8,88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "767cbd0ad7e61649b96ac6607448a1c916003df8",
+  "prompts": {},
+  "sessions": {
+    "s_0daf06807a9335": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fd758cad-0bbf-44a7-bde7-7d57abf55e72",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
