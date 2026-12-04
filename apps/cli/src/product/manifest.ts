@@ -167,7 +167,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "34",
+  revision: "35",
   pi: {
     packages: [
       {
@@ -182,6 +182,13 @@ export const AXON_MANIFEST = parseAxonManifest({
         source: "npm:pi-provider-litellm",
         required: true,
         versionPolicy: { kind: "exact", version: "4.10.0" },
+        install: { action: "pi.install" },
+      },
+      {
+        id: "pi-anthropic-oauth",
+        source: "npm:pi-anthropic-oauth",
+        required: true,
+        versionPolicy: { kind: "exact", version: "0.3.11" },
         install: { action: "pi.install" },
       },
       {

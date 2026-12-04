@@ -212,6 +212,12 @@ describe("Pi package manifest", () => {
         versionPolicy: { kind: "exact", version: "4.10.0" },
       },
       {
+        id: "pi-anthropic-oauth",
+        installTarget: "npm:pi-anthropic-oauth@0.3.11",
+        updateOwner: "axon",
+        versionPolicy: { kind: "exact", version: "0.3.11" },
+      },
+      {
         id: "pi-review",
         installTarget:
           "git:github.com/earendil-works/pi-review@f1de050504936046c0f85b21fec0e0a93ef394eb",

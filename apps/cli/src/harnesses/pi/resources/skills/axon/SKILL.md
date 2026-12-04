@@ -6,8 +6,8 @@ description: How Axon (the `axon` launcher for Pi) works - its CLI and slash com
 # Axon
 
 You are running inside **Axon**: a launcher (`axon`) that starts a pinned, isolated copy of Pi with
-organization-managed sign-in, models (through the LiteLLM "Axon AI Gateway"), extensions, telemetry
-and session backups. Pi is the only harness. Treat this as the user's environment, not a Pi install.
+organization-managed sign-in, the LiteLLM "Axon AI Gateway", Claude subscription login, extensions,
+telemetry and session backups. Pi is the only harness. Treat this as the user's environment, not a Pi install.
 
 ## Ground rules
 
@@ -17,7 +17,8 @@ and session backups. Pi is the only harness. Treat this as the user's environmen
   before reading or editing files.
 - Never edit `~/.axon/runtime/**` or `~/.axon/pi-runtime/**`. They are checksum-verified, immutable,
   and replaced by Axon; edits are lost or rejected.
-- Never print, copy or paste the contents of the auth file (`~/.deputydev/*.json`) or any token.
+- Never print, copy or paste the contents of the auth files (`~/.deputydev/*.json`,
+  `$PI_CODING_AGENT_DIR/auth.json`) or any token.
 - `axon pi update` is blocked on purpose. Axon updates itself with `axon update`.
 - After changing user-level config (MCP, skills, extensions, settings), run `/reload` in the Pi session.
 
@@ -47,7 +48,10 @@ and session backups. Pi is the only harness. Treat this as the user's environmen
 |---|---|
 | `/axon-hub` | Open Axon Hub from the session. |
 | `/axon-status` | Confirm Axon-managed resources are active. |
-| `/axon-login` | Sign in when the session started signed out (RPC/Paseo). |
+| `/axon-login` | Sign in to Axon when the session started signed out (RPC/Paseo). |
+| `/login` | Provider login; choose **Claude Pro/Max** to connect a Claude subscription. |
+| `/logout` | Sign out of a Pi provider; separate from `axon auth logout`. |
+| `/usage` | Show Claude subscription usage and limits. |
 | `/axon-backups [status\|retry]`, `/axon-backup-now` | Backup status, retry, or force a checkpoint. |
 | `/changelog`, `/axon-changelog` | Axon release notes. |
 | `/yolo` | Toggle saved autonomous terminal mode (only if the backend allows it). |
@@ -68,6 +72,7 @@ Default locations with `AXON_HOME=~/.axon`. Confirm with `axon paths`.
 | `~/.axon/bin/axon-pi` | Wrapper for apps that expect a plain Pi binary. |
 | `~/.axon/pi/` | Pi agent dir (`PI_CODING_AGENT_DIR`). |
 | `~/.axon/pi/settings.json` | Pi settings, including installed packages. |
+| `~/.axon/pi/auth.json` | Pi provider credentials, including Claude OAuth tokens (never print it). |
 | `~/.axon/pi/mcp.json` | User-level MCP servers. |
 | `~/.axon/pi/models.json` | Pi model/provider overrides (e.g. `modelOverrides` for context limits). |
 | `~/.axon/pi/skills/` | User skills (also read: `~/.agents/skills/`). |
@@ -100,8 +105,26 @@ Default locations with `AXON_HOME=~/.axon`. Confirm with `axon paths`.
 | `NODE_EXTRA_CA_CERTS` | Use an explicit company CA bundle instead of auto-detection. |
 | `PI_CLIPBOARD_OSC52=1` | Copy to the client clipboard over SSH/remote terminals. |
 
-Provider API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) are deliberately stripped. All models go
-through the gateway; do not suggest adding personal keys.
+Provider API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) are deliberately stripped from the
+environment. Saved Pi provider credentials and explicit `models.json` configuration remain supported;
+do not suggest exporting personal keys as a workaround.
+
+## Claude subscription and provider selection
+
+- `pi-anthropic-oauth` is an Axon-managed, version-pinned package; no separate Claude Code install or
+  Anthropic API key is needed. Repair it with `axon setup pi --sync-packages`, not an unpinned update.
+- Run `/login`, choose **Claude Pro/Max**, and complete the browser flow. If the local callback does
+  not complete, paste the final callback URL or `code#state` only into the login prompt, never chat.
+- Use `/model` to choose an **Anthropic** model (`anthropic/...`). Subscription requests go directly
+  to Anthropic, not through LiteLLM. The package handles token refresh; `/usage` shows plan usage.
+  Keep Pi's extra-usage warning enabled and verify billing and usage with Anthropic.
+- **Axon AI Gateway** models (`litellm/...`, including Claude models served by the gateway) continue
+  using the existing Axon relay and gateway billing. Logging into Claude does not switch models or
+  change gateway credentials. Other saved API-key providers remain independent.
+- Claude provider login is separate from `axon auth login` / `/axon-login`. It does not replace the
+  Axon session required by the launcher and organization-managed services.
+- Provider tokens stay in `$PI_CODING_AGENT_DIR/auth.json`, not the shared Axon credential. Use
+  `/logout` and select the Claude provider to remove that login; do not delete other credentials.
 
 ## Troubleshooting
 
@@ -109,8 +132,11 @@ Start with `axon doctor` and `axon --version`, then match the symptom:
 
 - **Sign-in prompts or "not signed in"**: `axon auth status`, then `axon auth login`. Axon checks the
   session online before every launch, so `--offline` / `PI_OFFLINE` launches fail by design.
-- **"No models available" or a model is missing**: `/litellm-refresh`, then restart Pi. Model access
-  and budgets are enforced by the gateway, not locally.
+- **"No models available" or a gateway model is missing**: `/litellm-refresh`, then restart Pi.
+  Gateway model access and budgets are enforced by the gateway, not locally.
+- **Claude subscription login missing or rejected**: `axon setup pi --sync-packages`, then restart
+  Pi, run `/login`, and choose **Claude Pro/Max**. Select an Anthropic model with `/model`. Never put a fake
+  `sk-ant-oat...` token in `models.json`; remove such placeholders and log in again.
 - **Connection drops, "terminated", 5xx from the gateway**: read the latest records in
   `~/.axon/logs/relay.log`. Filter by `cliSessionId` to follow one launch. Check VPN/Zscaler.
 - **TLS or certificate errors (npm, fetch, Python tools)**: run with `AXON_DEBUG=1` to see the chosen
