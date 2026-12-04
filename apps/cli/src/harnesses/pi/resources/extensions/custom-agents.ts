@@ -296,9 +296,14 @@ export function agentDraft(existing: SavedAgent): AgentDraft {
       throw new AgentManagementError(`Agent ${existing.name} has a non-string ${field}.`);
     }
   }
-  if (typeof frontmatter.description !== "string" || !frontmatter.description.trim() ||
-    Buffer.byteLength(frontmatter.description, "utf8") > 512) {
-    throw new AgentManagementError(`Agent ${existing.name} requires a description of 1–512 UTF-8 bytes.`);
+  if (
+    typeof frontmatter.description !== "string" ||
+    !frontmatter.description.trim() ||
+    Buffer.byteLength(frontmatter.description, "utf8") > 512
+  ) {
+    throw new AgentManagementError(
+      `Agent ${existing.name} requires a description of 1–512 UTF-8 bytes.`,
+    );
   }
   if (frontmatter.model !== undefined && !(frontmatter.model as string).trim()) {
     throw new AgentManagementError(`Agent ${existing.name} has an empty model.`);
@@ -312,7 +317,9 @@ export function agentDraft(existing: SavedAgent): AgentDraft {
     }
     if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) return value;
     if (value === undefined) return [];
-    throw new AgentManagementError(`The agent's ${field} must be a comma-separated string or a list.`);
+    throw new AgentManagementError(
+      `The agent's ${field} must be a comma-separated string or a list.`,
+    );
   };
   const tools = nameList(frontmatter.tools, "tools");
   const delegates = [...new Set(nameList(frontmatter.delegates, "delegates"))];
@@ -327,7 +334,9 @@ export function agentDraft(existing: SavedAgent): AgentDraft {
     );
   }
   if (!body.trim() || Buffer.byteLength(body, "utf8") > 64 * 1024) {
-    throw new AgentManagementError(`Agent ${existing.name} requires instructions between 1 byte and 64 KiB.`);
+    throw new AgentManagementError(
+      `Agent ${existing.name} requires instructions between 1 byte and 64 KiB.`,
+    );
   }
   if (tools.some((tool) => !/^[A-Za-z][A-Za-z0-9_-]*$/.test(tool))) {
     throw new AgentManagementError(
@@ -379,7 +388,9 @@ export async function definitionReferences(
   }
   const agents =
     kind === "agents"
-      ? (await availableAgents()).filter((agent) => agent.delegates.includes(name)).map((agent) => agent.name)
+      ? (await availableAgents())
+          .filter((agent) => agent.delegates.includes(name))
+          .map((agent) => agent.name)
       : [];
   return { workflows, agents };
 }
@@ -403,7 +414,9 @@ export async function validateDelegation(root: AgentDraft): Promise<void> {
       try {
         child = agentDraft(await readAgent(delegate));
       } catch {
-        throw new AgentManagementError(`Delegate ${delegate} of ${agent.name} is missing or invalid.`);
+        throw new AgentManagementError(
+          `Delegate ${delegate} of ${agent.name} is missing or invalid.`,
+        );
       }
       await visit(child, [...path, delegate]);
     }
@@ -510,25 +523,38 @@ async function collectAgent(
   const keepDelegates = existing?.delegates.length
     ? `Keep current delegates: ${existing.delegates.join(", ")}`
     : undefined;
-  const delegation = await ctx.ui.select(
-    "Nested delegation (inside workflows only)",
-    [...(keepDelegates ? [keepDelegates] : []), NO_DELEGATION, CHOOSE_DELEGATES],
-  );
+  const delegation = await ctx.ui.select("Nested delegation (inside workflows only)", [
+    ...(keepDelegates ? [keepDelegates] : []),
+    NO_DELEGATION,
+    CHOOSE_DELEGATES,
+  ]);
   if (delegation === undefined) return;
   let delegates: readonly string[] = [];
   if (delegation === keepDelegates && existing) delegates = existing.delegates;
   else if (delegation === CHOOSE_DELEGATES) {
-    const others = (await availableAgents()).map((agent) => agent.name).filter((other) => other !== name);
+    const others = (await availableAgents())
+      .map((agent) => agent.name)
+      .filter((other) => other !== name);
     if (others.length === 0) {
       ctx.ui.notify("Create another custom agent before choosing delegates.", "warning");
       return;
     }
     const entered = await ctx.ui.input(`Delegates (comma-separated): ${others.join(", ")}`);
     if (entered === undefined) return;
-    delegates = [...new Set(entered.split(",").map((entry) => entry.trim()).filter(Boolean))];
+    delegates = [
+      ...new Set(
+        entered
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter(Boolean),
+      ),
+    ];
     const unknown = delegates.filter((delegate) => !others.includes(delegate));
     if (delegates.length === 0 || unknown.length > 0) {
-      ctx.ui.notify(`Choose existing agents other than ${name}. Unknown: ${unknown.join(", ") || "none"}.`, "warning");
+      ctx.ui.notify(
+        `Choose existing agents other than ${name}. Unknown: ${unknown.join(", ") || "none"}.`,
+        "warning",
+      );
       return;
     }
   }
@@ -585,7 +611,9 @@ async function manageAgent(
           ? `These workflows will fail validation until you update them or recreate the agent: ${references.workflows.join(", ")}`
           : "No saved workflow references this agent.",
         ...(references.agents.length > 0
-          ? [`These agents delegate to it and will fail delegation checks: ${references.agents.join(", ")}`]
+          ? [
+              `These agents delegate to it and will fail delegation checks: ${references.agents.join(", ")}`,
+            ]
           : []),
       ].join("\n"),
     );
@@ -632,25 +660,33 @@ export async function requestAgentRun(
   let ready = false;
   pi.events.emit("axon:workflow-runtime-status", {
     sessionId: ctx.sessionManager.getSessionId(),
-    respond: (value: boolean) => { ready = value; },
+    respond: (value: boolean) => {
+      ready = value;
+    },
   });
   if (!ready) {
     throw new AgentManagementError(
       "Protected runtime unavailable. Run axon setup pi --sync-packages, then /reload.",
     );
   }
-  const task = match[2] ?? await ctx.ui.editor(`Task for ${agent.name}`);
+  const task = match[2] ?? (await ctx.ui.editor(`Task for ${agent.name}`));
   if (task === undefined) return;
   if (!task.trim() || Buffer.byteLength(task, "utf8") > 64 * 1024) {
     throw new AgentManagementError("Enter a run task between 1 byte and 64 KiB.");
   }
-  if (!await ctx.ui.confirm(`Run ${agent.name}?`, [
-    agent.description,
-    `Model: ${agent.model ?? DEFAULT_MODEL}; thinking: ${agent.thinking ?? DEFAULT_THINKING}`,
-    `Tools: ${agent.tools.join(", ") || "none"}`,
-    `Working directory: ${ctx.cwd}`,
-    `Task: ${task}`,
-  ].join("\n"))) return;
+  if (
+    !(await ctx.ui.confirm(
+      `Run ${agent.name}?`,
+      [
+        agent.description,
+        `Model: ${agent.model ?? DEFAULT_MODEL}; thinking: ${agent.thinking ?? DEFAULT_THINKING}`,
+        `Tools: ${agent.tools.join(", ") || "none"}`,
+        `Working directory: ${ctx.cwd}`,
+        `Task: ${task}`,
+      ].join("\n"),
+    ))
+  )
+    return;
   pi.sendUserMessage(
     `Delegate this task using subagents_run with exactly these arguments. Do not imitate the saved agent or execute its task in the parent conversation:\n${JSON.stringify({ axonAgent: agent.name, prompt: task, label: agent.name, mode: "background" })}`,
   );
@@ -673,12 +709,16 @@ export async function registerDefinitionShortcuts(
       try {
         validate(await readAgent(name, kind));
         if (!duplicates.has(name)) candidates.push(name);
-      } catch { /* Invalid definitions remain manageable through explicit commands. */ }
+      } catch {
+        /* Invalid definitions remain manageable through explicit commands. */
+      }
     }
-  } catch { return; }
-  const { BUILTIN_SLASH_COMMANDS } = await import(
+  } catch {
+    return;
+  }
+  const { BUILTIN_SLASH_COMMANDS } = (await import(
     pathToFileURL(join(getPackageDir(), "dist/core/slash-commands.js")).href
-  ) as { BUILTIN_SLASH_COMMANDS: { name: string }[] };
+  )) as { BUILTIN_SLASH_COMMANDS: { name: string }[] };
   pi.on("session_start", () => {
     const reserved = new Set([
       ...BUILTIN_SLASH_COMMANDS.map((command) => command.name),
@@ -721,53 +761,53 @@ export default async function customAgents(pi: ExtensionAPI): Promise<void> {
   });
 
   const handler = async (args: string, ctx: ExtensionCommandContext): Promise<void> => {
-      if (args.trim() === "help" || args.trim() === "--help") {
+    if (args.trim() === "help" || args.trim() === "--help") {
+      ctx.ui.notify(
+        "Use /custom-agent for the Create / Edit / Remove menu, /custom-agent list, /custom-agent create [name], /custom-agent edit [name], /custom-agent remove [name], or /custom-agent run <name> [task]. Definitions are shared across projects. Use /custom-workflow to compose agents.",
+        "info",
+      );
+      return;
+    }
+    if (!ctx.hasUI) {
+      ctx.ui.notify("Manage custom agents in an interactive Axon Pi session.", "warning");
+      return;
+    }
+    if (managingAgent) return;
+    if (!ctx.isIdle() || ctx.hasPendingMessages()) {
+      ctx.ui.notify("Wait for the current turn to finish, then run /custom-agent.", "warning");
+      return;
+    }
+    managingAgent = true;
+    try {
+      if (args.trim() === "list") {
+        const agents = await availableAgents();
         ctx.ui.notify(
-          "Use /custom-agent for the Create / Edit / Remove menu, /custom-agent list, /custom-agent create [name], /custom-agent edit [name], /custom-agent remove [name], or /custom-agent run <name> [task]. Definitions are shared across projects. Use /custom-workflow to compose agents.",
+          agents.map((agent) => `${agent.name}: ${agent.description}`).join("\n") ||
+            "No custom agents yet. Use /custom-agent create.",
           "info",
         );
         return;
       }
-      if (!ctx.hasUI) {
-        ctx.ui.notify("Manage custom agents in an interactive Axon Pi session.", "warning");
-        return;
+      if (/^run(?:\s|$)/.test(args.trim())) {
+        await requestAgentRun(pi, args.trim().slice(3).trim(), ctx);
+      } else {
+        await manageAgent(args, ctx);
       }
-      if (managingAgent) return;
-      if (!ctx.isIdle() || ctx.hasPendingMessages()) {
-        ctx.ui.notify("Wait for the current turn to finish, then run /custom-agent.", "warning");
-        return;
-      }
-      managingAgent = true;
-      try {
-        if (args.trim() === "list") {
-          const agents = await availableAgents();
-          ctx.ui.notify(
-            agents.map((agent) => `${agent.name}: ${agent.description}`).join("\n") ||
-              "No custom agents yet. Use /custom-agent create.",
-            "info",
-          );
-          return;
-        }
-        if (/^run(?:\s|$)/.test(args.trim())) {
-          await requestAgentRun(pi, args.trim().slice(3).trim(), ctx);
-        } else {
-          await manageAgent(args, ctx);
-        }
-      } catch (error) {
-        const message =
-          error instanceof AgentManagementError
-            ? error.message
-            : isFileSystemError(error, "EEXIST")
-              ? "An agent with that name already exists. Use /custom-agent edit <name> or choose another name. Nothing was overwritten."
-              : isFileSystemError(error, "ENOENT")
-                ? "The selected personal agent no longer exists. Run /custom-agent again."
-                : "Could not manage the custom agent. Check permissions on Axon's Pi agents directory and try again.";
-        ctx.ui.notify(message, "error");
-        return;
-      } finally {
-        managingAgent = false;
-      }
-      // Definitions are read at preparation time; saving never tears down the session.
+    } catch (error) {
+      const message =
+        error instanceof AgentManagementError
+          ? error.message
+          : isFileSystemError(error, "EEXIST")
+            ? "An agent with that name already exists. Use /custom-agent edit <name> or choose another name. Nothing was overwritten."
+            : isFileSystemError(error, "ENOENT")
+              ? "The selected personal agent no longer exists. Run /custom-agent again."
+              : "Could not manage the custom agent. Check permissions on Axon's Pi agents directory and try again.";
+      ctx.ui.notify(message, "error");
+      return;
+    } finally {
+      managingAgent = false;
+    }
+    // Definitions are read at preparation time; saving never tears down the session.
   };
   pi.registerCommand("custom-agent", {
     description: "Create, list, edit, remove or run personal custom agents",

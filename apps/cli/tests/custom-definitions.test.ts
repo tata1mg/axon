@@ -42,7 +42,11 @@ function draft(text: string) {
   return agentDraft({ name: "reviewer", content: text } as SavedAgent);
 }
 
-function workflow(stages: unknown[] = [{ mode: "sequential", steps: [{ agent: "reviewer", task: "Review input." }] }]) {
+function workflow(
+  stages: unknown[] = [
+    { mode: "sequential", steps: [{ agent: "reviewer", task: "Review input." }] },
+  ],
+) {
   return { schemaVersion: 1, name: "review-process", description: "Review and report.", stages };
 }
 
@@ -57,7 +61,8 @@ function extensionHarness(conflicts: string[] = [], ready = true) {
   let interactive = true;
   let idle = true;
   const pi = {
-    registerCommand: (name: string, options: { handler: Handler }) => handlers.set(name, options.handler),
+    registerCommand: (name: string, options: { handler: Handler }) =>
+      handlers.set(name, options.handler),
     registerTool: () => {},
     on: (name: string, handler: (...args: any[]) => any) => {
       events.set(name, [...(events.get(name) ?? []), handler]);
@@ -71,12 +76,18 @@ function extensionHarness(conflicts: string[] = [], ready = true) {
       },
       on: (name: string, handler: (value: any) => void) => {
         bus.set(name, [...(bus.get(name) ?? []), handler]);
-        return () => bus.set(name, (bus.get(name) ?? []).filter((entry) => entry !== handler));
+        return () =>
+          bus.set(
+            name,
+            (bus.get(name) ?? []).filter((entry) => entry !== handler),
+          );
       },
     },
   } as unknown as ExtensionAPI;
   const ctx = {
-    get hasUI() { return interactive; },
+    get hasUI() {
+      return interactive;
+    },
     cwd: directory,
     isIdle: () => idle,
     hasPendingMessages: () => false,
@@ -87,10 +98,22 @@ function extensionHarness(conflicts: string[] = [], ready = true) {
       editor: async () => "Editor task",
     },
   } as unknown as ExtensionCommandContext;
-  return { pi, ctx, handlers, events, sent, notices,
-    confirm: (value: boolean) => { confirmed = value; },
-    interactive: (value: boolean) => { interactive = value; },
-    idle: (value: boolean) => { idle = value; },
+  return {
+    pi,
+    ctx,
+    handlers,
+    events,
+    sent,
+    notices,
+    confirm: (value: boolean) => {
+      confirmed = value;
+    },
+    interactive: (value: boolean) => {
+      interactive = value;
+    },
+    idle: (value: boolean) => {
+      idle = value;
+    },
     async start() {
       for (const handler of events.get("session_start") ?? []) await handler({}, ctx);
     },
@@ -102,16 +125,30 @@ describe("saved agent validation and safe files", () => {
     expect(() => draft("Plain markdown instructions")).toThrow("frontmatter");
     expect(() => draft(content.replace("Review delegated changes.", "42"))).toThrow("description");
     expect(() => draft(content.replace("tools: [read, grep]", "model: 42"))).toThrow("model");
-    expect(() => draft(content.replace("tools: [read, grep]", "thinking: true"))).toThrow("thinking");
-    expect(() => draft(content.replace("tools: [read, grep]", "tools: ['!*', read]"))).toThrow("exact");
-    expect(() => draft(content.replace("tools: [read, grep]", "thinking: impossible"))).toThrow("thinking");
+    expect(() => draft(content.replace("tools: [read, grep]", "thinking: true"))).toThrow(
+      "thinking",
+    );
+    expect(() => draft(content.replace("tools: [read, grep]", "tools: ['!*', read]"))).toThrow(
+      "exact",
+    );
+    expect(() => draft(content.replace("tools: [read, grep]", "thinking: impossible"))).toThrow(
+      "thinking",
+    );
   });
 
   test("keeps filename identity, freeform bodies, and no-tools default", () => {
     expect(draft(content.replace("name: reviewer", "name: another-name")).name).toBe("reviewer");
     expect(draft(content.replace("tools: [read, grep]\n", "")).tools).toEqual([]);
     expect(draft(content).systemPrompt.trim()).toBe("Review the task and report evidence.");
-    for (const heading of ["Purpose", "When to use", "Inputs", "Steps", "Output requirements", "Constraints", "Failure handling"]) {
+    for (const heading of [
+      "Purpose",
+      "When to use",
+      "Inputs",
+      "Steps",
+      "Output requirements",
+      "Constraints",
+      "Failure handling",
+    ]) {
       expect(AGENT_INSTRUCTION_TEMPLATE).toContain(`## ${heading}`);
     }
   });
@@ -128,7 +165,9 @@ describe("saved agent validation and safe files", () => {
     await link(join(directory, "agents/source.md"), join(directory, "agents/hard-linked.md"));
     await expect(readAgent("hard-linked")).rejects.toThrow();
     const invalid: string[] = [];
-    expect((await availableAgents((name) => invalid.push(name))).map((entry) => entry.name)).toContain("reviewer");
+    expect(
+      (await availableAgents((name) => invalid.push(name))).map((entry) => entry.name),
+    ).toContain("reviewer");
     expect(invalid).toContain("broken");
     await expect(readAgent("../outside")).rejects.toThrow();
     const saved = await readAgent("reviewer");
@@ -148,9 +187,18 @@ describe("ordered tool ceilings", () => {
     [["!*", "read", "!read"], []],
     [["!*", "read", "!read", "grep"], ["grep"]],
     [["!*", "read", "write", "bash"], ["read"]],
-    [["!*", "*", "!g*"], ["read", "find", "ls"]],
-    [["!*", "{read,grep}"], ["read", "grep"]],
-    [["!*", "r?ad", "[fg]*"], ["read", "grep", "find"]],
+    [
+      ["!*", "*", "!g*"],
+      ["read", "find", "ls"],
+    ],
+    [
+      ["!*", "{read,grep}"],
+      ["read", "grep"],
+    ],
+    [
+      ["!*", "r?ad", "[fg]*"],
+      ["read", "grep", "find"],
+    ],
     [["read"], saved],
   ])("applies selectors %j without widening", (selectors, expected) => {
     expect(restrictAgentTools(saved, selectors, workflowToolSelection)).toEqual(expected);
@@ -165,16 +213,47 @@ describe("ordered tool ceilings", () => {
 describe("saved workflow validation and compiler", () => {
   test("rejects extra executable fields at every level", () => {
     const valid = workflow();
-    expect(() => parseWorkflow(JSON.stringify({ ...valid, script: "evil()" }), valid.name)).toThrow();
-    expect(() => parseWorkflow(JSON.stringify(workflow([{ mode: "sequential", shell: "evil()", steps: [{ agent: "reviewer", task: "Review" }] }])), valid.name)).toThrow();
-    for (const extra of [{ type: "shell" }, { tools: ["bash"] }, { script: "evil()" }, { model: "other" }]) {
-      expect(() => parseWorkflow(JSON.stringify(workflow([{ mode: "sequential", steps: [{ agent: "reviewer", task: "Review", ...extra }] }])), valid.name)).toThrow();
+    expect(() =>
+      parseWorkflow(JSON.stringify({ ...valid, script: "evil()" }), valid.name),
+    ).toThrow();
+    expect(() =>
+      parseWorkflow(
+        JSON.stringify(
+          workflow([
+            { mode: "sequential", shell: "evil()", steps: [{ agent: "reviewer", task: "Review" }] },
+          ]),
+        ),
+        valid.name,
+      ),
+    ).toThrow();
+    for (const extra of [
+      { type: "shell" },
+      { tools: ["bash"] },
+      { script: "evil()" },
+      { model: "other" },
+    ]) {
+      expect(() =>
+        parseWorkflow(
+          JSON.stringify(
+            workflow([
+              { mode: "sequential", steps: [{ agent: "reviewer", task: "Review", ...extra }] },
+            ]),
+          ),
+          valid.name,
+        ),
+      ).toThrow();
     }
   });
 
   test("preserves stages, encodes data literally, and passes per-call limits", () => {
     const saved = workflow([
-      { mode: "parallel", steps: [{ agent: "reviewer", task: "Inspect `quotes` ${notCode}; {braces}" }, { agent: "reviewer", task: "Check inputs" }] },
+      {
+        mode: "parallel",
+        steps: [
+          { agent: "reviewer", task: "Inspect `quotes` ${notCode}; {braces}" },
+          { agent: "reviewer", task: "Check inputs" },
+        ],
+      },
       { mode: "sequential", steps: [{ agent: "reviewer", task: "Combine completed reviews." }] },
     ]);
     const parsed = parseWorkflow(JSON.stringify(saved), saved.name);
@@ -185,7 +264,9 @@ describe("saved workflow validation and compiler", () => {
     expect(compiled).toContain('"retries":2');
     expect(compiled).toContain("previous: results");
     expect(describeWorkflow(parsed, [draft(content)])).toContain("combining step: yes");
-    expect(describeWorkflow(parseWorkflow(JSON.stringify(workflow()), saved.name), [draft(content)])).toContain("combining step: no");
+    expect(
+      describeWorkflow(parseWorkflow(JSON.stringify(workflow()), saved.name), [draft(content)]),
+    ).toContain("combining step: no");
     expect(() => compileWorkflow(parsed, [])).toThrow("missing");
   });
 });
@@ -196,7 +277,7 @@ describe("interactive delegation and shortcuts", () => {
     await customAgents(harness.pi);
     await harness.start();
     expect(harness.handlers.has("reviewer")).toBe(true);
-    await harness.handlers.get("reviewer")!("Task {literal} with \"quotes\"", harness.ctx);
+    await harness.handlers.get("reviewer")!('Task {literal} with "quotes"', harness.ctx);
     expect(harness.sent).toHaveLength(1);
     expect(harness.sent[0]).toContain('"axonAgent":"reviewer"');
     expect(harness.sent[0]).toContain("subagents_run");
@@ -214,12 +295,18 @@ describe("interactive delegation and shortcuts", () => {
     await writeAgentFile("blocked-name", content);
     await writeAgentFile("skill-name", content);
     await writeAgentFile("duplicate", content);
-    await writeAgentFile("duplicate", JSON.stringify({ ...workflow(), name: "duplicate" }), undefined, "custom-workflows");
+    await writeAgentFile(
+      "duplicate",
+      JSON.stringify({ ...workflow(), name: "duplicate" }),
+      undefined,
+      "custom-workflows",
+    );
     const harness = extensionHarness(["blocked-name", "skill:skill-name"]);
     await customAgents(harness.pi);
     await customWorkflows(harness.pi);
     await harness.start();
-    for (const name of ["model", "blocked-name", "skill-name", "duplicate"]) expect(harness.handlers.has(name)).toBe(false);
+    for (const name of ["model", "blocked-name", "skill-name", "duplicate"])
+      expect(harness.handlers.has(name)).toBe(false);
     await writeAgentFile("after-load", content);
     expect(harness.handlers.has("after-load")).toBe(false);
   });
@@ -236,8 +323,16 @@ describe("interactive delegation and shortcuts", () => {
   test("runtime failure blocks every launch/recovery surface including standalone retry", async () => {
     const harness = extensionHarness([], false);
     await workflowProvider(harness.pi);
-    for (const name of ["workflow", "subagents_run", "workflow_resume", "workflow_retry", "subagents_retry"]) {
-      const results = await Promise.all((harness.events.get("tool_call") ?? []).map((handler) => handler({ toolName: name })));
+    for (const name of [
+      "workflow",
+      "subagents_run",
+      "workflow_resume",
+      "workflow_retry",
+      "subagents_retry",
+    ]) {
+      const results = await Promise.all(
+        (harness.events.get("tool_call") ?? []).map((handler) => handler({ toolName: name })),
+      );
       expect(results.some((result) => result?.block)).toBe(true);
     }
     expect(isWorkflowRuntimeReady(harness.pi, "another-session")).toBe(false);

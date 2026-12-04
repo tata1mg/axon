@@ -288,7 +288,14 @@ export function evaluateCommandPolicy(argv: readonly string[]): CommandPolicyDec
     };
   }
   const yoloMode = config.yoloAvailable && readYoloPreference(terminalPreferencesPath());
-  const decision = decide(argv.map(quoteArgument).join(" "), "bash", config, yoloMode, false, false);
+  const decision = decide(
+    argv.map(quoteArgument).join(" "),
+    "bash",
+    config,
+    yoloMode,
+    false,
+    false,
+  );
   return {
     action: decision.action,
     reason: DECISION_REASONS[decision.reason],

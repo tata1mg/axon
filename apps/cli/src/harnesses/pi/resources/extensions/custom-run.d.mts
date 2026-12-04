@@ -26,10 +26,13 @@ export interface TerminalEnvelope {
 
 export default function customRunExtension(): void;
 export function selectedProgress(details: unknown): Progress;
-export function workerExtensionPaths(extensions: readonly string[] | undefined, worker?: string): string[];
-export function standaloneUsage(status: unknown):
-  | { tokens: number; costUsd?: number; durationMs?: number; agentLaunches?: number }
-  | undefined;
+export function workerExtensionPaths(
+  extensions: readonly string[] | undefined,
+  worker?: string,
+): string[];
+export function standaloneUsage(
+  status: unknown,
+): { tokens: number; costUsd?: number; durationMs?: number; agentLaunches?: number } | undefined;
 export function terminalEnvelope(
   request: Pick<CustomRunRequest, "targetType" | "name"> | { targetType: string; name: string },
   details: unknown,
@@ -43,4 +46,8 @@ export function executeHeadlessTool(
   signal?: AbortSignal,
   onUpdate?: (update: unknown) => void,
 ): Promise<{ content: unknown[]; details: { error?: { code: string } }; isError: boolean }>;
-export function runWorker(sdkPath: string, resourceArguments: string[], request: CustomRunRequest): Promise<void>;
+export function runWorker(
+  sdkPath: string,
+  resourceArguments: string[],
+  request: CustomRunRequest,
+): Promise<void>;

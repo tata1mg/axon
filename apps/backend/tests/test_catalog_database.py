@@ -372,8 +372,8 @@ def test_revisions_reference_items_and_block_their_deletion(disposable_db: str) 
             await db.execute(insert, item_id, 2, "[]")
         with pytest.raises(asyncpg.ForeignKeyViolationError):
             await db.execute(insert, uuid4(), 1, "{}")
-        # PostgreSQL reports a blocked ON DELETE RESTRICT as a foreign-key violation.
-        with pytest.raises(asyncpg.ForeignKeyViolationError):
+        # ON DELETE RESTRICT: published history can never be dropped with its item.
+        with pytest.raises(asyncpg.RestrictViolationError):
             await db.execute(f"DELETE FROM {ITEMS} WHERE id = $1", item_id)
         await db.execute(f"DELETE FROM {REVISIONS}")
 

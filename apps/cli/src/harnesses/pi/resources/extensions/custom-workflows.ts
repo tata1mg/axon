@@ -139,9 +139,17 @@ export interface CompileOptions {
   readonly hasContext?: boolean;
 }
 export interface WorkflowRequirements {
-  readonly hostSteps: readonly { readonly id: string; readonly type: "script" | "tool"; readonly summary: string }[];
+  readonly hostSteps: readonly {
+    readonly id: string;
+    readonly type: "script" | "tool";
+    readonly summary: string;
+  }[];
   readonly approvals: readonly string[];
-  readonly questions: readonly { readonly id: string; readonly kind: InputStep["kind"]; readonly prompt: string }[];
+  readonly questions: readonly {
+    readonly id: string;
+    readonly kind: InputStep["kind"];
+    readonly prompt: string;
+  }[];
   readonly agents: readonly string[];
   readonly workflows: readonly string[];
 }
@@ -214,7 +222,9 @@ export function isValueReference(value: unknown): value is ValueReference {
   if (!isRecord(value)) return false;
   const keys = Object.keys(value);
   if (keys.length === 1 && typeof value["$input"] === "string") return true;
-  return typeof value["$step"] === "string" && keys.every((key) => key === "$step" || key === "path");
+  return (
+    typeof value["$step"] === "string" && keys.every((key) => key === "$step" || key === "path")
+  );
 }
 
 export function matchesInputType(value: unknown, type: InputDeclaration["type"]): boolean {
@@ -234,13 +244,16 @@ type Fail = (detail: string) => never;
 
 function parseInputDeclarations(raw: unknown, fail: Fail): Record<string, InputDeclaration> {
   if (raw === undefined) return {};
-  if (!isRecord(raw) || Object.keys(raw).length > 32) fail("inputs must be an object with at most 32 entries");
+  if (!isRecord(raw) || Object.keys(raw).length > 32)
+    fail("inputs must be an object with at most 32 entries");
   const declarations: Record<string, InputDeclaration> = {};
   for (const [name, declaration] of Object.entries(raw)) {
     if (!isAgentName(name)) fail(`input ${name} must use lowercase words separated by hyphens`);
     if (
       !isRecord(declaration) ||
-      Object.keys(declaration).some((key) => !["type", "description", "required", "default"].includes(key))
+      Object.keys(declaration).some(
+        (key) => !["type", "description", "required", "default"].includes(key),
+      )
     ) {
       fail(`input ${name} may only declare type, description, required and default`);
     }
@@ -270,11 +283,16 @@ function validateReference(
   fail: Fail,
 ): void {
   if ("$input" in reference) {
-    if (!Object.hasOwn(inputs, reference.$input)) fail(`${at} references undeclared input ${reference.$input}`);
+    if (!Object.hasOwn(inputs, reference.$input))
+      fail(`${at} references undeclared input ${reference.$input}`);
     return;
   }
-  if (!known.has(reference.$step)) fail(`${at} references ${reference.$step}, which is not an earlier step`);
-  if (reference.path !== undefined && (typeof reference.path !== "string" || !PATH_PATTERN.test(reference.path))) {
+  if (!known.has(reference.$step))
+    fail(`${at} references ${reference.$step}, which is not an earlier step`);
+  if (
+    reference.path !== undefined &&
+    (typeof reference.path !== "string" || !PATH_PATTERN.test(reference.path))
+  ) {
     fail(`${at} has an invalid path`);
   }
 }
@@ -295,7 +313,8 @@ function validateArguments(
   if (Array.isArray(value)) {
     for (const entry of value) validateArguments(entry, inputs, known, at, fail, depth + 1);
   } else if (isRecord(value)) {
-    for (const entry of Object.values(value)) validateArguments(entry, inputs, known, at, fail, depth + 1);
+    for (const entry of Object.values(value))
+      validateArguments(entry, inputs, known, at, fail, depth + 1);
   } else if (!isJsonValue(value)) {
     fail(`${at} arguments must be JSON`);
   }
@@ -333,15 +352,18 @@ function validateStep(
   };
   switch (type) {
     case "agent":
-      if (typeof step["agent"] !== "string" || !isAgentName(step["agent"])) fail(`${at} needs a saved agent name`);
-      if (!boundedText(step["task"], MAX_TASK_BYTES)) fail(`${at} needs a task of 1–${MAX_TASK_BYTES} UTF-8 bytes`);
+      if (typeof step["agent"] !== "string" || !isAgentName(step["agent"]))
+        fail(`${at} needs a saved agent name`);
+      if (!boundedText(step["task"], MAX_TASK_BYTES))
+        fail(`${at} needs a task of 1–${MAX_TASK_BYTES} UTF-8 bytes`);
       return;
     case "script": {
       const command = step["command"];
       if (!Array.isArray(command) || command.length === 0 || command.length > 64) {
         fail(`${at} needs a command of 1–64 arguments`);
       }
-      if (typeof command[0] !== "string" || !command[0].trim()) fail(`${at} must name its executable literally`);
+      if (typeof command[0] !== "string" || !command[0].trim())
+        fail(`${at} must name its executable literally`);
       for (const argument of command) {
         if (typeof argument === "string") {
           if (Buffer.byteLength(argument, "utf8") > MAX_TASK_BYTES || argument.includes("\0")) {
@@ -353,7 +375,10 @@ function validateStep(
       const timeout = step["timeoutMs"];
       if (
         timeout !== undefined &&
-        (typeof timeout !== "number" || !Number.isSafeInteger(timeout) || timeout < 1000 || timeout > 1_800_000)
+        (typeof timeout !== "number" ||
+          !Number.isSafeInteger(timeout) ||
+          timeout < 1000 ||
+          timeout > 1_800_000)
       ) {
         fail(`${at} timeoutMs must be an integer from 1000 to 1800000`);
       }
@@ -369,21 +394,25 @@ function validateStep(
       if (args !== undefined) {
         if (!isRecord(args)) fail(`${at} arguments must be an object`);
         validateArguments(args, inputs, known, at, fail);
-        if (Buffer.byteLength(JSON.stringify(args), "utf8") > MAX_ARGUMENT_BYTES) fail(`${at} arguments exceed 16 KiB`);
+        if (Buffer.byteLength(JSON.stringify(args), "utf8") > MAX_ARGUMENT_BYTES)
+          fail(`${at} arguments exceed 16 KiB`);
       }
       onFailure("onFailure");
       return;
     }
     case "approval":
       sequentialOnly();
-      if (!boundedText(step["prompt"], MAX_PROMPT_BYTES)) fail(`${at} needs a prompt of 1–${MAX_PROMPT_BYTES} UTF-8 bytes`);
+      if (!boundedText(step["prompt"], MAX_PROMPT_BYTES))
+        fail(`${at} needs a prompt of 1–${MAX_PROMPT_BYTES} UTF-8 bytes`);
       onFailure("onReject");
       return;
     case "input": {
       sequentialOnly();
-      if (!boundedText(step["prompt"], MAX_PROMPT_BYTES)) fail(`${at} needs a prompt of 1–${MAX_PROMPT_BYTES} UTF-8 bytes`);
+      if (!boundedText(step["prompt"], MAX_PROMPT_BYTES))
+        fail(`${at} needs a prompt of 1–${MAX_PROMPT_BYTES} UTF-8 bytes`);
       const kind = step["kind"];
-      if (kind !== "text" && kind !== "choice" && kind !== "json") fail(`${at} kind must be text, choice or json`);
+      if (kind !== "text" && kind !== "choice" && kind !== "json")
+        fail(`${at} kind must be text, choice or json`);
       const choices = step["choices"];
       if (kind === "choice") {
         if (
@@ -399,15 +428,21 @@ function validateStep(
       return;
     }
     case "workflow":
-      if (typeof step["workflow"] !== "string" || !isAgentName(step["workflow"]) || step["workflow"] === workflowName) {
+      if (
+        typeof step["workflow"] !== "string" ||
+        !isAgentName(step["workflow"]) ||
+        step["workflow"] === workflowName
+      ) {
         fail(`${at} needs another saved workflow's name`);
       }
-      if (step["task"] !== undefined && !boundedText(step["task"], MAX_TASK_BYTES)) fail(`${at} has an invalid task`);
+      if (step["task"] !== undefined && !boundedText(step["task"], MAX_TASK_BYTES))
+        fail(`${at} has an invalid task`);
       return;
     case "transform": {
       const operation = step["operation"];
       const from = step["from"];
-      if (operation !== "collect" && operation !== "pick") fail(`${at} operation must be collect or pick`);
+      if (operation !== "collect" && operation !== "pick")
+        fail(`${at} operation must be collect or pick`);
       if (
         !Array.isArray(from) ||
         from.length === 0 ||
@@ -418,7 +453,8 @@ function validateStep(
       }
       if (operation === "pick") {
         if (from.length !== 1) fail(`${at}: pick reads exactly one step`);
-        if (typeof step["path"] !== "string" || !PATH_PATTERN.test(step["path"])) fail(`${at}: pick needs a path such as summary.items`);
+        if (typeof step["path"] !== "string" || !PATH_PATTERN.test(step["path"]))
+          fail(`${at}: pick needs a path such as summary.items`);
       } else if (step["path"] !== undefined) fail(`${at}: collect has no path`);
       return;
     }
@@ -434,51 +470,69 @@ function validateCondition(
 ): void {
   if (
     !isRecord(when) ||
-    Object.keys(when).some((key) => !["step", "input", "path", "equals", "exists", "not"].includes(key))
+    Object.keys(when).some(
+      (key) => !["step", "input", "path", "equals", "exists", "not"].includes(key),
+    )
   ) {
     fail(`${at} condition may only use step, input, path, equals, exists and not`);
   }
   const hasStep = when["step"] !== undefined;
-  if (hasStep === (when["input"] !== undefined)) fail(`${at} condition needs exactly one of step or input`);
+  if (hasStep === (when["input"] !== undefined))
+    fail(`${at} condition needs exactly one of step or input`);
   if (hasStep && (typeof when["step"] !== "string" || !known.has(when["step"]))) {
     fail(`${at} condition must reference an earlier step`);
   }
   if (!hasStep && (typeof when["input"] !== "string" || !Object.hasOwn(inputs, when["input"]))) {
     fail(`${at} condition must reference a declared input`);
   }
-  if (when["path"] !== undefined && (typeof when["path"] !== "string" || !PATH_PATTERN.test(when["path"]))) {
+  if (
+    when["path"] !== undefined &&
+    (typeof when["path"] !== "string" || !PATH_PATTERN.test(when["path"]))
+  ) {
     fail(`${at} condition has an invalid path`);
   }
   const hasEquals = Object.hasOwn(when, "equals");
-  if (hasEquals === (when["exists"] !== undefined)) fail(`${at} condition needs exactly one of equals or exists`);
+  if (hasEquals === (when["exists"] !== undefined))
+    fail(`${at} condition needs exactly one of equals or exists`);
   if (hasEquals && !isJsonValue(when["equals"])) fail(`${at} condition equals must be JSON`);
-  if (!hasEquals && typeof when["exists"] !== "boolean") fail(`${at} condition exists must be true or false`);
-  if (when["not"] !== undefined && typeof when["not"] !== "boolean") fail(`${at} condition not must be true or false`);
+  if (!hasEquals && typeof when["exists"] !== "boolean")
+    fail(`${at} condition exists must be true or false`);
+  if (when["not"] !== undefined && typeof when["not"] !== "boolean")
+    fail(`${at} condition not must be true or false`);
 }
 
 function parseVersion2(value: Record<string, unknown>, name: string): CustomWorkflow {
   const fail: Fail = (detail) => {
     throw new AgentManagementError(`Workflow ${name}: ${detail}.`);
   };
-  if (Object.keys(value).some((key) => !["schemaVersion", "name", "description", "inputs", "stages"].includes(key))) {
+  if (
+    Object.keys(value).some(
+      (key) => !["schemaVersion", "name", "description", "inputs", "stages"].includes(key),
+    )
+  ) {
     fail("unknown top-level field");
   }
   if (value["name"] !== name || !isAgentName(name)) fail("name must match its file name");
   if (!boundedText(value["description"], 512)) fail("description must be 1–512 UTF-8 bytes");
   const inputs = parseInputDeclarations(value["inputs"], fail);
   const stages = value["stages"];
-  if (!Array.isArray(stages) || stages.length === 0 || stages.length > MAX_STEPS) fail("needs 1–32 stages");
+  if (!Array.isArray(stages) || stages.length === 0 || stages.length > MAX_STEPS)
+    fail("needs 1–32 stages");
   const known = new Set<string>();
   const ids = new Set<string>();
   let total = 0;
   for (const [index, stage] of stages.entries()) {
     const at = `stage ${index + 1}`;
-    if (!isRecord(stage) || Object.keys(stage).some((key) => !["mode", "steps", "when"].includes(key))) {
+    if (
+      !isRecord(stage) ||
+      Object.keys(stage).some((key) => !["mode", "steps", "when"].includes(key))
+    ) {
       fail(`${at} may only have mode, steps and when`);
     }
     const mode = stage["mode"];
     const steps = stage["steps"];
-    if (mode !== "sequential" && mode !== "parallel") fail(`${at} mode must be sequential or parallel`);
+    if (mode !== "sequential" && mode !== "parallel")
+      fail(`${at} mode must be sequential or parallel`);
     if (
       !Array.isArray(steps) ||
       (mode === "sequential" && steps.length !== 1) ||
@@ -510,7 +564,9 @@ export function parseWorkflow(content: string, name: string): CustomWorkflow {
   if (isRecord(value) && value["schemaVersion"] === 2) return parseVersion2(value, name);
   if (
     !isRecord(value) ||
-    Object.keys(value).some((key) => !["schemaVersion", "name", "description", "stages"].includes(key)) ||
+    Object.keys(value).some(
+      (key) => !["schemaVersion", "name", "description", "stages"].includes(key),
+    ) ||
     value["schemaVersion"] !== 1 ||
     value["name"] !== name ||
     !isAgentName(name) ||
@@ -567,10 +623,14 @@ export async function loadWorkflowTree(root: CustomWorkflow): Promise<Map<string
       for (const step of stage.steps) {
         if (step.type !== "workflow") continue;
         if (path.includes(step.workflow)) {
-          throw new AgentManagementError(`Workflow cycle: ${[...path, step.workflow].join(" -> ")}.`);
+          throw new AgentManagementError(
+            `Workflow cycle: ${[...path, step.workflow].join(" -> ")}.`,
+          );
         }
         if (path.length > MAX_WORKFLOW_NESTING) {
-          throw new AgentManagementError(`Workflows nest at most ${MAX_WORKFLOW_NESTING} levels below ${root.name}.`);
+          throw new AgentManagementError(
+            `Workflows nest at most ${MAX_WORKFLOW_NESTING} levels below ${root.name}.`,
+          );
         }
         let nested = tree.get(step.workflow);
         if (!nested) {
@@ -591,7 +651,12 @@ export async function loadWorkflowTree(root: CustomWorkflow): Promise<Map<string
   return tree;
 }
 
-type StepVisitor = (step: WorkflowStep, qualifiedId: string, inParallel: boolean, owner: CustomWorkflow) => void;
+type StepVisitor = (
+  step: WorkflowStep,
+  qualifiedId: string,
+  inParallel: boolean,
+  owner: CustomWorkflow,
+) => void;
 
 function forEachStep(
   workflow: CustomWorkflow,
@@ -646,7 +711,11 @@ export function workflowRequirements(
         break;
       case "tool": {
         const tool = step as ToolStep;
-        hostSteps.push({ id, type: "tool", summary: `${tool.tool}(${JSON.stringify(tool.arguments ?? {})})` });
+        hostSteps.push({
+          id,
+          type: "tool",
+          summary: `${tool.tool}(${JSON.stringify(tool.arguments ?? {})})`,
+        });
         break;
       }
       case "approval":
@@ -677,9 +746,13 @@ export function workflowInputDeclarations(
     for (const [name, declaration] of Object.entries(owner.inputs ?? {})) {
       const existing = declarations[name];
       if (existing && existing.type !== declaration.type) {
-        throw new AgentManagementError(`Input ${name} is declared with conflicting types by nested workflows.`);
+        throw new AgentManagementError(
+          `Input ${name} is declared with conflicting types by nested workflows.`,
+        );
       }
-      declarations[name] = existing ? { ...existing, ...(declaration.required ? { required: true } : {}) } : declaration;
+      declarations[name] = existing
+        ? { ...existing, ...(declaration.required ? { required: true } : {}) }
+        : declaration;
     }
   };
   add(workflow);
@@ -704,7 +777,9 @@ export function resolveWorkflowInputs(
     throw new AgentManagementError("Workflow inputs must be a JSON object.");
   }
   const declarations = workflowInputDeclarations(workflow, tree);
-  const questions = new Map(workflowRequirements(workflow, tree).questions.map((question) => [question.id, question]));
+  const questions = new Map(
+    workflowRequirements(workflow, tree).questions.map((question) => [question.id, question]),
+  );
   const choices = new Map<string, readonly string[]>();
   forEachStep(workflow, tree, (step, id) => {
     if (step.type === "input" && step.choices) choices.set(id, step.choices);
@@ -715,7 +790,9 @@ export function resolveWorkflowInputs(
     const declaration = declarations[key];
     if (declaration) {
       if (!matchesInputType(value, declaration.type)) {
-        throw new AgentManagementError(`Input ${key} must be ${declaration.type === "json" ? "JSON" : `a ${declaration.type}`}.`);
+        throw new AgentManagementError(
+          `Input ${key} must be ${declaration.type === "json" ? "JSON" : `a ${declaration.type}`}.`,
+        );
       }
       inputs[key] = value as JsonValue;
       continue;
@@ -723,7 +800,9 @@ export function resolveWorkflowInputs(
     const question = questions.get(key);
     if (!question) throw new AgentManagementError(`Unknown workflow input ${key}.`);
     if (!options.allowAnswers) {
-      throw new AgentManagementError(`Question ${key} is answered by the user when the workflow asks it.`);
+      throw new AgentManagementError(
+        `Question ${key} is answered by the user when the workflow asks it.`,
+      );
     }
     const valid =
       question.kind === "json"
@@ -731,7 +810,8 @@ export function resolveWorkflowInputs(
         : typeof value === "string" &&
           value.length > 0 &&
           (question.kind !== "choice" || (choices.get(key) ?? []).includes(value));
-    if (!valid) throw new AgentManagementError(`Answer for ${key} is not a valid ${question.kind} answer.`);
+    if (!valid)
+      throw new AgentManagementError(`Answer for ${key} is not a valid ${question.kind} answer.`);
     answers[key] = value as JsonValue;
   }
   for (const [name, declaration] of Object.entries(declarations)) {
@@ -743,7 +823,10 @@ export function resolveWorkflowInputs(
 }
 
 /** Content digest of a target and everything it expands, so recovery can detect edited definitions. */
-export async function definitionsDigest(targetType: "agent" | "workflow", name: string): Promise<string> {
+export async function definitionsDigest(
+  targetType: "agent" | "workflow",
+  name: string,
+): Promise<string> {
   const entries = new Map<string, string>();
   const addAgent = async (agentName: string): Promise<void> => {
     const key = `agent:${agentName}`;
@@ -796,7 +879,9 @@ export function hasSynthesisStep(workflow: CustomWorkflow): boolean {
     lastStage.steps.some(
       (step) =>
         stepType(step) === "agent" &&
-        /synthesi[sz]|summari[sz]|combin|consolidat|aggregat/i.test(`${(step as AgentStep).agent} ${(step as AgentStep).task}`),
+        /synthesi[sz]|summari[sz]|combin|consolidat|aggregat/i.test(
+          `${(step as AgentStep).agent} ${(step as AgentStep).task}`,
+        ),
     )
   );
 }
@@ -871,7 +956,9 @@ export function describeWorkflow(workflow: CustomWorkflow, agents: readonly Agen
       ? "Explicit final combining step: yes (synthesis identified from the final agent name/responsibility, not a schema guarantee)."
       : "Explicit final combining step: no synthesis responsibility detected. Results contain stage outputs, not an automatically synthesized answer.",
     ...(requirements.hostSteps.length > 0
-      ? ["Script and tool steps run on this machine with your permissions, inside Safehouse and the terminal policy."]
+      ? [
+          "Script and tool steps run on this machine with your permissions, inside Safehouse and the terminal policy.",
+        ]
       : []),
     ...(inputs.length > 0
       ? [
@@ -901,11 +988,15 @@ interface CompileScope {
 
 function scriptToolIdentifier(name: string): string {
   let identifier = "";
-  for (const char of name) identifier += (identifier === "" ? /^[A-Za-z_$]$/ : /^[A-Za-z0-9_$]$/).test(char) ? char : "_";
+  for (const char of name)
+    identifier += (identifier === "" ? /^[A-Za-z_$]$/ : /^[A-Za-z0-9_$]$/).test(char) ? char : "_";
   return identifier || "_";
 }
 
-function containsInteraction(workflow: CustomWorkflow, tree: ReadonlyMap<string, CustomWorkflow>): boolean {
+function containsInteraction(
+  workflow: CustomWorkflow,
+  tree: ReadonlyMap<string, CustomWorkflow>,
+): boolean {
   const requirements = workflowRequirements(workflow, tree);
   return requirements.approvals.length > 0 || requirements.questions.length > 0;
 }
@@ -923,7 +1014,9 @@ export function compileWorkflow(
   const hasInputs = Object.keys(workflowInputDeclarations(workflow, tree)).length > 0;
   const lastStage = workflow.stages.at(-1);
   const finalStep =
-    lastStage?.mode === "sequential" && lastStage.steps.length === 1 && stepType(lastStage.steps[0] as WorkflowStep) === "agent"
+    lastStage?.mode === "sequential" &&
+    lastStage.steps.length === 1 &&
+    stepType(lastStage.steps[0] as WorkflowStep) === "agent"
       ? lastStage.steps[0]
       : undefined;
   if (options.outputSchema && !finalStep) {
@@ -946,7 +1039,9 @@ export function compileWorkflow(
 
   const agentCall = (step: AgentStep, scope: CompileScope, label: string): string => {
     if (!inventory.has(step.agent)) {
-      throw new AgentManagementError(`Agent ${step.agent} is missing. Update ${scope.workflow.name} before running it.`);
+      throw new AgentManagementError(
+        `Agent ${step.agent} is missing. Update ${scope.workflow.name} before running it.`,
+      );
     }
     // Keep user text in prompt values so literal braces cannot become template
     // placeholders or be unescaped by the workflow runtime.
@@ -964,7 +1059,9 @@ export function compileWorkflow(
       ...(override?.model ? { axonModel: override.model } : {}),
       ...(override?.thinking ? { axonThinking: override.thinking } : {}),
       ...(override?.tools ? { tools: ["!*", ...override.tools] } : {}),
-      ...(scope.depth === 0 && step === finalStep && options.outputSchema ? { outputSchema: options.outputSchema } : {}),
+      ...(scope.depth === 0 && step === finalStep && options.outputSchema
+        ? { outputSchema: options.outputSchema }
+        : {}),
     };
     const dataValues = [
       `task: ${scope.task}`,
@@ -977,19 +1074,27 @@ export function compileWorkflow(
   const stepValue = (scope: CompileScope, id: string, path?: string): string =>
     `pick(${scope.results}[${JSON.stringify(id)}], ${path === undefined ? "undefined" : JSON.stringify(path)})`;
   const referenceExpression = (reference: ValueReference, scope: CompileScope): string =>
-    "$input" in reference ? `inputs[${JSON.stringify(reference.$input)}]` : stepValue(scope, reference.$step, reference.path);
+    "$input" in reference
+      ? `inputs[${JSON.stringify(reference.$input)}]`
+      : stepValue(scope, reference.$step, reference.path);
   const jsonExpression = (value: JsonValue, scope: CompileScope): string => {
     if (isValueReference(value)) return referenceExpression(value, scope);
-    if (Array.isArray(value)) return `[${value.map((entry) => jsonExpression(entry, scope)).join(", ")}]`;
+    if (Array.isArray(value))
+      return `[${value.map((entry) => jsonExpression(entry, scope)).join(", ")}]`;
     if (isRecord(value)) {
       return `{ ${Object.entries(value)
-        .map(([key, entry]) => `${JSON.stringify(key)}: ${jsonExpression(entry as JsonValue, scope)}`)
+        .map(
+          ([key, entry]) => `${JSON.stringify(key)}: ${jsonExpression(entry as JsonValue, scope)}`,
+        )
         .join(", ")} }`;
     }
     return JSON.stringify(value);
   };
   const condition = (when: StageCondition, scope: CompileScope): string => {
-    const source = when.step !== undefined ? `${scope.results}[${JSON.stringify(when.step)}]` : `inputs[${JSON.stringify(when.input)}]`;
+    const source =
+      when.step !== undefined
+        ? `${scope.results}[${JSON.stringify(when.step)}]`
+        : `inputs[${JSON.stringify(when.input)}]`;
     const value = `pick(${source}, ${when.path === undefined ? "undefined" : JSON.stringify(when.path)})`;
     const test = Object.hasOwn(when, "equals")
       ? `same(${value}, ${JSON.stringify(when.equals)})`
@@ -997,10 +1102,19 @@ export function compileWorkflow(
     return when.not ? `!(${test})` : test;
   };
 
-  const emitStep = (step: WorkflowStep, scope: CompileScope, target: string, inParallel: boolean, label: string, out: string[]): void => {
+  const emitStep = (
+    step: WorkflowStep,
+    scope: CompileScope,
+    target: string,
+    inParallel: boolean,
+    label: string,
+    out: string[],
+  ): void => {
     expanded += 1;
     if (expanded > MAX_EXPANDED_STEPS) {
-      throw new AgentManagementError(`${workflow.name} expands to more than ${MAX_EXPANDED_STEPS} steps.`);
+      throw new AgentManagementError(
+        `${workflow.name} expands to more than ${MAX_EXPANDED_STEPS} steps.`,
+      );
     }
     const qualifiedId = JSON.stringify(`${scope.prefix}${step.id ?? label}`);
     switch (stepType(step)) {
@@ -1010,14 +1124,18 @@ export function compileWorkflow(
       case "script": {
         const script = step as ScriptStep;
         const argv = script.command.map((argument) =>
-          typeof argument === "string" ? JSON.stringify(argument) : `asArgument(${referenceExpression(argument, scope)})`,
+          typeof argument === "string"
+            ? JSON.stringify(argument)
+            : `asArgument(${referenceExpression(argument, scope)})`,
         );
         out.push(
           "{",
           `  const outcome = await axonCommand({ step: ${qualifiedId}, command: [${argv.join(", ")}], timeoutMs: ${script.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS} });`,
           ...(script.onFailure === "continue"
             ? []
-            : [`  if (outcome.exitCode !== 0) throw new Error("Script step " + ${qualifiedId} + " failed with exit code " + outcome.exitCode);`]),
+            : [
+                `  if (outcome.exitCode !== 0) throw new Error("Script step " + ${qualifiedId} + " failed with exit code " + outcome.exitCode);`,
+              ]),
           `  ${target} = outcome;`,
           "}",
         );
@@ -1027,28 +1145,38 @@ export function compileWorkflow(
         const tool = step as ToolStep;
         const call = `await tools.${scriptToolIdentifier(tool.tool)}(${jsonExpression(tool.arguments ?? {}, scope)})`;
         if (tool.onFailure === "continue") {
-          out.push(`try { ${target} = ${call}; } catch (error) { ${target} = { error: String(error && error.message ? error.message : error) }; }`);
+          out.push(
+            `try { ${target} = ${call}; } catch (error) { ${target} = { error: String(error && error.message ? error.message : error) }; }`,
+          );
         } else out.push(`${target} = ${call};`);
         return;
       }
       case "approval": {
         const approval = step as ApprovalStep;
-        if (inParallel) throw new AgentManagementError(`Approval ${step.id} cannot run inside a parallel stage.`);
+        if (inParallel)
+          throw new AgentManagementError(`Approval ${step.id} cannot run inside a parallel stage.`);
         out.push(
           "{",
           `  const decision = await axonApproval({ step: ${qualifiedId}, workflow: ${JSON.stringify(scope.workflow.name)}, prompt: ${JSON.stringify(approval.prompt)} });`,
           `  ${target} = decision.decision;`,
           ...(approval.onReject === "continue"
             ? []
-            : [`  if (decision.decision !== "approved") { declined = ${qualifiedId}; break run; }`]),
+            : [
+                `  if (decision.decision !== "approved") { declined = ${qualifiedId}; break run; }`,
+              ]),
           "}",
         );
         return;
       }
       case "input": {
         const input = step as InputStep;
-        if (inParallel) throw new AgentManagementError(`Question ${step.id} cannot run inside a parallel stage.`);
-        const request = { prompt: input.prompt, kind: input.kind, ...(input.choices ? { choices: input.choices } : {}) };
+        if (inParallel)
+          throw new AgentManagementError(`Question ${step.id} cannot run inside a parallel stage.`);
+        const request = {
+          prompt: input.prompt,
+          kind: input.kind,
+          ...(input.choices ? { choices: input.choices } : {}),
+        };
         out.push(
           `${target} = Object.prototype.hasOwnProperty.call(answers, ${qualifiedId}) ? answers[${qualifiedId}] : (await axonInput({ step: ${qualifiedId}, ...${JSON.stringify(request)} })).value;`,
         );
@@ -1057,12 +1185,15 @@ export function compileWorkflow(
       case "workflow": {
         const call = step as WorkflowCallStep;
         const nested = tree.get(call.workflow);
-        if (!nested) throw new AgentManagementError(`Nested workflow ${call.workflow} was not loaded.`);
+        if (!nested)
+          throw new AgentManagementError(`Nested workflow ${call.workflow} was not loaded.`);
         if (scope.depth + 1 > MAX_WORKFLOW_NESTING) {
           throw new AgentManagementError(`Workflows nest at most ${MAX_WORKFLOW_NESTING} levels.`);
         }
         if (inParallel && containsInteraction(nested, tree)) {
-          throw new AgentManagementError(`Nested workflow ${call.workflow} asks for approval or input, so it cannot run in a parallel stage.`);
+          throw new AgentManagementError(
+            `Nested workflow ${call.workflow} asks for approval or input, so it cannot run in a parallel stage.`,
+          );
         }
         counter += 1;
         const child: CompileScope = {
@@ -1073,7 +1204,11 @@ export function compileWorkflow(
           results: `results_${counter}`,
           task: `task_${counter}`,
         };
-        out.push("{", `  const ${child.task} = ${call.task === undefined ? scope.task : JSON.stringify(call.task)};`, `  const ${child.results} = {};`);
+        out.push(
+          "{",
+          `  const ${child.task} = ${call.task === undefined ? scope.task : JSON.stringify(call.task)};`,
+          `  const ${child.results} = {};`,
+        );
         emitBody(nested, child, inParallel, out);
         out.push(`  ${target} = ${child.results};`, "}");
         return;
@@ -1090,7 +1225,12 @@ export function compileWorkflow(
     }
   };
 
-  const emitBody = (owner: CustomWorkflow, scope: CompileScope, inParallel: boolean, out: string[]): void => {
+  const emitBody = (
+    owner: CustomWorkflow,
+    scope: CompileScope,
+    inParallel: boolean,
+    out: string[],
+  ): void => {
     for (const [stageIndex, stage] of owner.stages.entries()) {
       const localStage = `stage-${stageIndex + 1}`;
       const stageName = `${scope.phasePrefix}${localStage}`;
@@ -1100,14 +1240,22 @@ export function compileWorkflow(
         // Version 1 results stay keyed by stage, with parallel steps keyed by position.
         const calls = stage.steps.map((step, stepIndex) => ({
           key: `step-${stepIndex + 1}-${(step as AgentStep).agent}`,
-          call: agentCall(step as AgentStep, scope, `${stageName}/${stepIndex + 1}-${(step as AgentStep).agent}`),
+          call: agentCall(
+            step as AgentStep,
+            scope,
+            `${stageName}/${stepIndex + 1}-${(step as AgentStep).agent}`,
+          ),
         }));
         expanded += calls.length;
         if (expanded > MAX_EXPANDED_STEPS) {
-          throw new AgentManagementError(`${workflow.name} expands to more than ${MAX_EXPANDED_STEPS} steps.`);
+          throw new AgentManagementError(
+            `${workflow.name} expands to more than ${MAX_EXPANDED_STEPS} steps.`,
+          );
         }
         if (stage.mode === "parallel") {
-          body.push(`${scope.results}[${JSON.stringify(localStage)}] = await parallel(${JSON.stringify(stageName)}, {`);
+          body.push(
+            `${scope.results}[${JSON.stringify(localStage)}] = await parallel(${JSON.stringify(stageName)}, {`,
+          );
           for (const call of calls) body.push(`  ${JSON.stringify(call.key)}: () => ${call.call},`);
           body.push("});");
         } else {
@@ -1122,26 +1270,50 @@ export function compileWorkflow(
         for (const step of stage.steps) {
           const lines: string[] = [];
           emitStep(step, scope, "value", true, `${stageName}/${step.id}`, lines);
-          body.push(`  ${JSON.stringify(step.id)}: async () => {`, "    let value = null;", ...lines.map((line) => `    ${line}`), "    return value;", "  },");
+          body.push(
+            `  ${JSON.stringify(step.id)}: async () => {`,
+            "    let value = null;",
+            ...lines.map((line) => `    ${line}`),
+            "    return value;",
+            "  },",
+          );
         }
         body.push("});", `Object.assign(${scope.results}, ${stageResults});`);
       } else {
         const step = stage.steps[0] as WorkflowStep;
-        emitStep(step, scope, `${scope.results}[${JSON.stringify(step.id)}]`, inParallel, `${stageName}/${step.id}`, body);
+        emitStep(
+          step,
+          scope,
+          `${scope.results}[${JSON.stringify(step.id)}]`,
+          inParallel,
+          `${stageName}/${step.id}`,
+          body,
+        );
       }
       if (stage.when) {
-        out.push(`if (${condition(stage.when, scope)}) {`, ...body.map((line) => `  ${line}`), `} else { skipped.push(${JSON.stringify(stageName)}); }`);
+        out.push(
+          `if (${condition(stage.when, scope)}) {`,
+          ...body.map((line) => `  ${line}`),
+          `} else { skipped.push(${JSON.stringify(stageName)}); }`,
+        );
       } else out.push("{", ...body.map((line) => `  ${line}`), "}");
     }
   };
 
-  const root: CompileScope = { workflow, depth: 0, prefix: "", phasePrefix: "", results: "results_0", task: "task_0" };
+  const root: CompileScope = {
+    workflow,
+    depth: 0,
+    prefix: "",
+    phasePrefix: "",
+    results: "results_0",
+    task: "task_0",
+  };
   const body: string[] = [];
   emitBody(workflow, root, false, body);
   return [
-    "const pick = (value, path) => { let current = value === undefined ? null : value; if (path === undefined) return current; for (const key of path.split(\".\")) { if (current === null || typeof current !== \"object\") return null; current = current[key] === undefined ? null : current[key]; } return current; };",
+    'const pick = (value, path) => { let current = value === undefined ? null : value; if (path === undefined) return current; for (const key of path.split(".")) { if (current === null || typeof current !== "object") return null; current = current[key] === undefined ? null : current[key]; } return current; };',
     "const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);",
-    "const asArgument = (value) => typeof value === \"string\" ? value : JSON.stringify(value === undefined ? null : value);",
+    'const asArgument = (value) => typeof value === "string" ? value : JSON.stringify(value === undefined ? null : value);',
     "const inputs = args.inputs ?? {};",
     "const answers = args.answers ?? {};",
     "const context = args.context ?? [];",
@@ -1152,7 +1324,9 @@ export function compileWorkflow(
     "run: {",
     ...body.map((line) => `  ${line}`),
     "}",
-    workflow.schemaVersion === 1 ? "return results_0;" : "return { results: results_0, skipped, declined };",
+    workflow.schemaVersion === 1
+      ? "return results_0;"
+      : "return { results: results_0, skipped, declined };",
   ].join("\n");
 }
 
@@ -1207,7 +1381,11 @@ function uniqueId(base: string, used: Set<string>): string {
   return id;
 }
 
-async function editJson(ctx: ExtensionCommandContext, title: string, prefill: string): Promise<unknown> {
+async function editJson(
+  ctx: ExtensionCommandContext,
+  title: string,
+  prefill: string,
+): Promise<unknown> {
   const text = await ctx.ui.editor(title, prefill);
   if (text === undefined) return undefined;
   try {
@@ -1234,21 +1412,35 @@ async function collectStep(
   if (choice === undefined) return undefined;
   const kind = kinds.find((candidate) => STEP_CHOICES[candidate] === choice) ?? "agent";
   const onFailure = async (): Promise<"stop" | "continue" | undefined> => {
-    const selected = await ctx.ui.select("If this step fails", ["Stop the workflow", "Record the failure and continue"]);
-    return selected === undefined ? undefined : selected === "Stop the workflow" ? "stop" : "continue";
+    const selected = await ctx.ui.select("If this step fails", [
+      "Stop the workflow",
+      "Record the failure and continue",
+    ]);
+    return selected === undefined
+      ? undefined
+      : selected === "Stop the workflow"
+        ? "stop"
+        : "continue";
   };
   switch (kind) {
     case "agent": {
       const choices = agents.map((agent) => `${agent.name} — ${agent.description}`);
-      const selected = await ctx.ui.select("Available custom agents — choose this step's agent", choices);
+      const selected = await ctx.ui.select(
+        "Available custom agents — choose this step's agent",
+        choices,
+      );
       const agent = selected === undefined ? undefined : agents[choices.indexOf(selected)];
       if (!agent) return undefined;
       const task = (
-        await ctx.ui.editor(`What should ${agent.name} do? It receives the run task and previous stages' results.`)
+        await ctx.ui.editor(
+          `What should ${agent.name} do? It receives the run task and previous stages' results.`,
+        )
       )?.trim();
       if (task === undefined) return undefined;
       if (!boundedText(task, MAX_TASK_BYTES)) {
-        throw new AgentManagementError(`Enter a step task between 1 and ${MAX_TASK_BYTES} UTF-8 bytes.`);
+        throw new AgentManagementError(
+          `Enter a step task between 1 and ${MAX_TASK_BYTES} UTF-8 bytes.`,
+        );
       }
       return { id: uniqueId(agent.name, used), agent: agent.name, task };
     }
@@ -1259,7 +1451,10 @@ async function collectStep(
         '["npm", "test"]',
       );
       if (command === undefined) return undefined;
-      const timeout = await ctx.ui.input("Timeout in seconds", String(DEFAULT_COMMAND_TIMEOUT_MS / 1000));
+      const timeout = await ctx.ui.input(
+        "Timeout in seconds",
+        String(DEFAULT_COMMAND_TIMEOUT_MS / 1000),
+      );
       if (timeout === undefined) return undefined;
       const failure = await onFailure();
       if (!failure) return undefined;
@@ -1280,16 +1475,27 @@ async function collectStep(
       if (!failure) return undefined;
       return {
         type: "tool",
-        id: uniqueId(tool.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "") || "tool", used),
+        id: uniqueId(
+          tool
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+/, "") || "tool",
+          used,
+        ),
         tool,
         arguments: args as JsonRecord,
         ...(failure === "continue" ? { onFailure: "continue" as const } : {}),
       };
     }
     case "approval": {
-      const prompt = (await ctx.ui.editor("What should you approve before the workflow continues?"))?.trim();
+      const prompt = (
+        await ctx.ui.editor("What should you approve before the workflow continues?")
+      )?.trim();
       if (!prompt) return undefined;
-      const reject = await ctx.ui.select("If you reject", ["Stop the workflow", "Record the rejection and continue"]);
+      const reject = await ctx.ui.select("If you reject", [
+        "Stop the workflow",
+        "Record the rejection and continue",
+      ]);
       if (reject === undefined) return undefined;
       return {
         type: "approval",
@@ -1301,14 +1507,22 @@ async function collectStep(
     case "input": {
       const prompt = (await ctx.ui.editor("What should the workflow ask you?"))?.trim();
       if (!prompt) return undefined;
-      const kindChoice = await ctx.ui.select("Answer type", ["Free text", "One of several choices", "JSON value"]);
+      const kindChoice = await ctx.ui.select("Answer type", [
+        "Free text",
+        "One of several choices",
+        "JSON value",
+      ]);
       if (kindChoice === undefined) return undefined;
-      const inputKind = kindChoice === "Free text" ? "text" : kindChoice === "JSON value" ? "json" : "choice";
+      const inputKind =
+        kindChoice === "Free text" ? "text" : kindChoice === "JSON value" ? "json" : "choice";
       let choices: string[] | undefined;
       if (inputKind === "choice") {
         const entered = await ctx.ui.input("Choices, comma-separated");
         if (entered === undefined) return undefined;
-        choices = entered.split(",").map((entry) => entry.trim()).filter(Boolean);
+        choices = entered
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter(Boolean);
       }
       return {
         type: "input",
@@ -1319,21 +1533,36 @@ async function collectStep(
       };
     }
     case "workflow": {
-      const names = (await listDefinitions("custom-workflows")).filter((name) => name !== workflowName);
+      const names = (await listDefinitions("custom-workflows")).filter(
+        (name) => name !== workflowName,
+      );
       if (names.length === 0) {
         ctx.ui.notify("Save another workflow before nesting one.", "warning");
         return null;
       }
       const selected = await ctx.ui.select("Saved workflow to run as this step", names);
       if (selected === undefined) return undefined;
-      const task = (await ctx.ui.editor("Task for the nested workflow (leave empty to pass the run task)"))?.trim();
+      const task = (
+        await ctx.ui.editor("Task for the nested workflow (leave empty to pass the run task)")
+      )?.trim();
       if (task === undefined) return undefined;
-      return { type: "workflow", id: uniqueId(selected, used), workflow: selected, ...(task ? { task } : {}) };
+      return {
+        type: "workflow",
+        id: uniqueId(selected, used),
+        workflow: selected,
+        ...(task ? { task } : {}),
+      };
     }
     case "transform": {
-      const operation = await ctx.ui.select("Operation", ["Collect several results into one object", "Pick a field from one result"]);
+      const operation = await ctx.ui.select("Operation", [
+        "Collect several results into one object",
+        "Pick a field from one result",
+      ]);
       if (operation === undefined) return undefined;
-      const from = (await ctx.ui.input("Earlier step ids, comma-separated"))?.split(",").map((entry) => entry.trim()).filter(Boolean);
+      const from = (await ctx.ui.input("Earlier step ids, comma-separated"))
+        ?.split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean);
       if (!from?.length) return undefined;
       if (operation.startsWith("Pick")) {
         const path = (await ctx.ui.input("Field path, such as summary.items"))?.trim();
@@ -1345,14 +1574,26 @@ async function collectStep(
   }
 }
 
-async function collectCondition(ctx: ExtensionCommandContext, used: ReadonlySet<string>): Promise<StageCondition | null | undefined> {
-  const choice = await ctx.ui.select("When does this stage run?", ["Always", "Only when a condition holds"]);
+async function collectCondition(
+  ctx: ExtensionCommandContext,
+  used: ReadonlySet<string>,
+): Promise<StageCondition | null | undefined> {
+  const choice = await ctx.ui.select("When does this stage run?", [
+    "Always",
+    "Only when a condition holds",
+  ]);
   if (choice === undefined) return undefined;
   if (choice === "Always") return null;
-  const source = (await ctx.ui.input(`Earlier step id (${[...used].join(", ") || "none yet"}) or input:<name>`))?.trim();
+  const source = (
+    await ctx.ui.input(`Earlier step id (${[...used].join(", ") || "none yet"}) or input:<name>`)
+  )?.trim();
   if (!source) return undefined;
   const path = (await ctx.ui.input("Field path (optional)"))?.trim();
-  const test = await ctx.ui.select("Condition", ["Equals a JSON value", "Has a value", "Has no value"]);
+  const test = await ctx.ui.select("Condition", [
+    "Equals a JSON value",
+    "Has a value",
+    "Has no value",
+  ]);
   if (test === undefined) return undefined;
   const base = {
     ...(source.startsWith("input:") ? { input: source.slice(6) } : { step: source }),
@@ -1370,7 +1611,9 @@ async function collectCondition(ctx: ExtensionCommandContext, used: ReadonlySet<
   return { ...base, exists: test === "Has a value" };
 }
 
-async function collectInputs(ctx: ExtensionCommandContext): Promise<Record<string, InputDeclaration> | undefined> {
+async function collectInputs(
+  ctx: ExtensionCommandContext,
+): Promise<Record<string, InputDeclaration> | undefined> {
   const inputs: Record<string, InputDeclaration> = {};
   for (;;) {
     const choice = await ctx.ui.select(
@@ -1460,7 +1703,10 @@ function draftWorkflow(
       description,
       stages: stages.map((stage) => ({
         mode: stage.mode,
-        steps: stage.steps.map((step) => ({ agent: (step as AgentStep).agent, task: (step as AgentStep).task })),
+        steps: stage.steps.map((step) => ({
+          agent: (step as AgentStep).agent,
+          task: (step as AgentStep).task,
+        })),
       })),
     };
   }
@@ -1486,7 +1732,12 @@ async function collectInputValues(
 ): Promise<Record<string, JsonValue> | undefined> {
   const values: Record<string, JsonValue> = {};
   for (const [name, declaration] of Object.entries(declarations)) {
-    const prefill = declaration.default === undefined ? "" : typeof declaration.default === "string" ? declaration.default : JSON.stringify(declaration.default);
+    const prefill =
+      declaration.default === undefined
+        ? ""
+        : typeof declaration.default === "string"
+          ? declaration.default
+          : JSON.stringify(declaration.default);
     const raw = await ctx.ui.input(
       `${name} (${declaration.type}${declaration.required ? ", required" : ", optional"})${declaration.description ? ` — ${declaration.description}` : ""}`,
       prefill,
@@ -1510,7 +1761,9 @@ function confirmationKey(name: string, task: string, inputs: unknown): string {
 }
 
 function hostStepSummary(requirements: WorkflowRequirements): string {
-  return requirements.hostSteps.map((step) => `  ${step.id} (${step.type}): ${step.summary}`).join("\n");
+  return requirements.hostSteps
+    .map((step) => `  ${step.id} (${step.type}): ${step.summary}`)
+    .join("\n");
 }
 
 async function manageWorkflow(
@@ -1574,7 +1827,9 @@ async function manageWorkflow(
         [
           `Permanently delete ${existing.path}? Custom agents are not deleted.`,
           ...(references.workflows.length
-            ? [`These workflows run it as a step and will fail validation: ${references.workflows.join(", ")}`]
+            ? [
+                `These workflows run it as a step and will fail validation: ${references.workflows.join(", ")}`,
+              ]
             : []),
         ].join("\n"),
       );
@@ -1607,7 +1862,9 @@ async function manageWorkflow(
       throw new AgentManagementError("Enter a run task between 1 byte and 64 KiB.");
     }
     const declarations = workflowInputDeclarations(workflow, tree);
-    const inputs = Object.keys(declarations).length ? await collectInputValues(ctx, declarations) : {};
+    const inputs = Object.keys(declarations).length
+      ? await collectInputValues(ctx, declarations)
+      : {};
     if (inputs === undefined) return;
     const resolved = resolveWorkflowInputs(workflow, tree, inputs, { allowAnswers: false });
     const requirements = workflowRequirements(workflow, tree);
@@ -1615,8 +1872,12 @@ async function manageWorkflow(
       `Run ${name}?`,
       [
         describeWorkflow(workflow, agents),
-        ...(requirements.hostSteps.length ? ["", "Runs on this machine:", hostStepSummary(requirements)] : []),
-        ...(Object.keys(resolved.inputs).length ? ["", `Inputs: ${JSON.stringify(resolved.inputs)}`] : []),
+        ...(requirements.hostSteps.length
+          ? ["", "Runs on this machine:", hostStepSummary(requirements)]
+          : []),
+        ...(Object.keys(resolved.inputs).length
+          ? ["", `Inputs: ${JSON.stringify(resolved.inputs)}`]
+          : []),
         "",
         `Run task: ${task}`,
       ].join("\n"),
@@ -1626,7 +1887,8 @@ async function manageWorkflow(
     // launch through Pi's validation, hooks and permission pipeline. This user
     // confirmation also covers its host steps, once, for exactly these arguments.
     const launch = { action: "run", name, task, ...(Object.keys(inputs).length ? { inputs } : {}) };
-    if (requirements.hostSteps.length) confirmedLaunches.add(confirmationKey(name, task, launch.inputs));
+    if (requirements.hostSteps.length)
+      confirmedLaunches.add(confirmationKey(name, task, launch.inputs));
     pi.sendUserMessage(
       `Run the saved Axon custom workflow using the custom_workflow tool with exactly these arguments. Do not recreate its script or execute its agent tasks in the parent conversation:\n${JSON.stringify(launch)}`,
     );
@@ -1704,37 +1966,39 @@ export default async function customWorkflows(pi: ExtensionAPI): Promise<void> {
   const confirmedLaunches = new Set<string>();
   let managing = false;
   const handler = async (args: string, ctx: ExtensionCommandContext): Promise<void> => {
-      if (!ctx.hasUI) {
-        ctx.ui.notify("Manage workflows in an interactive Axon Pi session.", "warning");
-        return;
-      }
-      if (managing) return;
-      if (!ctx.isIdle() || ctx.hasPendingMessages()) {
-        ctx.ui.notify("Wait for the current turn before managing workflows.", "warning");
-        return;
-      }
-      managing = true;
-      try {
-        await manageWorkflow(args, ctx, pi, confirmedLaunches);
-      } catch (error) {
-        const message =
-          error instanceof AgentManagementError
-            ? error.message
-            : isFileSystemError(error, "EEXIST")
-              ? "That workflow already exists. Use edit or choose another name. Nothing was overwritten."
-              : isFileSystemError(error, "ENOENT")
-                ? "The workflow or a referenced agent is missing. Reopen /custom-workflow."
-                : "Could not manage the workflow. Check your personal agent/workflow definitions and directory permissions.";
-        ctx.ui.notify(message, "error");
-      } finally {
-        managing = false;
-      }
+    if (!ctx.hasUI) {
+      ctx.ui.notify("Manage workflows in an interactive Axon Pi session.", "warning");
+      return;
+    }
+    if (managing) return;
+    if (!ctx.isIdle() || ctx.hasPendingMessages()) {
+      ctx.ui.notify("Wait for the current turn before managing workflows.", "warning");
+      return;
+    }
+    managing = true;
+    try {
+      await manageWorkflow(args, ctx, pi, confirmedLaunches);
+    } catch (error) {
+      const message =
+        error instanceof AgentManagementError
+          ? error.message
+          : isFileSystemError(error, "EEXIST")
+            ? "That workflow already exists. Use edit or choose another name. Nothing was overwritten."
+            : isFileSystemError(error, "ENOENT")
+              ? "The workflow or a referenced agent is missing. Reopen /custom-workflow."
+              : "Could not manage the workflow. Check your personal agent/workflow definitions and directory permissions.";
+      ctx.ui.notify(message, "error");
+    } finally {
+      managing = false;
+    }
   };
   pi.registerCommand("custom-workflow", {
     description: "Create, inspect, edit, remove and run custom multi-agent workflows",
     handler,
   });
-  await registerDefinitionShortcuts(pi, "custom-workflows", handler, (saved) => parseWorkflow(saved.content, saved.name));
+  await registerDefinitionShortcuts(pi, "custom-workflows", handler, (saved) =>
+    parseWorkflow(saved.content, saved.name),
+  );
 
   pi.registerTool({
     name: "custom_workflow",
@@ -1753,7 +2017,12 @@ export default async function customWorkflows(pi: ExtensionAPI): Promise<void> {
       additionalProperties: false,
     } as ToolDefinition["parameters"],
     async execute(_id, parameters, signal, onUpdate, ctx) {
-      const request = parameters as { action: string; name?: string; task?: string; inputs?: unknown };
+      const request = parameters as {
+        action: string;
+        name?: string;
+        task?: string;
+        inputs?: unknown;
+      };
       const agents = await availableAgents();
       if (request.action === "list") {
         const details = {
@@ -1789,7 +2058,9 @@ export default async function customWorkflows(pi: ExtensionAPI): Promise<void> {
         throw new AgentManagementError("Provide a non-empty workflow task of at most 64 KiB.");
       }
       const tree = await loadWorkflowTree(workflow);
-      const resolved = resolveWorkflowInputs(workflow, tree, request.inputs, { allowAnswers: false });
+      const resolved = resolveWorkflowInputs(workflow, tree, request.inputs, {
+        allowAnswers: false,
+      });
       const requirements = workflowRequirements(workflow, tree);
       if (
         requirements.hostSteps.length > 0 &&

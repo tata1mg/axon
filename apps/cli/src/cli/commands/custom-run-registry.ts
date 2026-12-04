@@ -94,21 +94,40 @@ export async function writeRunRecord(paths: AxonPaths, record: RunRecord): Promi
 
 export async function readRunRecord(paths: AxonPaths, id: string): Promise<RunRecord | undefined> {
   if (!isRunId(id)) return undefined;
-  const value = await readPrivateJson(join(runDirectory(paths, id), "record.json"), RECORD_LIMIT_BYTES);
+  const value = await readPrivateJson(
+    join(runDirectory(paths, id), "record.json"),
+    RECORD_LIMIT_BYTES,
+  );
   return isRecord(value) && value.id === id ? value : undefined;
 }
 
-export async function writeRunResult(paths: AxonPaths, id: string, envelope: unknown): Promise<void> {
+export async function writeRunResult(
+  paths: AxonPaths,
+  id: string,
+  envelope: unknown,
+): Promise<void> {
   await atomicJson(join(runDirectory(paths, id), "result.json"), envelope);
 }
 
-export async function readRunResult(paths: AxonPaths, id: string): Promise<Record<string, unknown> | undefined> {
-  const value = await readPrivateJson(join(runDirectory(paths, id), "result.json"), RESULT_LIMIT_BYTES);
-  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+export async function readRunResult(
+  paths: AxonPaths,
+  id: string,
+): Promise<Record<string, unknown> | undefined> {
+  const value = await readPrivateJson(
+    join(runDirectory(paths, id), "result.json"),
+    RESULT_LIMIT_BYTES,
+  );
+  return value !== null && typeof value === "object"
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 /** Background requests carry task text, so the owner removes them as soon as it reads them. */
-export async function writeRunRequest(paths: AxonPaths, id: string, request: unknown): Promise<void> {
+export async function writeRunRequest(
+  paths: AxonPaths,
+  id: string,
+  request: unknown,
+): Promise<void> {
   await atomicJson(join(runDirectory(paths, id), "request.json"), request);
 }
 
@@ -138,15 +157,22 @@ export async function listRunRecords(paths: AxonPaths): Promise<RunRecord[]> {
 }
 
 /** Accept the Axon run ID or the engine run ID reported in result envelopes. */
-export async function resolveRunRecord(paths: AxonPaths, reference: string): Promise<RunRecord | undefined> {
+export async function resolveRunRecord(
+  paths: AxonPaths,
+  reference: string,
+): Promise<RunRecord | undefined> {
   const direct = await readRunRecord(paths, reference);
   if (direct) return direct;
   return (await listRunRecords(paths)).find((record) => record.engineRunId === reference);
 }
 
-export function ownerLiveness(record: RunRecord, now = Date.now()): "finished" | "alive" | "exited" {
+export function ownerLiveness(
+  record: RunRecord,
+  now = Date.now(),
+): "finished" | "alive" | "exited" {
   if (record.state === "finished") return "finished";
-  if (record.ownerPid === undefined || now - record.updatedAt > OWNER_STALE_AFTER_MS) return "exited";
+  if (record.ownerPid === undefined || now - record.updatedAt > OWNER_STALE_AFTER_MS)
+    return "exited";
   try {
     process.kill(record.ownerPid, 0);
     return "alive";

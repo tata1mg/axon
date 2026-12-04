@@ -59,8 +59,7 @@ export function createBackupRelay(paths: AxonPaths) {
         } catch (error) {
           // Pi assigns a filename before the first conversation message persists it.
           // Match capturePiSession's missing-file handling, but still reject unsafe files.
-          if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
-            throw error;
+          if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
           delete capture.source;
         }
       }

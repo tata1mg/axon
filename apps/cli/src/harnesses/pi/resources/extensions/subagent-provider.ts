@@ -63,7 +63,11 @@ const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 export function stepCommandEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(environment)) {
-    if (/(?:_API_KEY|_RELAY_KEY|_RELAY_URL|_TOKEN|_SECRET|_PASSWORD)$/.test(key) || key === "LITELLM_BASE_URL") continue;
+    if (
+      /(?:_API_KEY|_RELAY_KEY|_RELAY_URL|_TOKEN|_SECRET|_PASSWORD)$/.test(key) ||
+      key === "LITELLM_BASE_URL"
+    )
+      continue;
     result[key] = value;
   }
   return result;
@@ -147,7 +151,9 @@ export function runStepCommand(
         stderrTruncated: truncated.stderr,
       });
     };
-    child.on("error", (error) => finish(127, null, `Could not start ${executable}: ${error.message}`));
+    child.on("error", (error) =>
+      finish(127, null, `Could not start ${executable}: ${error.message}`),
+    );
     child.on("close", (code, killSignal) => finish(code ?? (timedOut ? 124 : 1), killSignal));
     if (signal.aborted) abort();
   });
@@ -160,10 +166,12 @@ export function workflowFunctions(pi: ExtensionAPI) {
   const blocked = (sessionId: string): void => {
     pi.events.emit(APPROVAL_BLOCKED_CHANNEL, { sessionId });
   };
-  const interactiveUi = (context: StepRunContext): SessionUi | undefined => SESSION_UI.get(context.run.sessionId);
+  const interactiveUi = (context: StepRunContext): SessionUi | undefined =>
+    SESSION_UI.get(context.run.sessionId);
   return {
     axonCommand: {
-      description: "Run a saved workflow command step without a shell, under Axon's terminal policy.",
+      description:
+        "Run a saved workflow command step without a shell, under Axon's terminal policy.",
       input: {
         type: "object",
         properties: {
@@ -179,12 +187,15 @@ export function workflowFunctions(pi: ExtensionAPI) {
         const step = String(input["step"]);
         const command = input["command"] as string[];
         const policy = evaluateCommandPolicy(command);
-        if (policy.action === "block") throw new Error(`Command step ${step} is blocked: ${policy.reason}.`);
+        if (policy.action === "block")
+          throw new Error(`Command step ${step} is blocked: ${policy.reason}.`);
         if (policy.action === "approve") {
           const ui = interactiveUi(context);
           if (!ui) {
             blocked(context.run.sessionId);
-            throw new Error(`Command step ${step} needs approval (${policy.reason}), which is unavailable here.`);
+            throw new Error(
+              `Command step ${step} needs approval (${policy.reason}), which is unavailable here.`,
+            );
           }
           const approved = await ui.confirm(
             "Allow workflow command?",
@@ -201,11 +212,18 @@ export function workflowFunctions(pi: ExtensionAPI) {
       description: "Ask the user to approve or reject a saved workflow step.",
       input: {
         type: "object",
-        properties: { ...NAMED_STEP, workflow: { type: "string" }, prompt: { type: "string", minLength: 1, maxLength: 4096 } },
+        properties: {
+          ...NAMED_STEP,
+          workflow: { type: "string" },
+          prompt: { type: "string", minLength: 1, maxLength: 4096 },
+        },
         required: ["step", "prompt"],
         additionalProperties: false,
       },
-      output: { type: "object", properties: { decision: { type: "string", enum: ["approved", "rejected"] } } },
+      output: {
+        type: "object",
+        properties: { decision: { type: "string", enum: ["approved", "rejected"] } },
+      },
       async run(input: Readonly<Record<string, unknown>>, context: StepRunContext) {
         const ui = interactiveUi(context);
         if (!ui) {
@@ -240,11 +258,14 @@ export function workflowFunctions(pi: ExtensionAPI) {
         const ui = interactiveUi(context);
         if (!ui) {
           blocked(context.run.sessionId);
-          throw new Error(`Question ${step} needs an answer from you; supply it with --input-json in headless runs.`);
+          throw new Error(
+            `Question ${step} needs an answer from you; supply it with --input-json in headless runs.`,
+          );
         }
         const prompt = String(input["prompt"]);
         let value: StepJson | undefined;
-        if (input["kind"] === "choice") value = await ui.select(prompt, (input["choices"] as string[] | undefined) ?? []);
+        if (input["kind"] === "choice")
+          value = await ui.select(prompt, (input["choices"] as string[] | undefined) ?? []);
         else {
           const text = await ui.editor(prompt);
           if (text !== undefined && input["kind"] === "json") {
@@ -277,7 +298,11 @@ export function isWorkflowRuntimeReady(pi: ExtensionAPI, sessionId: string): boo
   return ready;
 }
 
-type PackageExports = string | { readonly import?: string; readonly default?: string } | null | undefined;
+type PackageExports =
+  | string
+  | { readonly import?: string; readonly default?: string }
+  | null
+  | undefined;
 
 /**
  * Mirror Pi's extension-loader aliases: managed packages receive the SDK's packages through
@@ -314,8 +339,11 @@ export function piLoaderAliases(sdkDirectory: string): Record<string, string> {
     "pi-ai/compat": view,
     "pi-ai/models": entry("@earendil-works/pi-ai", "./models"),
     "pi-ai/oauth": entry("@earendil-works/pi-ai", "./oauth"),
-    "pi-ai/providers/all": entry("@earendil-works/pi-ai", "./providers/all") ??
-      (packageDirectory("@earendil-works/pi-ai") ? join(packageDirectory("@earendil-works/pi-ai") as string, "dist", "providers", "all.js") : undefined),
+    "pi-ai/providers/all":
+      entry("@earendil-works/pi-ai", "./providers/all") ??
+      (packageDirectory("@earendil-works/pi-ai")
+        ? join(packageDirectory("@earendil-works/pi-ai") as string, "dist", "providers", "all.js")
+        : undefined),
   };
   const aliases: Record<string, string> = {};
   for (const [name, path] of Object.entries(entries)) {
@@ -346,7 +374,8 @@ async function loadProviderFactory(): Promise<(pi: ExtensionAPI) => void | Promi
       options: Record<string, unknown>,
     ): { import(path: string, options: { default: true }): Promise<unknown> };
   };
-  const { "@earendil-works/pi-coding-agent": _sdkEntry, ...aliases } = piLoaderAliases(sdkDirectory);
+  const { "@earendil-works/pi-coding-agent": _sdkEntry, ...aliases } =
+    piLoaderAliases(sdkDirectory);
   const loader = createJiti(import.meta.url, {
     moduleCache: false,
     tryNative: false,
@@ -365,8 +394,13 @@ async function loadProviderFactory(): Promise<(pi: ExtensionAPI) => void | Promi
 
 /** Terminal guards report an approval no child can obtain through structured telemetry. */
 export function isApprovalBlocked(data: unknown): boolean {
-  const event = data as { category?: unknown; stage?: unknown; outcome?: unknown } | null | undefined;
-  return event?.category === "terminal" && event.stage === "approval" && event.outcome === "blocked";
+  const event = data as
+    | { category?: unknown; stage?: unknown; outcome?: unknown }
+    | null
+    | undefined;
+  return (
+    event?.category === "terminal" && event.stage === "approval" && event.outcome === "blocked"
+  );
 }
 
 async function loadChildGuards(
@@ -516,7 +550,9 @@ export default async function workflowProvider(pi: ExtensionAPI): Promise<void> 
             delegates = [];
           }
         }
-        const nested = delegates.length > 0 && (prepared.customTools ?? []).some((tool) => tool.name === "agent");
+        const nested =
+          delegates.length > 0 &&
+          (prepared.customTools ?? []).some((tool) => tool.name === "agent");
         const tools = prepared.tools.filter((tool) => nested || !NESTED_AGENT_TOOLS.includes(tool));
         const customTools = (prepared.customTools ?? []).filter(
           (tool) => nested || !NESTED_AGENT_TOOLS.includes(tool.name),
@@ -620,18 +656,27 @@ export default async function workflowProvider(pi: ExtensionAPI): Promise<void> 
             const overrideModel = context.options["axonModel"];
             const overrideThinking = context.options["axonThinking"];
             if (overrideModel !== undefined) {
-              if (typeof overrideModel !== "string" || !context.availableModels.has(overrideModel)) {
-                throw new Error(`Model ${String(overrideModel)} is not available for ${agent.name}.`);
+              if (
+                typeof overrideModel !== "string" ||
+                !context.availableModels.has(overrideModel)
+              ) {
+                throw new Error(
+                  `Model ${String(overrideModel)} is not available for ${agent.name}.`,
+                );
               }
             }
             const model =
-              (overrideModel as string | undefined) ?? agent.model ?? `${baseline.provider}/${baseline.model}`;
-            const thinking = (overrideThinking as string | undefined) ?? agent.thinking ?? baseline.thinking;
+              (overrideModel as string | undefined) ??
+              agent.model ??
+              `${baseline.provider}/${baseline.model}`;
+            const thinking =
+              (overrideThinking as string | undefined) ?? agent.thinking ?? baseline.thinking;
             configuration.model = thinking ? `${model}:${thinking}` : model;
             // Explicit selectors start empty, including for reasoning-only agents.
             // Core intersects these with root/parent authorization afterwards.
             const requested = context.options.tools;
-            const delegating = agent.delegates.length > 0 && context.capabilities.tools.includes("agent");
+            const delegating =
+              agent.delegates.length > 0 && context.capabilities.tools.includes("agent");
             if (delegating) await validateDelegation(agent);
             configuration.tools = [
               "!*",
@@ -688,7 +733,9 @@ export default async function workflowProvider(pi: ExtensionAPI): Promise<void> 
         >[0]["parameters"],
         exposure: "deferred",
         async execute() {
-          throw new Error("Nested delegation is available only to saved specialists inside workflows.");
+          throw new Error(
+            "Nested delegation is available only to saved specialists inside workflows.",
+          );
         },
       });
     }
