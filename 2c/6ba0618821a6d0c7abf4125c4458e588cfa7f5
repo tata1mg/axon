@@ -1,0 +1,23 @@
+apps/backend/app/main.py
+  s_86c3256e44fe9a::t_b47b155ede32ff 24
+apps/backend/pyproject.toml
+  s_86c3256e44fe9a::t_b47b155ede32ff 3
+apps/backend/uv.lock
+  s_86c3256e44fe9a::t_747dfd96071a9b 73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2c6ba0618821a6d0c7abf4125c4458e588cfa7f5",
+  "prompts": {},
+  "sessions": {
+    "s_86c3256e44fe9a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "002b53c0-30d6-43e0-b4c7-0fbb22c57135",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
