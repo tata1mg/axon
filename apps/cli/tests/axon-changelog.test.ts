@@ -38,7 +38,7 @@ beforeEach(async () => {
   statePath = join(directory, "axon-changelog.json");
   savedEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
   process.env["PI_CODING_AGENT_DIR"] = directory;
-  process.env["PI_AXON_CLI_VERSION"] = "1.2.1";
+  process.env["PI_AXON_CLI_VERSION"] = "1.3.0";
   savedKeybindings = getKeybindings();
   initTheme("dark", false);
 });
@@ -229,7 +229,7 @@ describe("Axon startup release tracking", () => {
     expect(harness.appendEntry).not.toHaveBeenCalled();
     expect(await Bun.file(statePath).json()).toEqual({
       schemaVersion: 1,
-      lastSeenAxonVersion: "1.2.1",
+      lastSeenAxonVersion: "1.3.0",
     });
     expect((await lstat(statePath)).mode & 0o777).toBe(0o600);
     const inode = (await lstat(statePath)).ino;
@@ -245,7 +245,7 @@ describe("Axon startup release tracking", () => {
     expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(AXON_RELEASES[0].markdown);
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.2.1");
+    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.3.0");
   });
 
   test("resumed conversations defer the upgrade notice and leave state unchanged", async () => {
@@ -320,7 +320,7 @@ test("latest changelog entry matches the CLI release version", async () => {
 });
 
 test("skipped releases include all unseen entries, newest first", () => {
-  expect(newReleaseNotes("1.0.0", "1.2.1")).toBe(
+  expect(newReleaseNotes("1.0.0", "1.3.0")).toBe(
     [
       AXON_RELEASES[0].markdown,
       AXON_RELEASES[1].markdown,

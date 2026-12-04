@@ -1,6 +1,6 @@
 # Telemetry schema
 
-Schema version: 5 (GenAI development conventions from `open-telemetry/semantic-conventions-genai` v0.1.0, pinned Pi 1.7.0 lifecycle attribution).
+Schema version: 5 (GenAI development conventions from `open-telemetry/semantic-conventions-genai` v0.1.0, pinned Pi 1.8.0 lifecycle attribution).
 
 This schema adopts the supplied development conventions; their names are not a promise of stable upstream semantics.
 
