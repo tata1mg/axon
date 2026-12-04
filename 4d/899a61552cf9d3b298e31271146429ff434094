@@ -1,0 +1,28 @@
+apps/backend/app/authentication.py
+  s_05f88494089754::t_8e7fd77138a4f7 45-50
+apps/cli/src/cli/client-config.ts
+  s_05f88494089754::t_5b5312dd6ac13c 7,273,294-301,310
+apps/cli/tests/auth-log.test.ts
+  s_05f88494089754::t_0fcdf0680c764b 16,243,254,261-262,269-271,280
+  s_05f88494089754::t_98a16214092ff7 272-279
+apps/cli/src/hub/catalog-client.ts
+  s_05f88494089754::t_e53624833c36fd 93-94,97,105-107
+apps/backend/app/clients/auth_service.py
+  s_05f88494089754::t_850cbf92f1dc7e 62-68,75-83,186
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4d899a61552cf9d3b298e31271146429ff434094",
+  "prompts": {},
+  "sessions": {
+    "s_05f88494089754": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "513549",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
