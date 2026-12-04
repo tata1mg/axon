@@ -50,6 +50,26 @@ export const AXON_ENVIRONMENT_REGISTRY = Object.freeze({
     mayReachHarness: true,
     safeToPrint: true,
   },
+  // A running Pi tool sets these so a subagent continues its trace; `axon` subagents need them too.
+  AXON_LANGFUSE_TRACE_ID: {
+    owner: "public",
+    consumers: ["Pi request context (subagent Langfuse trace)"],
+    mayReachHarness: true,
+    safeToPrint: true,
+  },
+  // W3C traceparent of the running Pi tool's span, so a subagent's telemetry continues the trace.
+  AXON_TRACEPARENT: {
+    owner: "public",
+    consumers: ["Pi organization telemetry (subagent trace parent)"],
+    mayReachHarness: true,
+    safeToPrint: true,
+  },
+  AXON_LANGFUSE_PARENT_OBSERVATION_ID: {
+    owner: "public",
+    consumers: ["Pi request context (subagent Langfuse parent)"],
+    mayReachHarness: true,
+    safeToPrint: true,
+  },
   AXON_DEBUG: {
     owner: "public-launcher",
     consumers: ["launcher"],

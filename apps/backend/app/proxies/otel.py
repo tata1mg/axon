@@ -16,10 +16,11 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportM
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from starlette.requests import ClientDisconnect
 
-from app.authentication import authenticate_request
+from app.authentication import auth_failure_headers, authenticate_request
 from app.clients.auth_service import AuthServiceError, get_auth_service_client
 from app.core.cli_config import OTEL_PROXY_PATH, OtelProxySettings
 from app.core.config import get_settings
+from app.proxies.langfuse import LangfuseExporter, strip_content, translate
 
 router = APIRouter(prefix=OTEL_PROXY_PATH, tags=["otel"])
 _MESSAGES = {
@@ -58,12 +59,14 @@ async def authenticated_attributes(request: Request) -> dict[str, str]:
         if verified.get("status") == "EXPIRED":
             refreshed = _identity_text(verified.get("encrypted_session_data"), 16384)
             if refreshed is None:
-                raise AuthServiceError("Identity verification returned no refreshed session")
+                raise AuthServiceError(
+                    "Identity verification returned no refreshed session", reason="auth_service_invalid_response"
+                )
             request.state.auth_response_headers["x-session-refresh-token"] = refreshed
             # The response middleware must preserve this newest auth-issued rotation.
             auth_data.session_refresh_token = refreshed
     if email is None or "@" not in email:
-        raise AuthServiceError("Auth service returned incomplete telemetry identity")
+        raise AuthServiceError("Auth service returned incomplete telemetry identity", reason="identity_incomplete")
     if auth_data.session_refresh_token and "x-session-refresh-token" not in request.state.auth_response_headers:
         request.state.auth_response_headers["x-session-refresh-token"] = auth_data.session_refresh_token
     attributes = {
@@ -122,6 +125,7 @@ class OtelProxyRuntime:
     settings: OtelProxySettings
     client: httpx.AsyncClient
     active: int = 0
+    langfuse: LangfuseExporter | None = None
 
     def __post_init__(self) -> None:
         # Limits are per worker; deployment ingress should also enforce global quotas.
@@ -140,13 +144,39 @@ class OtelProxyRuntime:
         return True
 
 
+def _ca_verify() -> ssl.SSLContext | bool:
+    # Honor operator CA trust without enabling ambient proxies or other HTTPX env settings.
+    cafile = os.environ.get("SSL_CERT_FILE") or None
+    capath = os.environ.get("SSL_CERT_DIR") or None
+    return ssl.create_default_context(cafile=cafile, capath=capath) if cafile or capath else True
+
+
+def _langfuse_exporter(settings: OtelProxySettings, verify: ssl.SSLContext | bool) -> LangfuseExporter | None:
+    langfuse = settings.langfuse
+    if langfuse is None:
+        return None
+    telemetry = getattr(get_settings(), "cli_telemetry", None)
+    if telemetry is not None and telemetry.trace_sample_ratio < 1:
+        logger.warning(
+            "Langfuse export is enabled but CLI trace sampling is %s; Langfuse traces will have gaps",
+            telemetry.trace_sample_ratio,
+        )
+    client = httpx.AsyncClient(
+        verify=verify,
+        timeout=httpx.Timeout(langfuse.request_timeout_seconds),
+        limits=httpx.Limits(max_connections=4),
+        follow_redirects=False,
+        trust_env=False,
+    )
+    exporter = LangfuseExporter(langfuse, client)
+    exporter.start()
+    return exporter
+
+
 async def initialize_otel_proxy(app: FastAPI) -> None:
     settings = get_settings().otel_proxy
     if settings is not None:
-        # Honor operator CA trust without enabling ambient proxies or other HTTPX env settings.
-        cafile = os.environ.get("SSL_CERT_FILE") or None
-        capath = os.environ.get("SSL_CERT_DIR") or None
-        verify = ssl.create_default_context(cafile=cafile, capath=capath) if cafile or capath else True
+        verify = _ca_verify()
         client = httpx.AsyncClient(
             verify=verify,
             timeout=httpx.Timeout(settings.request_timeout_seconds, connect=settings.connect_timeout_seconds),
@@ -154,14 +184,21 @@ async def initialize_otel_proxy(app: FastAPI) -> None:
             follow_redirects=False,
             trust_env=False,
         )
-        app.state.otel_proxy = OtelProxyRuntime(settings, client)
+        app.state.otel_proxy = OtelProxyRuntime(settings, client, langfuse=_langfuse_exporter(settings, verify))
 
 
 async def close_otel_proxy(app: FastAPI) -> None:
     runtime = getattr(app.state, "otel_proxy", None)
     if runtime is not None:
-        await runtime.client.aclose()
-        app.state.otel_proxy = None
+        try:
+            if runtime.langfuse is not None:
+                try:
+                    await runtime.langfuse.close()
+                finally:
+                    await runtime.langfuse.client.aclose()
+        finally:
+            await runtime.client.aclose()
+            app.state.otel_proxy = None
 
 
 async def _read_body(request: Request, maximum: int) -> bytes:
@@ -197,9 +234,9 @@ def _decode_body(body: bytes, encoding: str, maximum: int) -> bytes:
     return body
 
 
-async def _attributed_payload(
+async def _attributed_message(
     request: Request, settings: OtelProxySettings, signal: str, identity: dict[str, str]
-) -> bytes:
+) -> Message:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/x-protobuf":
         raise _error(415, "Expected OTLP protobuf")
@@ -217,10 +254,28 @@ async def _attributed_payload(
     except DecodeError:
         raise _error(400, "Invalid OTLP payload") from None
     rewrite_identity(message, identity)
+    return message
+
+
+def _serialized(message: Message, settings: OtelProxySettings) -> bytes:
     body = message.SerializeToString()
     if len(body) > settings.max_decoded_body_bytes:
         raise _error(413, "Attributed telemetry payload too large")
     return body
+
+
+def _fan_out_traces(runtime: OtelProxyRuntime, message: ExportTraceServiceRequest) -> None:
+    """Queue Langfuse observations, then drop content from the collector copy unless configured."""
+    # Before forwarding and regardless of the collector's result: a client retry after a collector
+    # failure only re-upserts the same Langfuse observations by span id.
+    if runtime.langfuse is not None:
+        try:
+            runtime.langfuse.enqueue(translate(message, runtime.langfuse.settings.environment))
+        except Exception as exc:  # noqa: BLE001 - Langfuse fan-out must never fail collector ingestion
+            # No traceback: frames hold prompt/tool content.
+            logger.error("Langfuse translation failed error=%s", type(exc).__name__)
+    if not runtime.settings.forward_content:
+        strip_content(message)
 
 
 async def _collector_response(upstream: httpx.Response, headers: dict[str, str]) -> Response:
@@ -269,7 +324,7 @@ def _session_refresh(request: Request) -> str | None:
 
 def _auth_error(request: Request, exc: AuthServiceError) -> HTTPException:
     detail = {401: "Authentication required", 403: "Access denied"}.get(exc.status_code, "Auth service is unavailable")
-    headers: dict[str, str] = {}
+    headers = auth_failure_headers(exc)
     # Only backend session rejection may suppress subsequent client exports.
     # Collector statuses/headers must never masquerade as this auth signal. auth_data
     # is set once the session itself was accepted: a later identity failure must not
@@ -298,8 +353,10 @@ async def ingest(request: Request, signal: str) -> Response:
             headers["x-session-refresh-token"] = refresh
         if not runtime.admit(identity["axon.user_id"]):
             raise _error(429, "Telemetry rate limit exceeded", headers={"Retry-After": "60"})
-        body = await _attributed_payload(request, runtime.settings, signal, identity)
-        return await _forward(runtime, signal, body, headers)
+        message = await _attributed_message(request, runtime.settings, signal, identity)
+        if signal == "traces":
+            _fan_out_traces(runtime, message)
+        return await _forward(runtime, signal, _serialized(message, runtime.settings), headers)
     except ClientDisconnect:
         # No complete batch exists to attribute/forward. The client is already gone;
         # return the conventional cancellation status and release capacity normally.

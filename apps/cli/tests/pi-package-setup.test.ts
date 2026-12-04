@@ -233,15 +233,15 @@ describe("Pi package manifest", () => {
       },
       {
         id: "pi-provider-litellm",
-        installTarget: "npm:pi-provider-litellm@4.9.0",
+        installTarget: "npm:pi-provider-litellm@4.10.0",
         updateOwner: "axon",
-        versionPolicy: { kind: "exact", version: "4.9.0" },
+        versionPolicy: { kind: "exact", version: "4.10.0" },
       },
       {
         id: "pi-extensible-workflows",
-          installTarget: "npm:pi-extensible-workflows@6.4.0",
-          updateOwner: "axon",
-          versionPolicy: { kind: "exact", version: "6.4.0" },
+        installTarget: "npm:pi-extensible-workflows@6.4.0",
+        updateOwner: "axon",
+        versionPolicy: { kind: "exact", version: "6.4.0" },
       },
       {
         id: "pi-review",
@@ -1021,6 +1021,7 @@ describe("package and resource locks", () => {
       "tui-default-model.ts",
       "axon.ts",
       "axon-changelog.ts",
+      "axon-update-notice.ts",
       "axon-auth.ts",
       "pi-org-telemetry.mjs",
       "custom-agents.ts",

@@ -1,5 +1,7 @@
 import { isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 
 import {
   createOtlpNetworkExportDelegate,
@@ -22,12 +24,16 @@ import type { ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import type { ResourceMetrics } from "@opentelemetry/sdk-metrics";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 
+import { logDroppedRotation } from "../../../../../cli/auth/auth-log.ts";
 import { loadEncryptedSession, refreshEncryptedSession } from "../../../../../cli/auth/session.ts";
 import { SERVICE_ENDPOINTS } from "../../../../../product/endpoints.ts";
 import { resolveAxonPaths } from "../../../../../product/paths.ts";
 import { parseServiceOrigin } from "../../../../../product/service-origin.ts";
 
 const MAX_RESPONSE_BYTES = 65536;
+/** Smaller batches gain nothing from compression; captured content compresses several-fold. */
+const GZIP_MINIMUM_BYTES = 1024;
+const gzipAsync = promisify(gzip);
 const RETRYABLE = new Set([429, 502, 503, 504]);
 
 async function boundedBody(response: Response, signal: AbortSignal): Promise<Uint8Array> {
@@ -111,6 +117,9 @@ export class ManagedOtlpTransport implements IExporterTransport {
     signal: AbortSignal,
   ): Promise<ExportResponse> {
     try {
+      // Compressed once for every attempt; the backend accepts gzip and bounds what it inflates.
+      const compressed = data.byteLength >= GZIP_MINIMUM_BYTES;
+      const body = compressed ? await gzipAsync(data) : Buffer.from(data);
       for (let attempt = 0; attempt < 3; attempt++) {
         signal.throwIfAborted();
         const relayOrigin = process.env["PI_AXON_AUTH_RELAY_URL"];
@@ -124,8 +133,12 @@ export class ManagedOtlpTransport implements IExporterTransport {
         if (session === this.rejectedSession) throw new Error("Rejected managed session");
         const response = await fetch(this.url, {
           method: "POST",
-          headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/x-protobuf" },
-          body: Buffer.from(data),
+          headers: {
+            Authorization: `Bearer ${session}`,
+            "Content-Type": "application/x-protobuf",
+            ...(compressed ? { "Content-Encoding": "gzip" } : {}),
+          },
+          body,
           redirect: "error",
           cache: "no-store",
           signal,
@@ -141,9 +154,15 @@ export class ManagedOtlpTransport implements IExporterTransport {
           ) {
             // The backend already accepted this batch, and a retry reloads whichever
             // session is stored, so a failed save must not fail the export.
-            await refreshEncryptedSession(this.paths, session, refreshed, signal).catch(
-              () => false,
-            );
+            await refreshEncryptedSession(this.paths, session, refreshed, {
+              signal,
+              source: "otel_exporter",
+            }).catch(async () => {
+              await logDroppedRotation(this.paths, "otel_exporter", session, {
+                outcome: "save_failed",
+              });
+              return false;
+            });
           }
           if (response.status === 200) {
             return { status: "success", data: await boundedBody(response, signal) };

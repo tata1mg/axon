@@ -7,6 +7,7 @@ import { loadEncryptedSession, saveEncryptedSession } from "../src/cli/auth/sess
 import { normalizeManifestPackages } from "../src/harnesses/pi/setup/packages/manifest.ts";
 import { AXON_MANIFEST } from "../src/product/manifest.ts";
 import { resolveAxonPaths } from "../src/product/paths.ts";
+import { requestBody } from "./fixtures/otlp-body.ts";
 import { writePiPackageFixture } from "./fixtures/pi-packages.ts";
 
 let root: string;
@@ -102,7 +103,7 @@ beforeAll(async () => {
         );
       }
       if (path.startsWith("/api/v1/otel/")) {
-        productBodies.push(Buffer.from(await request.arrayBuffer()));
+        productBodies.push(await requestBody(request));
         return new Response(null, { headers: { "content-type": "application/x-protobuf" } });
       }
       return Response.json({ mcpServers: {} });

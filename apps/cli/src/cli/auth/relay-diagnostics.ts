@@ -1,16 +1,14 @@
-import { constants } from "node:fs";
-import { lstat, mkdir, open, rename } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 import { BUILD_INFO } from "../../build-info.ts";
-import { withFileLock } from "../../launcher/file-lock.ts";
 import { PRODUCT_IDENTITY } from "../../product/identity.ts";
 import type { AxonPaths } from "../../product/paths.ts";
+import { authReasonCode } from "./auth-log.ts";
+import { appendBoundedLog } from "./bounded-log.ts";
 import { createRelayRedactor, relayErrorDetails } from "./relay-error-details.ts";
 import { type RelayHttpError, relayHttpError } from "./relay-http-errors.ts";
 
-const MAX_LOG_BYTES = 1024 * 1024;
 const MAX_RECORD_BYTES = 64 * 1024;
 const MAX_ERROR_BODY_BYTES = 8192;
 type DiagnosticContext = Record<string, string | number | boolean | null>;
@@ -39,61 +37,6 @@ export interface RelayRequestDiagnostics {
     bytesReceived?: number,
     context?: DiagnosticContext,
   ): Promise<void>;
-}
-
-async function appendDiagnostic(paths: AxonPaths, logFile: string, line: string): Promise<void> {
-  // Multiple Axon launches share this bounded log. A busy/unwritable log must never
-  // replace the model error or print diagnostics over Pi's terminal.
-  try {
-    await withFileLock(
-      join(paths.locks, "relay-log.lock"),
-      async () => {
-        const directory = dirname(logFile);
-        await mkdir(directory, { recursive: true, mode: 0o700 });
-        const directoryStatus = await lstat(directory);
-        if (
-          !directoryStatus.isDirectory() ||
-          (process.getuid !== undefined && directoryStatus.uid !== process.getuid())
-        ) {
-          return;
-        }
-        const openLog = () =>
-          open(
-            logFile,
-            constants.O_WRONLY |
-              constants.O_APPEND |
-              constants.O_CREAT |
-              constants.O_NOFOLLOW |
-              constants.O_NONBLOCK,
-            0o600,
-          );
-        let file = await openLog();
-        try {
-          const status = await file.stat();
-          if (
-            !status.isFile() ||
-            status.nlink !== 1 ||
-            (process.getuid !== undefined && status.uid !== process.getuid())
-          ) {
-            return;
-          }
-          await file.chmod(0o600);
-          if (status.size + Buffer.byteLength(line) > MAX_LOG_BYTES) {
-            await file.close();
-            await rename(logFile, `${logFile}.1`);
-            file = await openLog();
-          }
-          await file.chmod(0o600);
-          await file.writeFile(line, "utf8");
-        } finally {
-          await file.close();
-        }
-      },
-      { timeoutMs: 250, retryDelayMs: 25 },
-    );
-  } catch {
-    // Best effort only; never log the logging failure or its potentially private path.
-  }
 }
 
 /**
@@ -188,6 +131,13 @@ export function createRelayDiagnostics(paths: AxonPaths): {
             cfRay: response.headers.get("cf-ray"),
             cfMitigated: response.headers.get("cf-mitigated"),
             retryAfter: response.headers.get("retry-after"),
+            // Which layer rejected the credential, and why, as reported by the Axon backend.
+            ...(response.status === 401 || response.status === 403
+              ? {
+                  authReason: authReasonCode(response.headers.get("x-axon-auth-reason")) ?? null,
+                  errorSource: authReasonCode(response.headers.get("x-axon-error-source")) ?? null,
+                }
+              : {}),
           };
         },
         chunk(bytes) {
@@ -254,7 +204,9 @@ export function createRelayDiagnostics(paths: AxonPaths): {
               record["detailsTruncated"] = true;
               line = JSON.stringify(record);
             }
-            await appendDiagnostic(paths, logFile, `${line}\n`);
+            // Multiple Axon launches share this bounded log. A busy/unwritable log must never
+            // replace the model error or print diagnostics over Pi's terminal.
+            await appendBoundedLog(join(paths.locks, "relay-log.lock"), logFile, `${line}\n`);
           } catch {
             // No recursive logging and no console output.
           }

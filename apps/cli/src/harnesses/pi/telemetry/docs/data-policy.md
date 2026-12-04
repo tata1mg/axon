@@ -34,6 +34,10 @@ The slug names private repositories and self-hosted Git hosts. It is present on 
 
 ## Never collected
 
+Everything in this list holds unless the backend turns on the managed content policy described
+under [Content capture](#content-capture-managed-opt-in). Without that policy none of it is read
+for export.
+
 - prompt, completion, or system-prompt text;
 - image data;
 - file contents, tool argument values/payloads, or successful tool results (failed results contribute only the bounded, redacted excerpt described under Errors);
@@ -47,6 +51,36 @@ The slug names private repositories and self-hosted Git hosts. It is present on 
 - stack traces.
 
 The extension measures prompt length, image count, context-window token counts, tool-input size, and tool-output text length and image count without retaining those payloads. Image bytes are never read. To flag a compacted request context, the `context` hook reads only each message's role (looking for a compaction summary); message content is never read or kept. To time the first streamed chunk, `message_update` checks only a delta's event type and whether it is empty.
+
+## Content capture (managed opt-in)
+
+`CLI_CLIENT_CONFIG.TELEMETRY.CAPTURE_CONTENT` on the backend turns this on; there is no local
+switch, and environment-fallback (unmanaged) telemetry never captures content. With it on, the
+extension adds:
+
+| Span | Attribute | Content |
+|---|---|---|
+| `invoke_agent pi` | `gen_ai.input.messages` | The prompt (or the message an extension sent), as OTel GenAI message JSON |
+| `invoke_agent pi` | `gen_ai.output.messages` | The last assistant text of the interaction |
+| `execute_tool {name}` | `gen_ai.tool.call.arguments` | The tool's arguments as JSON |
+| `execute_tool {name}` | `gen_ai.tool.call.result` | The text of the tool's result (images become `[image]`) |
+| `pi.session.compaction` | `gen_ai.output.messages` | The summary that replaced the compacted history |
+
+Each value is cut to 32,000 characters before any pattern runs over it, then passes credential
+redaction: private keys, credentials in URLs, bearer tokens, `key=value`/`"key": value` secrets,
+and opaque tokens (`sk-…`, Langfuse public keys, GitHub/Slack tokens, AWS access keys, JWTs). Paths
+and whitespace are kept, unlike error excerpts. Redaction is best-effort pattern matching.
+Message text (prompt, answer, compaction summary) also drops control characters such as terminal
+escapes, so its JSON always fits the span attribute limit instead of being cut mid-document. Trace
+batches are sent as requests of at most 1 MiB uncompressed, so large content never gets a whole
+batch rejected.
+
+The backend proxy forwards these spans to Langfuse and, unless `PROXY.FORWARD_CONTENT` is set,
+removes the content attributes from the copy it sends to the collector. Batches of 1 KiB or more
+travel gzip-compressed.
+
+`axon.observation.parent_id` (on tool spans) and `AXON_TRACEPARENT` (a W3C traceparent in the
+environment of a running tool, so a subagent continues the trace) carry span ids only.
 
 ## Paths
 

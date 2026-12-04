@@ -101,12 +101,13 @@ describe("shared Python/JavaScript launch preference contract", () => {
   });
 });
 
-test("all ten allowlisted environment mappings override local values without changing parent or unrelated values", () => {
+test("all eleven allowlisted environment mappings override local values without changing parent or unrelated values", () => {
   const config = parseClientConfig({
     schemaVersion: 1,
     compaction: {
       enabled: false,
       model: "litellm/team/summary",
+      thinkingLevel: "low",
       thresholdTokens: 80000,
       maxOutputTokens: 8192,
       timeoutMs: 120000,
@@ -117,6 +118,7 @@ test("all ten allowlisted environment mappings override local values without cha
   const expected = {
     PI_COMPACTION_ENABLED: "false",
     PI_COMPACTION_MODEL: "litellm/team/summary",
+    PI_COMPACTION_THINKING_LEVEL: "low",
     PI_COMPACTION_THRESHOLD_TOKENS: "80000",
     PI_COMPACTION_MAX_OUTPUT_TOKENS: "8192",
     PI_COMPACTION_TIMEOUT_MS: "120000",

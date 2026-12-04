@@ -17,6 +17,7 @@ import { isCiEnvironment } from "../harnesses/pi/setup/packages/invocation.ts";
 import { LauncherError } from "../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../launcher/exit-status.ts";
 import { FileLockTimeoutError, withFileLock } from "../launcher/file-lock.ts";
+import { sameFile } from "../launcher/managed-binary.ts";
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../product/endpoints.ts";
 import { type AxonPaths, resolveAxonPaths } from "../product/paths.ts";
 import {
@@ -39,6 +40,7 @@ import {
   ReleaseAccessError,
   type ReleaseClient,
 } from "./release.ts";
+import { recordUpdateStatus } from "./status.ts";
 
 const BACKGROUND_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const FAILED_CHECK_INTERVAL_MS = 60 * 60 * 1000;
@@ -71,7 +73,7 @@ export interface UpdateContext {
   readonly client: ReleaseClient;
   readonly verifySignature?: (path: string) => Promise<void>;
   readonly onProgress?: ((progress: UpdateProgress) => void) | undefined;
-  /** Only explicit channel selection may move to an older release. */
+  /** Set only by `axon update --channel`; the only way to move to an older release. */
   readonly channel?: ReleaseChannel;
   /** How long to wait for another updater; the file-lock default when unset. */
   readonly lockTimeoutMs?: number;
@@ -159,7 +161,8 @@ async function probeVersion(binary: string): Promise<string | undefined> {
       timeout: 10_000,
     });
     const output = await new Response(probe.stdout).text();
-    // --version includes the persisted update channel, not just the binary version.
+    // Beta builds append the update channel to --version; stable builds must print the bare
+    // version, which every released stable updater compares exactly.
     const reported = output.trim().replace(/ \(channel: (?:stable|beta|unknown)\)$/, "");
     return (await probe.exited) === 0 ? reported : undefined;
   } catch {
@@ -168,10 +171,12 @@ async function probeVersion(binary: string): Promise<string | undefined> {
 }
 
 /**
- * Recheck under the update lock: another Axon process (usually the background worker) may
- * already have installed `version` or something newer. Never replace a newer binary, except
- * when the user explicitly switches channels (e.g. beta to stable), which may move backwards.
- * An unknown version is a failure, not "older": guessing could overwrite another install.
+ * Another Axon process (usually the detached background worker) may already have installed
+ * `version` since this launcher started. The executable path then resolves to the new file, so
+ * only the managed binary's own version can tell. Avoids downloading the same release twice,
+ * and never replaces a binary newer than `version`, except when the user explicitly switches
+ * channels (beta to stable may move backwards). An unknown version is a failure, not "older":
+ * guessing would let a stale launcher overwrite whatever another process installed.
  */
 async function alreadyInstalled(context: UpdateContext, version: string): Promise<boolean> {
   const installed = await probeVersion(context.paths.managedBinary);
@@ -183,11 +188,9 @@ async function alreadyInstalled(context: UpdateContext, version: string): Promis
   return switchingChannel ? order === 0 : order >= 0;
 }
 
+/** Automatic and plain `axon update` runs follow the saved channel; stable when none is saved. */
 function selectedClient(context: UpdateContext): ReleaseClient {
-  return {
-    ...context.client,
-    channel: context.channel ?? readReleaseChannel(context.paths.home),
-  };
+  return { ...context.client, channel: context.channel ?? readReleaseChannel(context.paths.home) };
 }
 
 async function latest(context: UpdateContext): Promise<string> {
@@ -203,6 +206,7 @@ export async function checkForUpdate(
   try {
     const version = await latest(context);
     const order = Bun.semver.order(version, context.build.version);
+    // Switching channels may install an older release, never the same one again.
     const switching =
       context.channel !== undefined &&
       (context.channel !== describeReleaseChannel(context.paths.home) ||
@@ -244,15 +248,36 @@ async function performUpdate(context: UpdateContext): Promise<UpdateOutcome> {
   if (!version) {
     if (context.channel !== undefined)
       await saveReleaseChannel(context.paths.home, context.channel);
+    // Clears an older "available" status once this build has caught up.
+    await recordUpdateStatus(context.paths, context.build.version, context.build.version);
     return { version: undefined, installedHere: false };
   }
+  // The process that installed it recorded the status.
   if (await alreadyInstalled(context, version)) {
     if (context.channel !== undefined)
       await saveReleaseChannel(context.paths.home, context.channel);
     return { version, installedHere: false };
   }
   context.onProgress?.({ stage: "download", version });
+  try {
+    await activateRelease(context, target, version);
+  } catch (error) {
+    // Sessions can still offer the release, for `axon update` to retry. Label the managed
+    // binary with this build's version only while it is still this build.
+    if (await sameFile(context.executable, context.paths.managedBinary)) {
+      await recordUpdateStatus(context.paths, context.build.version, version);
+    }
+    throw error;
+  }
+  await recordUpdateStatus(context.paths, version, version);
+  return { version, installedHere: true };
+}
 
+async function activateRelease(
+  context: UpdateContext,
+  target: ReleaseTarget,
+  version: string,
+): Promise<void> {
   // The staging directory lives on the same filesystem as the installed binary.
   const staging = await mkdtemp(join(context.paths.bin, ".axon-update-"));
   try {
@@ -275,8 +300,8 @@ async function performUpdate(context: UpdateContext): Promise<UpdateOutcome> {
     }
     if (context.channel !== undefined) {
       try {
-        // Commit opt-in only after verification and activation. On a persistence
-        // failure restore the executable; do not leave a beta binary on stable.
+        // Commit the selection only after verification and activation. If it cannot be saved,
+        // restore the previous executable: never leave a beta binary on the stable channel.
         await saveReleaseChannel(context.paths.home, context.channel);
       } catch (error) {
         await copyFile(context.paths.previousBinary, backup);
@@ -284,7 +309,6 @@ async function performUpdate(context: UpdateContext): Promise<UpdateOutcome> {
         throw error;
       }
     }
-    return { version, installedHere: true };
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
@@ -322,16 +346,13 @@ export async function installUpdate(
       durationMs: Date.now() - startedAt,
     });
     let message = "could not update axon";
-    if (error instanceof ReleaseAccessError) {
-      message = error.message;
-    } else if (busy) {
-      message = "another axon update is already in progress";
-    }
+    if (error instanceof ReleaseAccessError) message = error.message;
+    else if (busy) message = "another axon update is already in progress";
     throw new LauncherError(message, LAUNCHER_EXIT_STATUS.updateFailure, {
       cause: error,
       remediation: busy
         ? "Retry axon update after the other update finishes."
-        : "Keep using the current installation and retry axon update. Beta may be unavailable or paused. To leave beta, run axon update --channel stable.",
+        : "Keep using the current installation and retry axon update. Beta may be unavailable or paused; to leave beta, run axon update --channel stable.",
     });
   }
 }

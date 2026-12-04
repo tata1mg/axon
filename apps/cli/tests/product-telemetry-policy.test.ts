@@ -11,6 +11,7 @@ import {
   initializeProductTelemetry,
 } from "../src/telemetry/client.ts";
 import { emitProductEvent, takeProductEvents } from "../src/telemetry/product-events.ts";
+import { requestBody } from "./fixtures/otlp-body.ts";
 
 const policy = {
   enabled: true,
@@ -60,7 +61,7 @@ for (const mode of [
           });
         }
         expect(request.headers.get("authorization")).toBe("Bearer current-session");
-        exports.push(Buffer.from(await request.arrayBuffer()));
+        exports.push(await requestBody(request));
         return new Response(null, { headers: { "content-type": "application/x-protobuf" } });
       },
     });

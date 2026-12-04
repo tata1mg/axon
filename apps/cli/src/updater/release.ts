@@ -65,10 +65,11 @@ async function request(
     }
     if (!response.ok) {
       await response.body?.cancel();
-      if (client.channel === "beta" && response.status === 503)
+      if (client.channel === "beta" && response.status === 503) {
         throw new ReleaseAccessError(
           "Beta is currently unavailable or paused. Your current installation is unchanged.",
         );
+      }
       throw new Error(`release request failed (HTTP ${response.status})`);
     }
     return response;

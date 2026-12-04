@@ -82,6 +82,7 @@ const config: OrgTelemetryConfig = {
   scheduledDelayMs: 1_000,
   exportTimeoutMs: 3_000,
   shutdownTimeoutMs: 2_000,
+  captureContent: false,
 };
 
 interface Harness {

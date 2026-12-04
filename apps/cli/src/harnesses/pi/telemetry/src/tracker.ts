@@ -3,8 +3,10 @@ import {
   type Context,
   ROOT_CONTEXT,
   type Span,
+  type SpanContext,
   SpanKind,
   SpanStatusCode,
+  TraceFlags,
   trace,
 } from "@opentelemetry/api";
 import {
@@ -12,6 +14,7 @@ import {
   sanitizeProductEvent,
 } from "../../../../telemetry/product-events.ts";
 import {
+  ATTR_AGENT_NAME,
   ATTR_CACHE_READ_TOKENS,
   ATTR_CACHE_WRITE_TOKENS,
   ATTR_CONTEXT_PERCENT,
@@ -25,10 +28,14 @@ import {
   ATTR_COST_INPUT,
   ATTR_COST_OUTPUT,
   ATTR_ERROR_TYPE,
+  ATTR_INPUT_MESSAGES,
   ATTR_INPUT_TOKENS,
+  ATTR_LANGFUSE_LINKED,
   ATTR_LLM_TRUNCATED,
   ATTR_MODE,
+  ATTR_OBSERVATION_PARENT,
   ATTR_OPERATION,
+  ATTR_OUTPUT_MESSAGES,
   ATTR_OUTPUT_TOKENS,
   ATTR_PARENT_SESSION_ID,
   ATTR_PROJECT,
@@ -56,7 +63,9 @@ import {
   ATTR_THINKING_LEVEL,
   ATTR_TIME_TO_FIRST_CHUNK,
   ATTR_TOKEN_MODALITY,
+  ATTR_TOOL_CALL_ARGUMENTS,
   ATTR_TOOL_CALL_ID,
+  ATTR_TOOL_CALL_RESULT,
   ATTR_TOOL_NAME,
   ATTR_TOOL_OUTPUT_IMAGES,
   ATTR_TOOL_OUTPUT_SIZE,
@@ -73,6 +82,7 @@ import {
   SPAN_USER_WAIT,
   semconvProviderName,
 } from "./attributes.ts";
+import { textMessages, toolArgumentsContent, toolResultContent } from "./content.ts";
 import {
   classifyLlmError,
   errorSnippet,
@@ -83,6 +93,7 @@ import {
 import { recordProductEvent } from "./product.ts";
 import { sanitizeError, type ToolOutputSummary } from "./sanitization.ts";
 import type { TelemetryRuntime } from "./telemetry-types.ts";
+import type { SpanIds } from "./trace-context.ts";
 
 interface SpanSlot {
   readonly span: Span;
@@ -94,6 +105,37 @@ interface ToolSlot extends SpanSlot {
   readonly name: string;
   readonly truncatedCall: boolean;
   readonly nested: boolean;
+  readonly parentToolCallId: string | undefined;
+}
+
+/** The ids of an agent (interaction) span, as LiteLLM's Langfuse headers need them. */
+export interface AgentSpanIds {
+  readonly traceId: string;
+  readonly spanId: string;
+  /** Started by another Pi process's tool: it must never rewrite that process's trace. */
+  readonly subagent: boolean;
+}
+
+export interface TrackerOptions {
+  /** Attach prompt, answer and tool content (managed `captureContent` policy). */
+  readonly captureContent?: boolean;
+  /** The parent process's tool span when this Pi is a subagent; interactions hang under it. */
+  readonly parentSpan?: SpanContext;
+  /** `axon.agent.name` on interaction spans. */
+  readonly agentName?: string;
+  /** LiteLLM's Langfuse generations point at these spans (the backend forwards to Langfuse). */
+  readonly langfuseLinked?: boolean;
+}
+
+function randomHex(bytes: number): string {
+  const values = crypto.getRandomValues(new Uint8Array(bytes));
+  // OTel ids are never all zero.
+  values[0] = (values[0] ?? 0) | 1;
+  return Array.from(values, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+function sampled(context: SpanContext): boolean {
+  return (context.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED;
 }
 
 /** The failure that ended an interaction, copied onto its turn, run, and interaction spans. */
@@ -107,6 +149,8 @@ interface CompactionSlot extends SpanSlot {
   readonly reason: string;
   readonly trigger?: CompactionTrigger;
   model?: string;
+  /** Opened by Axon's compaction hook before this extension's `session_before_compact` ran. */
+  awaitingNative?: boolean;
 }
 
 interface LlmSlot extends SpanSlot {
@@ -229,11 +273,14 @@ export interface ToolStartDetails {
   readonly parentToolCallId?: string;
   readonly source?: string;
   readonly scope?: string;
+  /** The tool's arguments; exported only with content capture. */
+  readonly arguments?: unknown;
 }
 
 export interface CompactionStartDetails {
   readonly reason: string;
-  readonly willRetry: boolean;
+  /** Unknown when Axon's compaction hook opens the span before the native hook runs. */
+  readonly willRetry?: boolean;
   readonly tokensBefore?: number;
   readonly model?: string;
   readonly inferred?: boolean;
@@ -325,10 +372,85 @@ export class AgentTelemetryTracker {
   /** Usage recorded during the open interaction, for its `invoke_agent` span and settle log. */
   private interactionUsage: InteractionUsage | undefined;
   private lastFailure: FailureSummary | undefined;
+  private readonly options: TrackerOptions;
+  /** Ids handed out before the next interaction started; it adopts them. */
+  private reservedInteraction: { readonly traceId: string; readonly spanId: string } | undefined;
+  /** The latest assistant text of the open interaction (content capture only). */
+  private lastAssistantText: { readonly text: string; readonly finishReason?: string } | undefined;
 
-  constructor(runtime: TelemetryRuntime, now: () => number = Date.now) {
+  constructor(
+    runtime: TelemetryRuntime,
+    now: () => number = Date.now,
+    options: TrackerOptions = {},
+  ) {
     this.runtime = runtime;
     this.now = now;
+    this.options = options;
+  }
+
+  /** The open interaction's ids, when its trace is exported. */
+  currentAgent(): AgentSpanIds | undefined {
+    if (!this.interaction) return undefined;
+    const context = this.interaction.span.spanContext();
+    if (!sampled(context)) return undefined;
+    return {
+      traceId: context.traceId,
+      spanId: context.spanId,
+      subagent: this.options.parentSpan !== undefined,
+    };
+  }
+
+  /**
+   * The open interaction's ids, or ids the next interaction will start with. Only handed out when
+   * that interaction is certain to be exported, so nothing can point at a span that never arrives.
+   */
+  reserveAgent(): AgentSpanIds | undefined {
+    const current = this.currentAgent();
+    if (current || this.interaction || !this.runtime.ids) return current;
+    const parent = this.options.parentSpan;
+    if (parent ? !sampled(parent) : !this.runtime.sampleAll) return undefined;
+    this.reservedInteraction ??= {
+      traceId: parent?.traceId ?? randomHex(16),
+      spanId: randomHex(8),
+    };
+    return { ...this.reservedInteraction, subagent: parent !== undefined };
+  }
+
+  /** The open compaction's span, for its summary request, when its trace is exported. */
+  compactionSpan(): SpanIds | undefined {
+    if (!this.compaction) return undefined;
+    const context = this.compaction.span.spanContext();
+    return sampled(context) ? { traceId: context.traceId, spanId: context.spanId } : undefined;
+  }
+
+  /** The span of a running tool, for requests that tool makes. */
+  toolSpanId(toolCallId: string): string | undefined {
+    const slot = this.tools.get(toolCallId);
+    if (!slot) return undefined;
+    const context = slot.span.spanContext();
+    return sampled(context) ? context.spanId : undefined;
+  }
+
+  /**
+   * Where a process started right now belongs: the one running tool, or the innermost of a chain
+   * of nested tools. Pi runs tools in parallel over one shared environment, so with several
+   * independent tools running there is no single answer and it gets the interaction.
+   */
+  propagationContext(): SpanContext | undefined {
+    if (!this.interaction) return undefined;
+    const parents = new Set<string>();
+    for (const slot of this.tools.values()) {
+      if (slot.parentToolCallId) parents.add(slot.parentToolCallId);
+    }
+    const leaves = [...this.tools.entries()].filter(([id]) => !parents.has(id));
+    const leaf = leaves.length === 1 ? leaves[0]?.[1] : undefined;
+    return (leaf ?? this.interaction).span.spanContext();
+  }
+
+  /** Records the assistant's latest text as the interaction's answer (content capture only). */
+  noteAssistantText(text: string, finishReason?: string): void {
+    if (!this.options.captureContent || !this.interaction || !text) return;
+    this.lastAssistantText = { text, ...(finishReason ? { finishReason } : {}) };
   }
 
   /** Attributes for spans and logs: identity, session, project, repository. */
@@ -382,6 +504,13 @@ export class AgentTelemetryTracker {
     return { span, context: trace.setSpan(parent, span), startedAt };
   }
 
+  /** Where a span with no open interaction starts: the subagent's remote parent, else a new trace. */
+  private rootParent(): Context {
+    return this.options.parentSpan
+      ? trace.setSpanContext(ROOT_CONTEXT, this.options.parentSpan)
+      : ROOT_CONTEXT;
+  }
+
   private activeParent(): Context {
     return this.turn?.context ?? this.run?.context ?? this.interaction?.context ?? ROOT_CONTEXT;
   }
@@ -416,6 +545,7 @@ export class AgentTelemetryTracker {
 
   startSession(details: SessionDetails): void {
     if (this.session) this.endSession("replaced");
+    this.reservedInteraction = undefined;
     this.session = details;
     this.sessionStartedAt = this.now();
     this.totals = emptyTotals();
@@ -541,8 +671,9 @@ export class AgentTelemetryTracker {
     else this.pendingInput = details;
   }
 
-  startInteraction(promptLength?: number, imageCount?: number): void {
+  startInteraction(promptLength?: number, imageCount?: number, prompt?: string): void {
     if (this.interaction) this.endInteraction("superseded");
+    this.lastAssistantText = undefined;
     this.runCount = 0;
     this.inferenceCalls = 0;
     this.toolCalls = 0;
@@ -566,13 +697,27 @@ export class AgentTelemetryTracker {
           }
         : {}),
     };
+    if (this.options.agentName) attributes[ATTR_AGENT_NAME] = this.options.agentName;
+    if (this.options.langfuseLinked) attributes[ATTR_LANGFUSE_LINKED] = true;
+    if (this.options.captureContent && prompt !== undefined) {
+      attributes[ATTR_INPUT_MESSAGES] = textMessages("user", prompt);
+    }
     this.pendingInput = undefined;
-    this.interaction = this.startSpan(
-      SPAN_INTERACTION,
-      SpanKind.INTERNAL,
-      attributes,
-      ROOT_CONTEXT,
-    );
+    // A subagent's interaction continues the parent process's trace under the tool that ran it.
+    const parent = this.rootParent();
+    const reserved = this.reservedInteraction;
+    this.reservedInteraction = undefined;
+    if (reserved) {
+      this.runtime.ids?.prime({
+        ...(this.options.parentSpan ? {} : { traceId: reserved.traceId }),
+        spanId: reserved.spanId,
+      });
+    }
+    try {
+      this.interaction = this.startSpan(SPAN_INTERACTION, SpanKind.INTERNAL, attributes, parent);
+    } finally {
+      this.runtime.ids?.clear();
+    }
     this.runtime.metrics.count("pi.interaction.count", 1, this.activityMetricAttributes());
     if (this.session) this.totals.interactions += 1;
   }
@@ -592,7 +737,17 @@ export class AgentTelemetryTracker {
       "pi.interaction.tool_errors": this.toolErrors,
       ...(this.lastStopReason ? { "pi.stop_reason": this.lastStopReason } : {}),
       ...this.interactionUsageAttributes(),
+      ...(this.lastAssistantText
+        ? {
+            [ATTR_OUTPUT_MESSAGES]: textMessages(
+              "assistant",
+              this.lastAssistantText.text,
+              this.lastAssistantText.finishReason,
+            ),
+          }
+        : {}),
     });
+    this.lastAssistantText = undefined;
     if (failed) this.applyAgentFailure(this.interaction.span);
     else this.interaction.span.setStatus({ code: SpanStatusCode.UNSET });
     this.interaction.span.end();
@@ -995,6 +1150,11 @@ export class AgentTelemetryTracker {
   ): void {
     if (this.tools.has(toolCallId))
       this.endTool(toolCallId, true, new Error("Duplicate tool start"));
+    const parentTool = details.parentToolCallId
+      ? this.tools.get(details.parentToolCallId)
+      : undefined;
+    // Langfuse never receives turn spans, so a tool names the agent or tool it belongs to.
+    const observationParent = (parentTool ?? this.interaction)?.span.spanContext().spanId;
     const slot = this.startSpan(
       `${SPAN_TOOL} ${toolName}`,
       SpanKind.INTERNAL,
@@ -1008,9 +1168,13 @@ export class AgentTelemetryTracker {
         ...(this.turnTruncated ? { [ATTR_TOOL_TRUNCATED_CALL]: true } : {}),
         ...(mcpServerName(toolName) ? { "pi.tool.mcp.server": mcpServerName(toolName) } : {}),
         ...inputAttributes,
+        ...(observationParent ? { [ATTR_OBSERVATION_PARENT]: observationParent } : {}),
+        ...(this.options.langfuseLinked ? { [ATTR_LANGFUSE_LINKED]: true } : {}),
+        ...(this.options.captureContent && "arguments" in details
+          ? { [ATTR_TOOL_CALL_ARGUMENTS]: toolArgumentsContent(details.arguments) }
+          : {}),
       },
-      (details.parentToolCallId ? this.tools.get(details.parentToolCallId)?.context : undefined) ??
-        this.activeParent(),
+      parentTool?.context ?? this.activeParent(),
     );
     if (this.interaction && !details.parentToolCallId) this.toolCalls += 1;
     if (this.session && !details.parentToolCallId) this.totals.toolCalls += 1;
@@ -1019,6 +1183,7 @@ export class AgentTelemetryTracker {
       name: toolName,
       truncatedCall: this.turnTruncated,
       nested: details.parentToolCallId !== undefined,
+      parentToolCallId: details.parentToolCallId,
     });
     this.runtime.metrics.count(
       "pi.tool.calls",
@@ -1037,12 +1202,16 @@ export class AgentTelemetryTracker {
     output?: ToolOutputSummary,
     cleanupReason?: string,
     aborted = false,
+    result?: unknown,
   ): void {
     const slot = this.tools.get(toolCallId);
     if (!slot) return;
     const endedAt = this.now();
     const outcome = aborted ? "aborted" : cleanupReason ? "interrupted" : isError ? "error" : "ok";
     slot.span.setAttribute("pi.tool.outcome", outcome);
+    if (this.options.captureContent && result !== undefined) {
+      slot.span.setAttribute(ATTR_TOOL_CALL_RESULT, toolResultContent(result));
+    }
     if (cleanupReason) slot.span.setAttribute("pi.telemetry.closure_reason", cleanupReason);
     else slot.span.setAttribute("pi.tool.is_error", isError);
     if (output) {
@@ -1193,7 +1362,17 @@ export class AgentTelemetryTracker {
         product.outcome === "auto_selected" ? product.trigger : undefined;
       return;
     }
-    if (product.stage !== "summarize" || !this.compaction) return;
+    if (product.stage !== "summarize") return;
+    if (!this.compaction && product.outcome !== "success" && product.trigger) {
+      // Pi runs compaction hooks in extension load order, so Axon's hook can run before this
+      // extension's session_before_compact. Open the span now so the summary request and its
+      // outcome land in it; the native hook adopts it if it runs at all (a cancel stops the chain).
+      this.startCompaction({
+        reason: product.trigger === "extension_threshold" ? "manual" : product.trigger,
+        awaitingNative: true,
+      });
+    }
+    if (!this.compaction) return;
     if (product.model) {
       this.compaction.model = product.model;
       this.compaction.span.setAttribute("pi.compaction.model", product.model);
@@ -1259,7 +1438,20 @@ export class AgentTelemetryTracker {
     return handled;
   }
 
-  startCompaction(details: CompactionStartDetails): void {
+  startCompaction(details: CompactionStartDetails & { readonly awaitingNative?: boolean }): void {
+    if (this.compaction?.awaitingNative && !details.awaitingNative) {
+      // Axon's compaction hook opened this span first; add what only the native hook knows.
+      this.compaction.awaitingNative = false;
+      this.compaction.span.setAttributes({
+        ...(details.willRetry !== undefined
+          ? { "pi.compaction.will_retry": details.willRetry }
+          : {}),
+        ...(details.tokensBefore !== undefined
+          ? { "pi.compaction.tokens_before": details.tokensBefore }
+          : {}),
+      });
+      return;
+    }
     if (this.compaction) this.endCompaction({ outcome: "superseded" });
     this.compactionOutcomeHandledByExtension = false;
     const trigger =
@@ -1284,15 +1476,20 @@ export class AgentTelemetryTracker {
         ...(details.inferred ? { "pi.compaction.start_inferred": true } : {}),
         ...(request?.trigger ? { "pi.compaction.trigger": request.trigger } : {}),
         ...(request?.model ? { "pi.compaction.model": request.model } : {}),
-        "pi.compaction.will_retry": details.willRetry,
+        ...(details.willRetry !== undefined
+          ? { "pi.compaction.will_retry": details.willRetry }
+          : {}),
         ...(details.tokensBefore !== undefined
           ? { "pi.compaction.tokens_before": details.tokensBefore }
           : {}),
+        ...(this.options.langfuseLinked ? { [ATTR_LANGFUSE_LINKED]: true } : {}),
       },
-      this.interaction?.context ?? ROOT_CONTEXT,
+      // Between prompts there is no interaction: a manual compaction starts its own trace.
+      this.interaction?.context ?? this.rootParent(),
     );
     this.compaction = {
       ...span,
+      ...(details.awaitingNative ? { awaitingNative: true } : {}),
       reason,
       ...(request?.trigger ? { trigger: request.trigger } : {}),
       ...(request?.model ? { model: request.model } : {}),
@@ -1313,6 +1510,8 @@ export class AgentTelemetryTracker {
     error?: unknown;
     errorKind?: string;
     usage?: UsageDetails;
+    /** The summary that replaced the history; recorded only under content capture. */
+    summary?: string;
   }): void {
     if (!this.compaction) return;
     const endedAt = this.now();
@@ -1324,6 +1523,12 @@ export class AgentTelemetryTracker {
         : {}),
     });
     applyUsage(this.compaction.span, details.usage);
+    if (this.options.captureContent && details.summary) {
+      this.compaction.span.setAttribute(
+        ATTR_OUTPUT_MESSAGES,
+        textMessages("assistant", details.summary),
+      );
+    }
     if (details.outcome === "failed") {
       const sanitized = sanitizeError(details.error, this.session?.cwd ?? process.cwd());
       const kind = details.errorKind ?? sanitized.type;

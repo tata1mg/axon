@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 
 import { saveEncryptedSession } from "../src/cli/auth/session.ts";
 import { resolveAxonPaths } from "../src/product/paths.ts";
+import { inflated } from "./fixtures/otlp-body.ts";
 
 const repositoryRoot = resolve(import.meta.dir, "..");
 const piExecutable = join(repositoryRoot, "node_modules", ".bin", "pi");
@@ -111,7 +112,7 @@ describe("Pi telemetry extension integration", () => {
           seen.push({
             path: request.url ?? "",
             auth: request.headers.authorization,
-            body: Buffer.concat(chunks),
+            body: inflated(Buffer.concat(chunks), request.headers["content-encoding"]),
           });
           response.writeHead(200, { "content-type": "application/x-protobuf" }).end();
         });

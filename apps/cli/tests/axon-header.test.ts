@@ -159,6 +159,8 @@ describe("Axon prompt context", () => {
         expect(guidance).toContain("skills in skills/");
         expect(guidance).toContain("extensions in extensions/");
         expect(guidance).toContain("Project-local configuration still uses .pi/");
+        expect(guidance).toContain("name the missing integration");
+        expect(guidance).toContain("Axon Hub (/axon-hub, Discover)");
         expect(options).toEqual({
           ...original,
           sections: { ...original.sections, axon: guidance },
@@ -221,10 +223,11 @@ describe("Axon resume hint", () => {
     reason?: string;
     mode?: ExtensionContext["mode"];
     sessionDir?: string;
+    sessionFile?: string;
     persisted?: boolean;
   }) {
     const sessionDir = options.sessionDir ?? directory;
-    const sessionFile = join(sessionDir, "session.jsonl");
+    const sessionFile = options.sessionFile ?? join(sessionDir, "session.jsonl");
     if (options.persisted !== false) await Bun.write(sessionFile, "{}\n");
     const { handlers } = setup(options.mode ?? "tui");
     let exitListener: (() => void) | undefined;
@@ -287,6 +290,15 @@ describe("Axon resume hint", () => {
     expect(result.output).toBe(
       `To resume this session:\naxon pi --session-dir $'${join(directory, "a\\x09b\\\\c")}' --session 01a21646-816f-73ae-a326-25c78cd14e64\n`,
     );
+  });
+
+  test("names a session file opened from outside the session directory by its path", async () => {
+    process.env["PI_CODING_AGENT_SESSION_DIR"] = directory;
+    const outside = join(directory, "shared copy");
+    await mkdir(outside);
+    const sessionFile = join(outside, "session.jsonl");
+    const result = await quit({ sessionFile });
+    expect(result.output).toBe(`To resume this session:\naxon pi --session '${sessionFile}'\n`);
   });
 
   test("prints nothing for a session that never reached disk", async () => {

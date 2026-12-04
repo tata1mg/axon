@@ -354,6 +354,8 @@ describe("launcher dispatch", () => {
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "axon-changelog.ts"),
       "--extension",
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "axon-update-notice.ts"),
+      "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "axon-auth.ts"),
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "pi-org-telemetry.mjs"),

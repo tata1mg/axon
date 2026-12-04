@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 import { loadEncryptedSession, saveEncryptedSession } from "../../../../cli/auth/session.ts";
 import { withFileLock } from "../../../../launcher/file-lock.ts";
@@ -270,6 +271,8 @@ test.each(["", "/axon"])(
         path: string;
         authorization: string | null;
         contentType: string | null;
+        encoding: string | null;
+        wireBytes: number;
         body: Buffer;
       }> = [];
       const server = Bun.serve({
@@ -279,7 +282,12 @@ test.each(["", "/axon"])(
             path: new URL(request.url).pathname,
             authorization: request.headers.get("authorization"),
             contentType: request.headers.get("content-type"),
-            body: Buffer.from(await request.arrayBuffer()),
+            encoding: request.headers.get("content-encoding"),
+            ...(await (async () => {
+              const wire = Buffer.from(await request.arrayBuffer());
+              const gzipped = request.headers.get("content-encoding") === "gzip";
+              return { wireBytes: wire.byteLength, body: gzipped ? gunzipSync(wire) : wire };
+            })()),
           });
           return new Response(null, { headers: { "content-type": "application/x-protobuf" } });
         },
@@ -326,6 +334,10 @@ test.each(["", "/axon"])(
           expect(request.authorization).toBe("Bearer initial-token");
           expect(request.contentType).toBe("application/x-protobuf");
           expect(request.body.byteLength).toBeGreaterThan(0);
+          // Batches of at least 1 KiB travel compressed; tiny ones are not worth it.
+          expect(request.encoding).toBe(request.body.byteLength >= 1024 ? "gzip" : null);
+          if (request.encoding === "gzip")
+            expect(request.wireBytes).toBeLessThan(request.body.byteLength);
           expect(request.body.includes(Buffer.from("axon_auth"))).toBe(true);
           expect(request.body.includes(Buffer.from("initial-token"))).toBe(false);
           expect(request.body.includes(Buffer.from("ambient-secret"))).toBe(false);

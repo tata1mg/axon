@@ -11,7 +11,6 @@ import { resolveAxonPaths } from "../product/paths.ts";
 import {
   describeReleaseChannel,
   isReleaseChannel,
-  readReleaseChannel,
   releaseChannelForVersion,
 } from "../product/release-channel.ts";
 import { withUpdateProgress } from "../updater/progress.ts";
@@ -47,7 +46,10 @@ function createLauncherProgram(): Command {
     .usage("<harness> [harness arguments...] | <command> [options]")
     .helpOption("-h, --help", "display launcher help")
     .version(
-      `${BUILD_INFO.version} (channel: ${describeReleaseChannel(resolveAxonPaths().home)})`,
+      // Stable builds print the bare version: every released stable updater compares it exactly.
+      releaseChannelForVersion(BUILD_INFO.version) === "beta"
+        ? `${BUILD_INFO.version} (channel: ${describeReleaseChannel(resolveAxonPaths().home)})`
+        : BUILD_INFO.version,
       "-V, --version",
       "display launcher version and update channel",
     )
@@ -210,7 +212,7 @@ function createLauncherProgram(): Command {
     .command("update")
     .description("download and install the latest verified macOS release")
     .option("--check", "report whether a newer release is available without installing")
-    .option("--channel <channel>", "select stable or beta")
+    .option("--channel <channel>", "switch the update channel to stable or beta")
     .option("--yes", "confirm returning to stable without prompting")
     .action(async (options: { check?: boolean; channel?: string; yes?: boolean }) => {
       if (options.channel !== undefined && !isReleaseChannel(options.channel)) {
@@ -223,21 +225,20 @@ function createLauncherProgram(): Command {
         ...updateContext(),
         ...(options.channel === undefined ? {} : { channel: options.channel }),
       };
-      const channel = context.channel ?? readReleaseChannel(context.paths.home);
+      const channel = context.channel ?? describeReleaseChannel(context.paths.home);
+      // Leaving beta may downgrade Axon; installers and scripts must opt in with --yes.
       if (
         options.channel === "stable" &&
         !options.check &&
+        !options.yes &&
         (describeReleaseChannel(context.paths.home) !== "stable" ||
-          releaseChannelForVersion(BUILD_INFO.version) === "beta") &&
-        !options.yes
+          releaseChannelForVersion(context.build.version) === "beta")
       ) {
         if (!process.stdin.isTTY || !process.stdout.isTTY) {
           throw new LauncherError(
             "Returning to stable requires confirmation",
             LAUNCHER_EXIT_STATUS.usage,
-            {
-              remediation: "Run axon update --channel stable interactively, or add --yes.",
-            },
+            { remediation: "Run axon update --channel stable interactively, or add --yes." },
           );
         }
         const accepted = await confirm({
@@ -273,7 +274,9 @@ function createLauncherProgram(): Command {
           installUpdate({ ...context, onProgress }),
         );
         console.log(installed ? `Updated axon to ${installed}` : "axon is up to date");
-        console.log(`Update channel: ${channel}`);
+        console.log(
+          `Update channel: ${context.channel ?? describeReleaseChannel(context.paths.home)}`,
+        );
       }
     });
 

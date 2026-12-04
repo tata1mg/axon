@@ -1,6 +1,6 @@
 # Telemetry schema
 
-Schema version: 5 (GenAI development conventions from `open-telemetry/semantic-conventions-genai` v0.1.0, pinned Pi 1.7.0 lifecycle attribution).
+Schema version: 5 (GenAI development conventions from `open-telemetry/semantic-conventions-genai` v0.1.0, pinned Pi 1.8.0 lifecycle attribution).
 
 This schema adopts the supplied development conventions; their names are not a promise of stable upstream semantics.
 
@@ -49,7 +49,7 @@ This schema adopts the supplied development conventions; their names are not a p
 
 | Span | Kind | Parent | Purpose |
 |---|---|---|---|
-| `invoke_agent pi` | INTERNAL | Root | One submitted interaction through `agent_settled`; `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name=pi`. When usage was recorded, carries interaction totals over every usage source: `gen_ai.usage.input_tokens` (inclusive), `gen_ai.usage.output_tokens`, and `pi.cost.usd` |
+| `invoke_agent pi` | INTERNAL | Root; for a subagent, the parent process's `execute_tool` span (`AXON_TRACEPARENT`) | One submitted interaction through `agent_settled`; `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name=pi`. When usage was recorded, carries interaction totals over every usage source: `gen_ai.usage.input_tokens` (inclusive), `gen_ai.usage.output_tokens`, and `pi.cost.usd` |
 | `pi.agent.run` | INTERNAL | `invoke_agent pi` | One low-level run; repeats may be retries or automatic continuations |
 | `pi.turn` | INTERNAL | `pi.agent.run` | One assistant response and its tool calls; no usage attributes (they are on the child inference span) |
 | `chat {model}` / `generate_content {model}` | CLIENT | Active turn/run/interaction | Correlated foreground provider request through finalized assistant message |
@@ -101,7 +101,7 @@ Only transcript-owned assistant messages open inference slots. Provider-only war
 | `error.type` | Bounded inference failure class: `rate_limit`, `overloaded`, `context_length_exceeded`, `auth_error`, `timeout`, `network_error`, `content_filter`, `server_error`, `stream_error` (2xx response whose stream failed), `http_error` (other 4xx), `provider_error` (unclassified); aggregate failures use `agent_error` |
 | `error.message` | Redacted, at most 256-character excerpt of Pi's provider error text; also the span status message and the `exception` event's `exception.message` |
 
-Actual failed operations receive ERROR status with a status message and an OTel `exception` span event (`exception.type` = the bounded class, `exception.message` = the redacted excerpt), so trace backends show the failure reason without the log pipeline. User cancellation and instrumentation closure remain UNSET and do not emit client exception logs. Gateway IDs stay separate from completion IDs; no trace context is injected.
+Actual failed operations receive ERROR status with a status message and an OTel `exception` span event (`exception.type` = the bounded class, `exception.message` = the redacted excerpt), so trace backends show the failure reason without the log pipeline. User cancellation and instrumentation closure remain UNSET and do not emit client exception logs. Gateway IDs stay separate from completion IDs; no trace context is injected into provider requests (Axon's request-context extension separately names these spans as LiteLLM's Langfuse parents when the backend forwards them to Langfuse).
 
 ### `pi.session` summary attributes
 
@@ -136,6 +136,19 @@ Totals cover usage recorded through metrics, so the same limits apply: unreporte
 | `pi.tool.parent_call_id` | Nested call's parent ID; nested spans attach to the parent tool when open |
 | `pi.tool.outcome` | `ok`, `error`, `aborted` (operation signal cancelled), or `interrupted` (instrumentation closure) |
 | `pi.telemetry.closure_reason` | Incomplete slot cleanup reason; not an invented execution exception |
+
+### Agent and tool linking attributes
+
+| Attribute | Span | Description |
+|---|---|---|
+| `axon.observation.parent_id` | `execute_tool {name}` | The interaction span id for a top-level tool, the calling tool's span id for a nested one. The backend uses it as the Langfuse parent, since Langfuse never receives turn spans |
+| `axon.langfuse.linked` | agent / tool / `pi.session.compaction` | `true` when the backend forwards to Langfuse (`PI_AXON_LANGFUSE_LINK`) and LiteLLM's generations point at these spans; the backend forwards only marked spans |
+| `axon.agent.name` | `invoke_agent pi` | Langfuse observation name from `PI_AXON_AGENT_NAME` (top level) or `PI_AXON_SUBAGENT_NAME` (subagent); absent means the backend default (`axon` / `axon-subagent`) |
+| `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result` | agent / tool / compaction (output only) | Only with the managed content policy; see the data policy's content capture section |
+
+While a tool runs, `AXON_TRACEPARENT` holds that tool's span (or, with several independent tools running, the interaction's) so a Pi subagent the tool starts continues the trace beneath it. While linked, request context also sets `AXON_LANGFUSE_TRACE_ID`/`AXON_LANGFUSE_PARENT_OBSERVATION_ID` to the same trace and tool (or agent) span, the fallback for a subagent that cannot link itself. A prompt whose trace is not exported is never linked to the previous prompt's agent; its requests keep LiteLLM-only nesting. Ids reserved for a prompt before its interaction starts (session naming runs on `input`) are used by that interaction span, and are only handed out when the trace is certain to be sampled.
+
+`pi.session.compaction` sits under the running interaction, or, between prompts, starts its own trace (a subagent's stays under its remote parent tool). While it is open its span is handed to request context, so the summary request (`langfuse_generation_name: compaction`) nests under it on both paths: Pi's own compaction and Axon's configured compaction, which bypasses Pi's header hook. Pi runs compaction hooks in extension load order, so Axon's hook can run first: its `summarize` product event then opens the span, and the native `session_before_compact` adopts it, adding `pi.compaction.will_retry` and `pi.compaction.tokens_before`. A skip or failure reported by Axon's hook ends the span with that outcome, not a later inferred abort.
 
 ## Metrics
 

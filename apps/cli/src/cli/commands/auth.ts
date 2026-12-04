@@ -183,7 +183,10 @@ async function runAuthLoginInternal(paths: AxonPaths, options: AuthLoginOptions)
             console.log("Complete login in your browser; waiting for approval...");
           const encryptedSession = await polling;
           signal.throwIfAborted();
-          await saveEncryptedSession(paths, encryptedSession, undefined, signal);
+          await saveEncryptedSession(paths, encryptedSession, undefined, {
+            source: "login",
+            signal,
+          });
           if (!options.quiet) console.log("Axon encrypted session saved locally.");
           return true;
         } finally {
@@ -232,7 +235,7 @@ export async function runAuthLogin(paths: AxonPaths, options: AuthLoginOptions):
 export async function runAuthLogout(paths: AxonPaths): Promise<void> {
   let cleared: boolean;
   try {
-    cleared = await clearEncryptedSession(paths);
+    cleared = await clearEncryptedSession(paths, { source: "logout" });
   } catch {
     throw new LauncherError(
       "Saved Axon session could not be cleared safely",

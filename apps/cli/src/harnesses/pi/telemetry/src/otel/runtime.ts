@@ -27,7 +27,9 @@ import {
 } from "@opentelemetry/sdk-metrics";
 import {
   BatchSpanProcessor,
+  type IdGenerator,
   ParentBasedSampler,
+  RandomIdGenerator,
   type ReadableSpan,
   type SpanExporter,
   TraceIdRatioBasedSampler,
@@ -59,7 +61,13 @@ import type { OrgTelemetryConfig } from "../config.ts";
 import { describeEnvironment, type ResourceEnvironment } from "../environment.ts";
 import type { TelemetryIdentity } from "../identity.ts";
 import { sanitizeText } from "../sanitization.ts";
-import type { LogSeverity, LogSink, MetricSink, TelemetryRuntime } from "../telemetry-types.ts";
+import type {
+  LogSeverity,
+  LogSink,
+  MetricSink,
+  SpanIdReservation,
+  TelemetryRuntime,
+} from "../telemetry-types.ts";
 import { GEN_AI_HISTOGRAMS, SESSION_HISTOGRAMS } from "./instruments.ts";
 import {
   type ManagedDestinationOptions,
@@ -68,6 +76,39 @@ import {
   managedTraceExporter,
 } from "./managed-exporter.ts";
 import { PRODUCT_HISTOGRAMS } from "./product-instruments.ts";
+
+/** Random ids, except for the one span primed with ids handed out before it started. */
+export class ReservableIdGenerator implements IdGenerator, SpanIdReservation {
+  readonly #random = new RandomIdGenerator();
+  #traceId: string | undefined;
+  #spanId: string | undefined;
+
+  prime(ids: { readonly traceId?: string; readonly spanId: string }): void {
+    this.#traceId = ids.traceId;
+    this.#spanId = ids.spanId;
+  }
+
+  clear(): void {
+    this.#traceId = undefined;
+    this.#spanId = undefined;
+  }
+
+  generateTraceId(): string {
+    const traceId = this.#traceId;
+    this.#traceId = undefined;
+    return traceId ?? this.#random.generateTraceId();
+  }
+
+  generateSpanId(): string {
+    const spanId = this.#spanId;
+    this.#spanId = undefined;
+    return spanId ?? this.#random.generateSpanId();
+  }
+}
+
+/** Span attribute values are cut at this length; content capture needs room for its JSON. */
+const ATTRIBUTE_VALUE_LIMIT = 512;
+const CONTENT_ATTRIBUTE_VALUE_LIMIT = 131_072;
 
 const SEVERITIES: Record<LogSeverity, SeverityNumber> = {
   debug: SeverityNumber.DEBUG,
@@ -113,6 +154,98 @@ function reportResult(
   result: ExportResult,
 ): void {
   if (result.code !== ExportResultCode.SUCCESS) health.failure(signal, result.error);
+}
+
+/**
+ * Uncompressed bytes per trace request. The backend bounds decoded request bodies (4 MiB by
+ * default) and a rejected batch loses every span in it, so batches carrying captured content are
+ * split well below that.
+ */
+export const MAX_TRACE_REQUEST_BYTES = 1_048_576;
+/** Ids, timestamps, kind, status and protobuf framing, generously. */
+const SPAN_OVERHEAD_BYTES = 256;
+
+function valueBytes(value: unknown): number {
+  if (typeof value === "string") return Buffer.byteLength(value);
+  if (Array.isArray(value))
+    return value.reduce((total: number, item) => total + valueBytes(item), 8);
+  return 16;
+}
+
+function attributeBytes(attributes: Attributes): number {
+  let bytes = 0;
+  for (const [key, value] of Object.entries(attributes))
+    bytes += key.length + valueBytes(value) + 8;
+  return bytes;
+}
+
+/** An upper estimate of a span's encoded size; only content attributes make it large. */
+export function estimatedSpanBytes(span: ReadableSpan): number {
+  let bytes = SPAN_OVERHEAD_BYTES + span.name.length + attributeBytes(span.attributes);
+  for (const event of span.events) {
+    bytes += 64 + event.name.length + (event.attributes ? attributeBytes(event.attributes) : 0);
+  }
+  return bytes + span.links.length * 64;
+}
+
+/** Sends a batch as consecutive requests of at most {@link MAX_TRACE_REQUEST_BYTES} each. */
+export class SizeBoundedSpanExporter implements SpanExporter {
+  constructor(
+    private readonly delegate: SpanExporter,
+    private readonly maxBytes = MAX_TRACE_REQUEST_BYTES,
+  ) {}
+
+  export(spans: ReadableSpan[], callback: (result: ExportResult) => void): void {
+    const chunks: ReadableSpan[][] = [];
+    let current: ReadableSpan[] = [];
+    let size = 0;
+    for (const span of spans) {
+      const bytes = estimatedSpanBytes(span);
+      if (current.length > 0 && size + bytes > this.maxBytes) {
+        chunks.push(current);
+        current = [];
+        size = 0;
+      }
+      current.push(span);
+      size += bytes;
+    }
+    if (current.length > 0) chunks.push(current);
+    if (chunks.length <= 1) {
+      this.delegate.export(spans, callback);
+      return;
+    }
+    // One at a time: the OTLP delegate refuses more than two concurrent exports. A failed chunk
+    // does not stop the rest; the batch reports the first failure.
+    let failure: ExportResult | undefined;
+    const next = (index: number): void => {
+      const chunk = chunks[index];
+      if (!chunk) {
+        callback(failure ?? { code: ExportResultCode.SUCCESS });
+        return;
+      }
+      try {
+        this.delegate.export(chunk, (result) => {
+          if (result.code !== ExportResultCode.SUCCESS) failure ??= result;
+          next(index + 1);
+        });
+      } catch (error: unknown) {
+        failure ??= {
+          code: ExportResultCode.FAILED,
+          error: error instanceof Error ? error : new Error(String(error)),
+        };
+        next(index + 1);
+      }
+    };
+    next(0);
+  }
+
+  forceFlush(): Promise<void> {
+    return this.delegate.forceFlush?.() ?? Promise.resolve();
+  }
+
+  shutdown(): Promise<void> {
+    return this.delegate.shutdown();
+  }
 }
 
 class ReportingSpanExporter implements SpanExporter {
@@ -396,7 +529,7 @@ export function createOtelRuntime(
 
   const spanProcessor = new BatchSpanProcessor({
     exporter: new ReportingSpanExporter(
-      createTraceExporter(config, registerAbort, options.managed),
+      new SizeBoundedSpanExporter(createTraceExporter(config, registerAbort, options.managed)),
       health,
     ),
     maxQueueSize: config.maxQueueSize,
@@ -408,12 +541,21 @@ export function createOtelRuntime(
   const sampler = new ParentBasedSampler({
     root: new TraceIdRatioBasedSampler(config.sampleRatio),
   });
+  const ids = new ReservableIdGenerator();
   const tracerProvider = new TracerProvider({
     resource,
     sampler,
+    idGenerator: ids,
     spanProcessors: [spanProcessor],
     meterProvider,
-    spanLimits: { attributeValueLengthLimit: 512, attributeCountLimit: 64, eventCountLimit: 64 },
+    spanLimits: {
+      // Content values are already bounded and redacted; a cut through their JSON would break it.
+      attributeValueLengthLimit: config.captureContent
+        ? CONTENT_ATTRIBUTE_VALUE_LIMIT
+        : ATTRIBUTE_VALUE_LIMIT,
+      attributeCountLimit: 64,
+      eventCountLimit: 64,
+    },
   });
 
   const logProcessor = new BatchLogRecordProcessor({
@@ -431,7 +573,7 @@ export function createOtelRuntime(
     resource,
     processors: [logProcessor],
     meterProvider,
-    logRecordLimits: { attributeValueLengthLimit: 512, attributeCountLimit: 64 },
+    logRecordLimits: { attributeValueLengthLimit: ATTRIBUTE_VALUE_LIMIT, attributeCountLimit: 64 },
   });
   const logger = loggerProvider.getLogger(INSTRUMENTATION_NAME, environment.extensionVersion);
   const logs: LogSink = {
@@ -455,6 +597,8 @@ export function createOtelRuntime(
 
   return {
     tracer,
+    ids,
+    sampleAll: config.sampleRatio >= 1,
     metrics,
     logs,
     commonAttributes,

@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { withFileLock } from "../../launcher/file-lock.ts";
 import { PRODUCT_IDENTITY } from "../../product/identity.ts";
 import type { AxonPaths } from "../../product/paths.ts";
+import { type AuthEventSource, fingerprint, logAuthEvent } from "./auth-log.ts";
 
 const AUTH_TOKEN_KEY = "extension_auth_token";
 export const SESSION_FILE_NAME = PRODUCT_IDENTITY.sharedAuthFileName;
@@ -94,23 +95,37 @@ export async function loadEncryptedSession(paths: AxonPaths): Promise<string | u
   return encryptedSession;
 }
 
+export interface SessionWriteOptions {
+  readonly signal?: AbortSignal;
+  /** Which code path wrote the credential, for the local auth log. */
+  readonly source?: AuthEventSource;
+}
+
+function storedSession(data: Record<string, unknown> | undefined): string | undefined {
+  const value = data?.[AUTH_TOKEN_KEY];
+  return typeof value === "string" ? value : undefined;
+}
+
 /** Merge only our token into the shared session file and atomically set owner-only permissions. */
 async function persistEncryptedSession(
   paths: AxonPaths,
   encryptedSession: string,
-  expectedSession?: string,
-  signal?: AbortSignal,
+  expectedSession: string | undefined,
+  options: SessionWriteOptions,
 ): Promise<boolean> {
   if (!isEncryptedSession(encryptedSession)) throw new Error("Invalid encrypted session");
+  const { signal } = options;
   const destination = sessionPath(paths);
   await mkdir(paths.sharedAuthDirectory, { recursive: true, mode: 0o700 });
   await assertRegularDirectory(paths.sharedAuthDirectory);
 
-  return withFileLock(
+  let previousSession: string | undefined;
+  const saved = await withFileLock(
     paths.sharedAuthLock,
     async () => {
       // A selected browser login can repair corrupt JSON, but never unsafe filesystem entries.
       const existingData = await readSessionFile(destination, expectedSession === undefined);
+      previousSession = storedSession(existingData);
       // A late response must not overwrite a newer login or another process's refresh.
       if (expectedSession !== undefined && existingData?.[AUTH_TOKEN_KEY] !== expectedSession) {
         return false;
@@ -133,19 +148,42 @@ async function persistEncryptedSession(
     },
     signal ? { signal } : {},
   );
+  // Logged after the shared credential lock is released, so diagnostics never extend it.
+  const source = options.source ?? "unknown";
+  await logAuthEvent(
+    paths,
+    expectedSession === undefined
+      ? {
+          event: "login_saved",
+          source,
+          fingerprint: fingerprint(encryptedSession),
+          previousFingerprint: fingerprint(previousSession),
+        }
+      : {
+          event: saved ? "rotation_saved" : "rotation_conflict",
+          source,
+          fingerprint: fingerprint(encryptedSession),
+          previousFingerprint: fingerprint(expectedSession),
+          ...(saved ? {} : { currentFingerprint: fingerprint(previousSession) }),
+        },
+  );
+  return saved;
 }
 
 export async function saveEncryptedSession(
   paths: AxonPaths,
   encryptedSession: string,
   expectedSession?: string,
-  signal?: AbortSignal,
+  options: SessionWriteOptions = {},
 ): Promise<void> {
-  await persistEncryptedSession(paths, encryptedSession, expectedSession, signal);
+  await persistEncryptedSession(paths, encryptedSession, expectedSession, options);
 }
 
 /** Clear the shared local credential, preserving DeputyDev's unrelated settings. */
-export async function clearEncryptedSession(paths: AxonPaths): Promise<boolean> {
+export async function clearEncryptedSession(
+  paths: AxonPaths,
+  options: Pick<SessionWriteOptions, "source"> = {},
+): Promise<boolean> {
   const destination = sessionPath(paths);
   try {
     await assertRegularDirectory(paths.sharedAuthDirectory);
@@ -156,9 +194,11 @@ export async function clearEncryptedSession(paths: AxonPaths): Promise<boolean> 
     throw error;
   }
 
-  return withFileLock(paths.sharedAuthLock, async () => {
+  let clearedSession: string | undefined;
+  const cleared = await withFileLock(paths.sharedAuthLock, async () => {
     const data = await readSessionFile(destination);
     if (!data || !Object.hasOwn(data, AUTH_TOKEN_KEY)) return false;
+    clearedSession = storedSession(data);
     delete data[AUTH_TOKEN_KEY];
     const temporary = `${destination}.${crypto.randomUUID()}.tmp`;
     try {
@@ -169,6 +209,14 @@ export async function clearEncryptedSession(paths: AxonPaths): Promise<boolean> 
     }
     return true;
   });
+  if (cleared) {
+    await logAuthEvent(paths, {
+      event: "session_cleared",
+      source: options.source ?? "unknown",
+      previousFingerprint: fingerprint(clearedSession),
+    });
+  }
+  return cleared;
 }
 
 /** Rotate only the credential that produced this response, never a newer login. */
@@ -176,7 +224,12 @@ export async function refreshEncryptedSession(
   paths: AxonPaths,
   expectedSession: string,
   refreshedSession: string,
-  signal?: AbortSignal,
+  options: AbortSignal | SessionWriteOptions = {},
 ): Promise<boolean> {
-  return persistEncryptedSession(paths, refreshedSession, expectedSession, signal);
+  return persistEncryptedSession(
+    paths,
+    refreshedSession,
+    expectedSession,
+    options instanceof AbortSignal ? { signal: options } : options,
+  );
 }

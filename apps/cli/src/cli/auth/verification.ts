@@ -5,21 +5,56 @@ import { withFileLock } from "../../launcher/file-lock.ts";
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../../product/endpoints.ts";
 import type { AxonPaths } from "../../product/paths.ts";
 import { emitProductEvent } from "../../telemetry/product-events.ts";
+import {
+  type AuthEvent,
+  authReasonCode,
+  fingerprint,
+  logAuthEvent,
+  logDroppedRotation,
+  requestIdentifier,
+} from "./auth-log.ts";
 import { createRelayRedactor, relayErrorDetails } from "./relay-error-details.ts";
 import { isEncryptedSession, loadEncryptedSession, refreshEncryptedSession } from "./session.ts";
 
 export type SessionVerificationStatus = "VERIFIED" | "NOT_VERIFIED" | "EXPIRED";
 
+export interface SessionVerificationResult {
+  readonly status: SessionVerificationStatus;
+  /** The server's validated machine-readable reason for a rejected session, when it sent one. */
+  readonly reason?: string;
+  /** The server's request ID for the deciding verification response, when it sent one. */
+  readonly requestId?: string;
+}
+
+export interface SessionVerificationOptions {
+  readonly onCredential?: (value: string) => void;
+  /** Which code path asked, for the local auth log. */
+  readonly source?: "verify" | "relay_verify";
+  /** Abandons online verification, including its cross-process lock wait, when aborted. */
+  readonly signal?: AbortSignal;
+}
+
 /** Supplying paths opts into refresh and saves rotations before accepting the session. */
 export async function verifyEncryptedSession(
   encryptedSession: string,
   paths?: AxonPaths,
-  options: {
-    readonly onCredential?: (value: string) => void;
-    readonly signal?: AbortSignal;
-  } = {},
+  options: SessionVerificationOptions = {},
 ): Promise<SessionVerificationStatus> {
+  return (await verifyEncryptedSessionDetailed(encryptedSession, paths, options)).status;
+}
+
+/** {@link verifyEncryptedSession}, plus the server's reason and request ID for diagnostics. */
+export async function verifyEncryptedSessionDetailed(
+  encryptedSession: string,
+  paths?: AxonPaths,
+  options: SessionVerificationOptions = {},
+): Promise<SessionVerificationResult> {
   const startedAt = Date.now();
+  const source = options.source ?? "verify";
+  // Read-only probes pass no paths (and so no log location); only persisted verifications log.
+  const logVerification = async (event: Omit<AuthEvent, "event" | "source">) => {
+    if (paths) await logAuthEvent(paths, { event: "verify_result", source, ...event });
+  };
   // LauncherError causes may also be printed by AXON_DEBUG outside the relay.
   // Preserve a sanitized snapshot, never an original exception holding a token.
   const redactor = createRelayRedactor();
@@ -27,7 +62,7 @@ export async function verifyEncryptedSession(
     redactor.protectSecret(value);
     options.onCredential?.(value);
   };
-  const verify = async (): Promise<SessionVerificationStatus> => {
+  const verify = async (): Promise<SessionVerificationResult> => {
     // A concurrent login/refresh must be verified, never overwritten or treated as expired.
     for (let attempt = 0; attempt < 3; attempt += 1) {
       options.signal?.throwIfAborted();
@@ -60,13 +95,24 @@ export async function verifyEncryptedSession(
       );
       const refreshedSession = response.headers.get("x-session-refresh-token");
       if (refreshedSession !== null) protectCredential(refreshedSession);
+      const requestId = requestIdentifier(response.headers.get("x-request-id"));
+      let reason = authReasonCode(response.headers.get("x-axon-auth-reason"));
       let status: SessionVerificationStatus | undefined;
       let invalidResponse = false;
       if (response.status === 401 || response.status === 403) {
         await response.body?.cancel();
         status = "NOT_VERIFIED";
       } else {
-        if (!response.ok) throw new Error("Verification service is unavailable");
+        if (!response.ok) {
+          await logVerification({
+            outcome: "unavailable",
+            httpStatus: response.status,
+            fingerprint: fingerprint(encryptedSession),
+            ...(reason === undefined ? {} : { reason }),
+            ...(requestId === undefined ? {} : { requestId }),
+          });
+          throw new Error("Verification service is unavailable");
+        }
         try {
           const payload: unknown = await response.json();
           const value = (payload as { status?: unknown } | null)?.status;
@@ -74,12 +120,27 @@ export async function verifyEncryptedSession(
             throw new Error("Invalid verification response");
           }
           status = value;
+          const bodyReason = (payload as { reason?: unknown }).reason;
+          if (status !== "VERIFIED" && bodyReason !== undefined && bodyReason !== null) {
+            reason = authReasonCode(typeof bodyReason === "string" ? bodyReason : "");
+          }
         } catch {
           // A broken body must not discard a rotation already issued by our backend.
           // Preserve the safe header below, but still fail verification for this request.
           invalidResponse = true;
         }
       }
+      if (status === "VERIFIED") reason = undefined;
+      const verifyEvent = {
+        outcome: status ?? "invalid_response",
+        httpStatus: response.status,
+        fingerprint: fingerprint(encryptedSession),
+        ...(reason === undefined ? {} : { reason }),
+        ...(requestId === undefined ? {} : { requestId }),
+      };
+      // Save a server-issued rotation before any diagnostics I/O: a process killed while
+      // logging (host apps SIGTERM short-lived probes) must not lose the rotation.
+      if (!paths || refreshedSession === null) await logVerification(verifyEvent);
 
       if (paths) {
         if (refreshedSession !== null) {
@@ -87,12 +148,19 @@ export async function verifyEncryptedSession(
             (status !== undefined && status !== "VERIFIED") ||
             !isEncryptedSession(refreshedSession)
           ) {
+            await logVerification(verifyEvent);
             throw new Error("Invalid session refresh response");
           }
           let saved: boolean;
           try {
-            saved = await refreshEncryptedSession(paths, encryptedSession, refreshedSession);
+            saved = await refreshEncryptedSession(paths, encryptedSession, refreshedSession, {
+              source,
+            });
           } catch (error) {
+            // axon-auth has already consumed the old refresh token: this is the
+            // forced-logout case the auth log exists to explain.
+            await logDroppedRotation(paths, source, encryptedSession, { outcome: "save_failed" });
+            await logVerification(verifyEvent);
             emitProductEvent({
               category: "auth",
               stage: "refresh",
@@ -114,6 +182,7 @@ export async function verifyEncryptedSession(
             outcome: saved ? "success" : "skipped",
             ...(saved ? {} : { reason: "conflict" }),
           });
+          await logVerification(verifyEvent);
           if (saved) encryptedSession = refreshedSession;
         }
         const currentSession = await loadEncryptedSession(paths);
@@ -138,7 +207,11 @@ export async function verifyEncryptedSession(
           : { reason: status === "EXPIRED" ? "expired" : "invalid_session" }),
         durationMs: Date.now() - startedAt,
       });
-      return status;
+      return {
+        status,
+        ...(reason === undefined ? {} : { reason }),
+        ...(requestId === undefined ? {} : { requestId }),
+      };
     }
     throw new Error("Saved session kept changing during verification");
   };

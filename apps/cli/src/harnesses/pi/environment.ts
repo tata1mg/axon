@@ -8,6 +8,7 @@ import type { AxonPaths } from "../../product/paths.ts";
 import { randomStartupTip } from "../../product/tips.ts";
 import { PROGRAM_RESUME_REMOVALS } from "./program-resume-environment.ts";
 import { TUI_DEFAULT_MODEL_REMOVALS } from "./tui-default-model.ts";
+import { UPDATE_NOTICE_REMOVALS } from "./update-notice-environment.ts";
 
 const PI_PROCESS_OVERRIDES = Object.freeze({
   PI_SKIP_VERSION_CHECK: "1",
@@ -21,6 +22,8 @@ const PI_PROCESS_OVERRIDES = Object.freeze({
   ...PROGRAM_RESUME_REMOVALS,
   // Set again per launch from the backend and the user's exported values, for TUI launches only.
   ...TUI_DEFAULT_MODEL_REMOVALS,
+  // Set again per launch for interactive managed-binary launches; see update-notice-environment.ts.
+  ...UPDATE_NOTICE_REMOVALS,
   PI_MODEL_RECOMMENDER_URL: resolveServiceUrl(
     BUILD_INFO.serviceOrigin,
     SERVICE_ENDPOINTS.models.recommendations,

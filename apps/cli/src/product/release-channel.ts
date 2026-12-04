@@ -1,15 +1,18 @@
-// node:fs on purpose: readReleaseChannel must stay synchronous (commander --version), and the
-// atomic save needs exclusive create ("wx") with a mode, which Bun.file/Bun.write do not offer.
+// node:fs on purpose: readReleaseChannel stays synchronous for command setup, and the atomic save
+// needs exclusive create ("wx") with a mode, which Bun.file/Bun.write do not offer.
 import { readFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export type ReleaseChannel = "stable" | "beta";
 
+const CHANNEL_FILE = "release-channel.json";
+
 export function isReleaseChannel(value: unknown): value is ReleaseChannel {
   return value === "stable" || value === "beta";
 }
 
+/** Prereleases (any `-` before build metadata) are beta; everything else is stable. */
 export function releaseChannelForVersion(version: string): ReleaseChannel {
   return version.split("+", 1)[0]?.includes("-") ? "beta" : "stable";
 }
@@ -17,7 +20,7 @@ export function releaseChannelForVersion(version: string): ReleaseChannel {
 /** Missing selection means stable. Never silently reset a damaged beta selection. */
 export function readReleaseChannel(home: string): ReleaseChannel {
   try {
-    const state: unknown = JSON.parse(readFileSync(join(home, "release-channel.json"), "utf8"));
+    const state: unknown = JSON.parse(readFileSync(join(home, CHANNEL_FILE), "utf8"));
     if (
       state &&
       typeof state === "object" &&
@@ -29,7 +32,7 @@ export function readReleaseChannel(home: string): ReleaseChannel {
     throw new Error("invalid channel selection");
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return "stable";
-    throw new Error("Cannot read the update channel. Repair release-channel.json before updating.");
+    throw new Error(`Cannot read the update channel. Repair ${CHANNEL_FILE} before updating.`);
   }
 }
 
@@ -44,7 +47,7 @@ export function describeReleaseChannel(home: string): ReleaseChannel | "unknown"
 
 export async function saveReleaseChannel(home: string, channel: ReleaseChannel): Promise<void> {
   await mkdir(home, { recursive: true, mode: 0o700 });
-  const path = join(home, "release-channel.json");
+  const path = join(home, CHANNEL_FILE);
   const temporary = `${path}.${process.pid}.tmp`;
   try {
     await writeFile(temporary, `${JSON.stringify({ channel })}\n`, { mode: 0o600, flag: "wx" });

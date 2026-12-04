@@ -17,7 +17,11 @@ import { isRunningManagedBinary } from "../launcher/managed-binary.ts";
 import { ensurePiWrapper } from "../launcher/pi-wrapper.ts";
 import { PRODUCT_IDENTITY } from "../product/identity.ts";
 import { resolveAxonPaths } from "../product/paths.ts";
-import { runStartupUpdate, scheduleBackgroundUpdate } from "../updater/startup.ts";
+import {
+  runStartupUpdate,
+  scheduleBackgroundUpdate,
+  startSessionUpdateChecks,
+} from "../updater/startup.ts";
 import { runBackgroundUpdate } from "../updater/update.ts";
 import { ensureAuthenticatedSession } from "./auth/ensure-session.ts";
 import { runCustomRun, runCustomRunManagement } from "./commands/custom-run.ts";
@@ -129,6 +133,9 @@ export async function dispatch(
     // detached, throttled worker that takes effect on the next launch.
     await runStartupUpdate(harnessArguments, safehouseDisabled ? { safehouseDisabled } : {});
     await scheduleBackgroundUpdate(harnessArguments);
+    // Long interactive sessions keep installing releases in the background for Pi to announce.
+    // The unref'd timer ends with this launcher, which waits for Pi to exit.
+    await startSessionUpdateChecks(harnessArguments);
     const paths = resolveAxonPaths();
     const invocationKind = classifyPiInvocation(harnessArguments);
     // No Pi command may resolve, install, or launch its executable before verification.

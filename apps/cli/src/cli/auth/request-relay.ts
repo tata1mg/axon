@@ -11,6 +11,7 @@ import type { AxonPaths } from "../../product/paths.ts";
 import { createBackupRelay } from "../../sessions/relay.ts";
 import { emitProductEvent } from "../../telemetry/product-events.ts";
 import { fetchClientConfig } from "../client-config.ts";
+import { authReasonCode, fingerprint, logAuthEvent } from "./auth-log.ts";
 import {
   createRelayDiagnostics,
   observeRelayResponse,
@@ -99,7 +100,11 @@ type RefreshOutcome = "saved" | "superseded" | "account_changed";
 
 interface RelaySession {
   load(signal: AbortSignal): Promise<string | undefined>;
-  refresh(expectedSession: string, refreshedSession: string): Promise<RefreshOutcome>;
+  refresh(
+    expectedSession: string,
+    refreshedSession: string,
+    source: "relay" | "client_config",
+  ): Promise<RefreshOutcome>;
   verify(encryptedSession: string): Promise<SessionVerificationStatus>;
   adoptLostRotation(rejectedSession: string): Promise<boolean>;
 }
@@ -151,6 +156,7 @@ function createRelaySession(
     if (verification === undefined) {
       verification = verifyEncryptedSession(encryptedSession, paths, {
         onCredential: protectSecret,
+        source: "relay_verify",
       }).finally(() => verifications.delete(encryptedSession));
       verifications.set(encryptedSession, verification);
     }
@@ -169,12 +175,12 @@ function createRelaySession(
         if (refresh === pendingRefresh) return session;
       }
     },
-    refresh(expectedSession, refreshedSession) {
+    refresh(expectedSession, refreshedSession, source) {
       protectSecret(expectedSession);
       protectSecret(refreshedSession);
       track(expectedSession, refreshedSession);
       return serialized(async () => {
-        if (await refreshEncryptedSession(paths, expectedSession, refreshedSession)) {
+        if (await refreshEncryptedSession(paths, expectedSession, refreshedSession, { source })) {
           savedRotations.set(expectedSession, refreshedSession);
           return "saved";
         }
@@ -193,13 +199,15 @@ function createRelaySession(
         // This credential is not the live saved session yet. A read-only probe
         // must not adopt or verify some other credential via the shared file.
         if (
-          (await verifyEncryptedSession(candidate, undefined, { onCredential: protectSecret })) !==
-          "VERIFIED"
+          (await verifyEncryptedSession(candidate, undefined, {
+            onCredential: protectSecret,
+            source: "relay_verify",
+          })) !== "VERIFIED"
         )
           continue;
         // Conditional persistence: never replace a credential another login already changed.
         const adopted = await serialized(() =>
-          refreshEncryptedSession(paths, rejectedSession, candidate),
+          refreshEncryptedSession(paths, rejectedSession, candidate, { source: "relay" }),
         );
         if (adopted) savedRotations.set(predecessor, candidate);
         return adopted;
@@ -211,6 +219,7 @@ function createRelaySession(
 
 async function forwardManagedRequest(
   request: Request,
+  paths: AxonPaths,
   url: URL,
   session: RelaySession,
   recovery: SessionRecovery,
@@ -297,7 +306,7 @@ async function forwardManagedRequest(
     if (refreshedSession) {
       try {
         // Conditional atomic persistence prevents a late response replacing a newer login.
-        const outcome = await session.refresh(encryptedSession, refreshedSession);
+        const outcome = await session.refresh(encryptedSession, refreshedSession, "relay");
         emitProductEvent({
           category: "auth",
           stage: "refresh",
@@ -330,6 +339,22 @@ async function forwardManagedRequest(
       const retryAfter = upstream.headers.get("retry-after");
       if (retryAfter !== null) response.headers.set("Retry-After", retryAfter);
       return response;
+    }
+    // Only the Axon backend's auth layer sets this; a model provider's 401/403 does not.
+    const errorSource = authReasonCode(upstream.headers.get("x-axon-error-source")) ?? null;
+    // Every 401, and 403s the auth layer reports (expired subscription, missing team).
+    if (upstream.status === 401 || (upstream.status === 403 && errorSource === "auth")) {
+      const authReason = authReasonCode(upstream.headers.get("x-axon-auth-reason"));
+      await logAuthEvent(paths, {
+        event: "auth_rejected",
+        source: "relay",
+        endpoint: url.pathname,
+        httpStatus: upstream.status,
+        errorSource,
+        ...(authReason === undefined ? {} : { reason: authReason }),
+        requestId: diagnostic.requestId,
+        fingerprint: fingerprint(encryptedSession),
+      });
     }
     if (upstream.status === 401) {
       await diagnostic.failure("upstream_response", undefined, upstream.status);
@@ -406,6 +431,7 @@ async function refreshPiDefaults(
   let failureLogged = false;
   diagnostic.attempt(1);
   const result = await fetchClientConfig(expectedSession, {
+    authLog: { paths, source: "client_config" },
     onInvalidSection: (section) => {
       if (section === "pi" || section === "litellmFeatures") piInvalid = true;
       if (section === "tuiDefaultModel") tuiDefaultModelInvalid = true;
@@ -431,7 +457,11 @@ async function refreshPiDefaults(
   });
   // Preserve safe rotations even when the config body is invalid, just as at startup.
   if (result.sessionRefreshToken) {
-    const outcome = await session.refresh(expectedSession, result.sessionRefreshToken);
+    const outcome = await session.refresh(
+      expectedSession,
+      result.sessionRefreshToken,
+      "client_config",
+    );
     if (outcome !== "saved") {
       await diagnostic.failure("pi_defaults_refresh", undefined, 409);
       return relayError(409, "Pi defaults refresh was superseded.");
@@ -589,6 +619,7 @@ export function startAuthenticatedRequestRelay(
 
         return await forwardManagedRequest(
           request,
+          paths,
           url,
           session,
           recovery,

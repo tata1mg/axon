@@ -2,6 +2,13 @@ import { readdir, realpath } from "node:fs/promises";
 import { dirname } from "node:path";
 import { type ExtensionAPI, VERSION } from "@earendil-works/pi-coding-agent";
 import { detectLaunchHost } from "../../launch-host.ts";
+import {
+  type AgentIds,
+  isTraceContextAccessor,
+  LANGFUSE_LINK_ENV,
+  TRACE_CONTEXT_CHANNEL,
+  type TraceContextAccessor,
+} from "../../telemetry/src/trace-context.ts";
 import { normalizeWorkflowName, WORKFLOW_ENV } from "../../workflow.ts";
 
 /**
@@ -20,6 +27,12 @@ import { normalizeWorkflowName, WORKFLOW_ENV } from "../../workflow.ts";
  * are separate Pi processes started by a tool, so the parent hands the trace and the asking
  * generation down through the environment; a subagent appends to that trace under that
  * generation instead of starting its own.
+ *
+ * When the backend forwards the telemetry extension's agent and tool spans to Langfuse
+ * (LANGFUSE_LINK_ENV), the tree changes shape: requests use that extension's trace, LLM calls
+ * hang under the prompt's agent span, a tool's requests under that tool's span, and a subagent's
+ * agent under the tool that started it. Only agent-turn calls of a top-level session write the
+ * trace's input and output.
  */
 export const REQUEST_CONTEXT_CHANNEL = "axon:request-context";
 /** Synchronously publishes an async context accessor at session_start, before Git completes. */
@@ -30,8 +43,11 @@ export type CallKind = "main" | "compaction" | "web_search";
 export interface RequestContext {
   tags(callKind: CallKind): string;
   metadata(callKind: CallKind): Readonly<Record<string, string>>;
-  /** Pass the tool call a request serves so it nests under the generation that made the call. */
-  traceHeaders(toolCallId?: string): Readonly<Record<string, string>>;
+  /**
+   * Pass the tool call a request serves so it nests under the work that made the call, and
+   * `compaction` for a compaction summary so it nests under the compaction.
+   */
+  traceHeaders(toolCallId?: string, callKind?: CallKind): Readonly<Record<string, string>>;
 }
 
 interface Session {
@@ -55,6 +71,9 @@ const LANGFUSE_EXISTING_TRACE_ID_HEADER = "langfuse_existing_trace_id";
 const LANGFUSE_PARENT_OBSERVATION_ID_HEADER = "langfuse_parent_observation_id";
 const LANGFUSE_GENERATION_ID_HEADER = "langfuse_generation_id";
 const LANGFUSE_GENERATION_NAME_HEADER = "langfuse_generation_name";
+/** Generation names when Axon sends the agent view; the agent node carries who made the call. */
+const LLM_CALL_GENERATION_NAME = "llm-call";
+const COMPACTION_GENERATION_NAME = "compaction";
 /** Set while a tool runs, so a subagent process it starts continues this trace. */
 export const TRACE_ID_ENV = "AXON_LANGFUSE_TRACE_ID";
 export const PARENT_OBSERVATION_ID_ENV = "AXON_LANGFUSE_PARENT_OBSERVATION_ID";
@@ -207,7 +226,10 @@ export function buildRequestContext(
   session: Session,
   revision: Revision,
   environment: Readonly<Record<string, string | undefined>> = process.env,
-  traceHeaders: (toolCallId?: string) => Readonly<Record<string, string>> = () => ({}),
+  traceHeaders: (
+    toolCallId?: string,
+    callKind?: CallKind,
+  ) => Readonly<Record<string, string>> = () => ({}),
 ): RequestContext {
   const workflow = normalizeWorkflowName(environment[WORKFLOW_ENV]);
   const rawVersion = environment["PI_AXON_CLI_VERSION"];
@@ -237,7 +259,7 @@ export function buildRequestContext(
   return Object.freeze({
     tags: (callKind: CallKind) => [...baseTags, `call_kind:${callKind}`].join(","),
     metadata: (callKind: CallKind) => Object.freeze({ ...base, call_kind: callKind }),
-    traceHeaders: (toolCallId?: string) => traceHeaders(toolCallId),
+    traceHeaders: (toolCallId?: string, callKind?: CallKind) => traceHeaders(toolCallId, callKind),
   });
 }
 
@@ -256,7 +278,48 @@ export default function requestContext(pi: ExtensionAPI): void {
   let latestGenerationId: string | undefined;
   const toolParents = new Map<string, string>();
 
-  const traceHeaders = (toolCallId?: string): Readonly<Record<string, string>> => {
+  // The backend forwards the telemetry extension's agent and tool spans to Langfuse; LiteLLM's
+  // generations then hang under them instead of under each other.
+  const linkLangfuse = process.env[LANGFUSE_LINK_ENV] === "true";
+  let traceContext: TraceContextAccessor | undefined;
+  pi.events?.on(TRACE_CONTEXT_CHANNEL, (data) => {
+    if (isTraceContextAccessor(data)) traceContext = data;
+  });
+  /** The latest agent of this session; requests after its prompt settles still belong to it. */
+  let lastAgent: AgentIds | undefined;
+  /**
+   * The agent span a request belongs to, while linked: the running prompt, else the latest one.
+   * A session's first request can come before its first prompt (session naming runs on Pi's
+   * `input` event): the telemetry extension then reserves the ids that prompt will start with.
+   * Undefined while telemetry is off or not ready, and for traces that are not exported; requests
+   * then keep the LiteLLM-only nesting below.
+   */
+  const linkedAgent = (): AgentIds | undefined => {
+    if (!linkLangfuse || traceContext === undefined) return undefined;
+    const current = traceContext.agent();
+    if (current !== undefined) lastAgent = current;
+    return lastAgent ?? traceContext.agent({ reserve: true });
+  };
+
+  const traceHeaders = (toolCallId?: string, kind?: CallKind): Readonly<Record<string, string>> => {
+    const agent = linkedAgent();
+    if (agent !== undefined) {
+      // LiteLLM appends here; ownedByLiteLLM lets only agent-turn calls write the trace.
+      if (kind === "compaction") {
+        // The compaction span sits under the running prompt, or is its own trace between prompts.
+        const compaction = traceContext?.compaction();
+        return Object.freeze({
+          [LANGFUSE_EXISTING_TRACE_ID_HEADER]: compaction?.traceId ?? agent.traceId,
+          [LANGFUSE_PARENT_OBSERVATION_ID_HEADER]: compaction?.spanId ?? agent.spanId,
+          [LANGFUSE_GENERATION_NAME_HEADER]: COMPACTION_GENERATION_NAME,
+        });
+      }
+      const toolSpan = toolCallId === undefined ? undefined : traceContext?.toolSpanId(toolCallId);
+      return Object.freeze({
+        [LANGFUSE_EXISTING_TRACE_ID_HEADER]: agent.traceId,
+        [LANGFUSE_PARENT_OBSERVATION_ID_HEADER]: toolSpan ?? agent.spanId,
+      });
+    }
     const toolParent = toolCallId === undefined ? undefined : toolParents.get(toolCallId);
     const parent = toolParent ?? inherited?.parentObservationId;
     const nesting = parent === undefined ? {} : { [LANGFUSE_PARENT_OBSERVATION_ID_HEADER]: parent };
@@ -288,6 +351,26 @@ export default function requestContext(pi: ExtensionAPI): void {
     latestGenerationId = undefined;
     toolParents.clear();
     restoreTraceEnvironment();
+  };
+  /**
+   * While linked, a top-level session's agent-turn LLM calls write the trace
+   * (`langfuse_trace_id`), so LiteLLM sets its input and output from the full conversation; the
+   * last call wins, which is the prompt's final answer. Every other request only appends, so a
+   * web search, compaction or session-title call never replaces them. A subagent never writes
+   * its parent's trace.
+   */
+  const ownedByLiteLLM = (
+    trace: Readonly<Record<string, string>>,
+  ): Readonly<Record<string, string>> => {
+    const traceId = trace[LANGFUSE_EXISTING_TRACE_ID_HEADER];
+    const agent = linkedAgent();
+    if (agent === undefined || agent.subagent || callKind !== "main" || !traceId) return trace;
+    const { [LANGFUSE_EXISTING_TRACE_ID_HEADER]: _appendOnly, ...nesting } = trace;
+    return Object.freeze({
+      [LANGFUSE_TRACE_ID_HEADER]: traceId,
+      [LANGFUSE_TRACE_NAME_HEADER]: LANGFUSE_TRACE_NAME,
+      ...nesting,
+    });
   };
 
   /** Reads can finish out of order; an older read never replaces a newer one. */
@@ -340,6 +423,7 @@ export default function requestContext(pi: ExtensionAPI): void {
   };
 
   pi.on("session_start", (_event, ctx) => {
+    lastAgent = undefined;
     resetCallKind();
     promptTraceId = undefined;
     resetNesting();
@@ -356,6 +440,9 @@ export default function requestContext(pi: ExtensionAPI): void {
     pi.events.emit(REQUEST_CONTEXT_READY_CHANNEL, getContext);
   });
   pi.on("before_agent_start", (_event, ctx) => {
+    // A prompt whose trace is not exported has no agent to link; never fall back to the previous
+    // prompt's, or LiteLLM would rewrite that trace with this prompt's conversation.
+    lastAgent = undefined;
     resetCallKind();
     promptTraceId = newPromptTraceId();
     resetNesting();
@@ -368,6 +455,16 @@ export default function requestContext(pi: ExtensionAPI): void {
   pi.on("session_shutdown", resetNesting);
   // Pi emits this before it runs the tool, so a subagent the tool spawns sees the variables.
   pi.on("tool_execution_start", (event) => {
+    const agent = linkedAgent();
+    if (agent !== undefined) {
+      // The telemetry extension hands its tool span to subagents (AXON_TRACEPARENT). These are the
+      // fallback for a subagent that cannot link (telemetry off there): it still appends to this
+      // trace, under the tool span when telemetry has opened it already, else under the agent.
+      process.env[TRACE_ID_ENV] = agent.traceId;
+      process.env[PARENT_OBSERVATION_ID_ENV] =
+        traceContext?.toolSpanId(event.toolCallId) ?? agent.spanId;
+      return;
+    }
     const traceId = inherited?.traceId ?? promptTraceId;
     if (latestGenerationId === undefined || traceId === undefined) return;
     toolParents.set(event.toolCallId, latestGenerationId);
@@ -389,12 +486,16 @@ export default function requestContext(pi: ExtensionAPI): void {
     const existingTags = event.headers[TAGS_HEADER];
     event.headers[TAGS_HEADER] = existingTags ? `${existingTags},${tags}` : tags;
     event.headers[METADATA_HEADER] ??= JSON.stringify(context.metadata(callKind));
-    const trace = context.traceHeaders();
+    const trace = ownedByLiteLLM(context.traceHeaders(undefined, callKind));
     if (Object.keys(trace).length === 0) return;
     for (const [name, value] of Object.entries(trace)) event.headers[name] ??= value;
     // A new id per attempt: a retried request is its own generation.
     event.headers[LANGFUSE_GENERATION_ID_HEADER] ??= newObservationId();
-    if (subagentName !== undefined && callKind === "main")
+    if (linkedAgent() !== undefined) {
+      // The agent span says who made the call; the generation says what kind of call it was.
+      // Compaction headers already name theirs.
+      event.headers[LANGFUSE_GENERATION_NAME_HEADER] ??= LLM_CALL_GENERATION_NAME;
+    } else if (subagentName !== undefined && callKind === "main")
       event.headers[LANGFUSE_GENERATION_NAME_HEADER] ??= subagentName;
     // Only an agent turn's call can ask for tools; compaction never does.
     if (callKind === "main") latestGenerationId = event.headers[LANGFUSE_GENERATION_ID_HEADER];

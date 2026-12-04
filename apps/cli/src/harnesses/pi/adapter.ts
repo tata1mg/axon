@@ -2,6 +2,7 @@ import { createAxonSafehouseOperations } from "../../axon-safehouse/operations.t
 import { axonSafehouseFailure } from "../../axon-safehouse/policy.ts";
 import { skipWithoutAxonSafehouse } from "../../axon-safehouse/tooling.ts";
 import { BUILD_INFO } from "../../build-info.ts";
+import { logDroppedRotation } from "../../cli/auth/auth-log.ts";
 import {
   type AuthenticatedRequestRelay,
   startAuthenticatedRequestRelay,
@@ -43,6 +44,7 @@ import { inspectPiPackages } from "./setup/packages/doctor.ts";
 import { createTelemetryOverrides } from "./telemetry-environment.ts";
 import { createTerminalPermissionsOverrides } from "./terminal-permissions-environment.ts";
 import { createTuiDefaultModelOverrides } from "./tui-default-model.ts";
+import { createUpdateNoticeOverrides } from "./update-notice-environment.ts";
 import { resolvePiVersion } from "./version.ts";
 import { createWebSearchOverrides } from "./web-search-environment.ts";
 
@@ -121,6 +123,7 @@ export function createPiAdapter(): HarnessAdapter {
           const result = authorizedConfig
             ? { config: authorizedConfig, sessionRefreshToken: undefined }
             : await fetchClientConfig(encryptedSession, {
+                authLog: { paths: context.paths, source: "pi_startup" },
                 // Startup precedes the TUI, so stderr diagnostics are safe here.
                 onInvalidSection: (section) =>
                   console.error(
@@ -131,13 +134,22 @@ export function createPiAdapter(): HarnessAdapter {
           // optional, so a failed local rotation must not prevent Pi launch.
           config = result.config;
           try {
+            const usedSession = encryptedSession;
             if (
               result.sessionRefreshToken &&
               (await refreshEncryptedSession(
                 context.paths,
-                encryptedSession,
+                usedSession,
                 result.sessionRefreshToken,
-              ))
+                {
+                  source: "pi_startup",
+                },
+              ).catch(async (error: unknown) => {
+                await logDroppedRotation(context.paths, "pi_startup", usedSession, {
+                  outcome: "save_failed",
+                });
+                throw error;
+              }))
             ) {
               encryptedSession = result.sessionRefreshToken;
             }
@@ -339,6 +351,9 @@ export function createPiAdapter(): HarnessAdapter {
             interactive: setup.invocationKind === "interactive",
             userArguments,
             program: await resumeProgram(context.paths),
+          }),
+          await createUpdateNoticeOverrides(context.paths, {
+            interactive: setup.invocationKind === "interactive",
           }),
         ),
         cwd: context.cwd,
