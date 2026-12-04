@@ -59,13 +59,28 @@ class AuthServiceError(Exception):
     """The auth service is unavailable, rejected the session, or returned an invalid response."""
 
     def __init__(
-        self, message: str, status_code: int = 503, *, reason: str = "unknown", latency_ms: float | None = None
+        self,
+        message: str,
+        status_code: int = 503,
+        *,
+        reason: str = "unknown",
+        latency_ms: float | None = None,
+        session_refresh_token: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         # Reasons reach logs and client headers, so they are always a known code.
         self.reason = reason if reason in AUTH_REASONS else "unknown"
         self.latency_ms = latency_ms
+        # This comes only from our private auth service, never a model provider.
+        # Keep the same bounded, header-safe format used for successful rotations.
+        self.session_refresh_token = (
+            session_refresh_token
+            if session_refresh_token
+            and len(session_refresh_token) < 1024 * 1024
+            and all(33 <= ord(character) <= 126 for character in session_refresh_token)
+            else None
+        )
 
 
 class AuthData(BaseModel):
@@ -168,6 +183,7 @@ class AuthServiceClient:
                 status_code=response.status_code if rejected else 503,
                 reason=_response_reason(response) or ("unknown" if rejected else "auth_service_error"),
                 latency_ms=latency_ms,
+                session_refresh_token=response.headers.get("x-session-refresh-token"),
             )
         return response, latency_ms
 

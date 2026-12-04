@@ -4,7 +4,7 @@ import { isSingleCommandPrefix } from "../harnesses/pi/terminal-permissions/comm
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../product/endpoints.ts";
 import type { AxonPaths } from "../product/paths.ts";
 import { emitProductEvent } from "../telemetry/product-events.ts";
-import { type AuthEventSource, logDroppedRotation } from "./auth/auth-log.ts";
+import type { AuthEventSource } from "./auth/auth-log.ts";
 
 export const CLIENT_CONFIG_TIMEOUT_MS = 700;
 const MAX_CONFIG_BYTES = 16 * 1024;
@@ -270,7 +270,7 @@ export interface ClientConfigFetchOptions {
   readonly authLog?: { readonly paths: AxonPaths; readonly source: AuthEventSource };
 }
 
-/** No cache, redirects, or body/header logging. Only successful responses may rotate auth. */
+/** No cache, redirects, or body/header logging. Preserve rotations even when config fails. */
 export async function fetchClientConfig(
   encryptedSession: string,
   options: ClientConfigFetchOptions = {},
@@ -291,6 +291,14 @@ export async function fetchClientConfig(
         signal,
       },
     );
+    // The backend may refresh authentication before a route or downstream service fails.
+    // Preserve that credential independently of the HTTP status and config body.
+    const refreshed = response.headers.get("x-session-refresh-token");
+    const sessionRefreshToken =
+      refreshed && refreshed.length <= 8192 && /^[\x21-\x7e]+$/.test(refreshed)
+        ? refreshed
+        : undefined;
+    const rotation = sessionRefreshToken ? { sessionRefreshToken } : {};
     if (!response.ok) {
       emitProductEvent({
         category: "config",
@@ -299,21 +307,8 @@ export async function fetchClientConfig(
         reason: response.status >= 500 ? "http_5xx" : "http_4xx",
         durationMs: Date.now() - startedAt,
       });
-      if (options.authLog && response.headers.has("x-session-refresh-token")) {
-        // Only successful responses may rotate auth; record that this one was discarded.
-        await logDroppedRotation(options.authLog.paths, options.authLog.source, encryptedSession, {
-          outcome: "http_error",
-          httpStatus: response.status,
-        });
-      }
-      return {};
+      return rotation;
     }
-    const refreshed = response.headers.get("x-session-refresh-token");
-    const sessionRefreshToken =
-      refreshed && refreshed.length <= 8192 && /^[\x21-\x7e]+$/.test(refreshed)
-        ? refreshed
-        : undefined;
-    const rotation = sessionRefreshToken ? { sessionRefreshToken } : {};
     // Settings are optional, but an auth-service-issued rotation must not be
     // lost merely because a successful response has invalid/late config JSON.
     try {

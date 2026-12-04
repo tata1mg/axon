@@ -90,18 +90,11 @@ export async function fetchPublishedCatalog(
   }
 
   try {
-    if (!response.ok && response.headers.has("x-session-refresh-token")) {
-      await logDroppedRotation(paths, "catalog", session, {
-        outcome: "http_error",
-        httpStatus: response.status,
-      });
-    }
-    if (response.status === 401 || response.status === 403) return { status: "signin_required" };
-    if (!response.ok)
-      return unavailable(`The Axon service returned HTTP ${response.status}. Try again later.`);
+    // Authentication can rotate before the catalog handler fails. Save it before
+    // inspecting the status, using the same compare-and-swap as successful responses.
     const refreshed = response.headers.get("x-session-refresh-token");
     if (refreshed && refreshed.length <= 8192 && /^[\x21-\x7e]+$/.test(refreshed)) {
-      // Best effort: a lost rotation only means the next request uses the old credential.
+      // A failed save is recorded without exposing credentials or overwriting another login.
       await refreshEncryptedSession(paths, session, refreshed, { source: "catalog" }).catch(
         async () => {
           await logDroppedRotation(paths, "catalog", session, { outcome: "save_failed" });
@@ -109,6 +102,9 @@ export async function fetchPublishedCatalog(
         },
       );
     }
+    if (response.status === 401 || response.status === 403) return { status: "signin_required" };
+    if (!response.ok)
+      return unavailable(`The Axon service returned HTTP ${response.status}. Try again later.`);
     const envelope = catalogEnvelopeSchema.safeParse(JSON.parse(await boundedText(response)));
     if (!envelope.success)
       return unavailable(
