@@ -1,0 +1,229 @@
+apps/backend/README.md
+  s_c7860538fb3aa3::t_36f0ee208f07eb 496-604,727,743-744,755-757
+apps/backend/app/authentication.py
+  s_c7860538fb3aa3::t_940b7fa1954cbe 3-4,6,12-14,18-45,52,70,72-73,84-86,88,114-116,124-126,136,194
+apps/backend/app/clients/auth_service.py
+  s_c7860538fb3aa3::t_7fd7f9d407ec0c 3,8,11,14-55,59,61-63,66-68,97-98,107-112,129-137,139-170,172-178,180-181,183,192-199,201-203,207-213,216-217,220,222-227,234-240,242-251,263-288
+apps/backend/app/core/cli_config.py
+  s_c7860538fb3aa3::t_c502cce540c3f7 4,27-31,212-213,292,328-341,352-354,433-515,529-531,535-536,562,566-573
+apps/backend/app/main.py
+  s_c7860538fb3aa3::t_629980ec0b5803 24
+apps/backend/app/observability/context.py
+  s_c7860538fb3aa3::t_0b4e60e96bbf7f 8-9
+apps/backend/app/observability/middleware.py
+  s_c7860538fb3aa3::t_a5ef08724aff48 20,172,231
+apps/backend/app/proxies/langfuse.py
+  s_c7860538fb3aa3::t_2ed8f3aa36ae88 1-480
+apps/backend/app/proxies/litellm_common.py
+  s_c7860538fb3aa3::t_673c7d301ed14b 64-66
+apps/backend/app/proxies/otel.py
+  s_c7860538fb3aa3::t_a98af705b48f57 19,23,62-64,69,128,147-175,179,187,193-201,237,239,257-260,267-280,327,356-359
+apps/backend/app/routers/browser_login.py
+  s_c7860538fb3aa3::t_eade1079b0b578 20,76,82-100,106-112,149-150
+apps/backend/config_template.json
+  s_c7860538fb3aa3::t_b30c8bef9bfb87 80,108-109,120-132
+apps/backend/pyproject.toml
+  s_c7860538fb3aa3::t_e2eeec112abf52 3
+apps/backend/tests/test_auth_failure_reasons.py
+  s_c7860538fb3aa3::t_808b653cc1101e 1-448
+apps/backend/tests/test_cli_config.py
+  s_c7860538fb3aa3::t_babbcc778b0a8e 39-40,238,336,338-339
+apps/backend/tests/test_cli_session_verification.py
+  s_c7860538fb3aa3::t_869c7c5726be1b 51-54
+apps/backend/tests/test_langfuse_config.py
+  s_c7860538fb3aa3::t_90875280000697 1-250
+apps/backend/tests/test_langfuse_export.py
+  s_c7860538fb3aa3::t_5370e2a8cb5460 1-882
+apps/backend/tests/test_otel_proxy.py
+  s_c7860538fb3aa3::t_1e132cfd5796ff 196-197,299
+apps/backend/uv.lock
+  s_c7860538fb3aa3::t_982de9458a9991 73
+apps/cli/README.md
+  s_c7860538fb3aa3::t_7d994691f28d45 23,46,70,471,497-500,548,552-553,579
+apps/cli/package.json
+  s_c7860538fb3aa3::t_c54c7bf3113e62 3,53-54,76
+apps/cli/pi-version.json
+  s_c7860538fb3aa3::t_8cbbc1c087efec 2
+apps/cli/src/cli/auth/auth-log.ts
+  s_c7860538fb3aa3::t_b12163b6318c15 1-127
+apps/cli/src/cli/auth/bounded-log.ts
+  s_c7860538fb3aa3::t_e2414f8b82f40a 1-76
+apps/cli/src/cli/auth/ensure-session.ts
+  s_c7860538fb3aa3::t_86545ea224622a 6-10,30-41,72,77-78
+apps/cli/src/cli/auth/relay-diagnostics.ts
+  s_c7860538fb3aa3::t_2785c7bb1d87f5 2,7-8,134-140,207-209
+apps/cli/src/cli/auth/request-relay.ts
+  s_c7860538fb3aa3::t_c68e9ac2390d90 14,103-107,159,178,183,202-205,210,222,309,343-358,434,460-464,622
+apps/cli/src/cli/auth/session.ts
+  s_c7860538fb3aa3::t_db2f9f85e64bbf 7,98-108,113-114,117,122-123,128,151-170,177,179,183-186,197-198,201,212-219,227,229-234
+apps/cli/src/cli/auth/verification.ts
+  s_c7860538fb3aa3::t_83b73fb9093f4f 8-15,21-36,41,43-51,53-57,65,98-99,106-115,123-126,133-143,151,156-158,160-163,185,210-214
+apps/cli/src/cli/commands/auth.ts
+  s_c7860538fb3aa3::t_5aacab6105614d 186-189,238
+apps/cli/src/cli/commands/paths.ts
+  s_c7860538fb3aa3::t_49adbe4ba21676 23
+apps/cli/src/cli/commands/uninstall.ts
+  s_c7860538fb3aa3::t_dae5609d6c38e7 42-43
+apps/cli/src/cli/dispatch.ts
+  s_c7860538fb3aa3::t_367530f883af32 20-24,136-138
+apps/cli/src/cli/launcher-program.ts
+  s_c7860538fb3aa3::t_f5b40de0c82bc3 49-52,215,228-229,233,235,241,277-279
+apps/cli/src/harnesses/pi/adapter.ts
+  s_c7860538fb3aa3::t_cad496ec72c667 5,47,126,137,142,144-152,355-357
+apps/cli/src/harnesses/pi/environment.ts
+  s_c7860538fb3aa3::t_a2e1413bb63345 11,25-26
+apps/cli/src/harnesses/pi/launch-preferences-environment.ts
+  s_c7860538fb3aa3::t_9689bdc67af3c4 26
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_c7860538fb3aa3::t_5855fa28d17096 20-43
+apps/cli/src/harnesses/pi/resources/extensions/axon-update-notice.ts
+  s_c7860538fb3aa3::t_cdc628424e562a 1-220
+apps/cli/src/harnesses/pi/resources/extensions/axon.ts
+  s_c7860538fb3aa3::t_66f3a40b305e66 3,402-420,425,434-438,484,519,1019-1023
+apps/cli/src/harnesses/pi/resources/extensions/compaction.ts
+  s_c7860538fb3aa3::t_306ae489d2187a 13,25-34,39,53-54,89,122,132-135,139,150,211-212,471-472,489
+apps/cli/src/harnesses/pi/resources/extensions/pi-org-telemetry.mjs
+  s_c7860538fb3aa3::t_449f2995731be1 231,233,235,238-245,247,249-252,256,258,260-261,263-273
+apps/cli/src/harnesses/pi/resources/extensions/request-context.mjs
+  s_c7860538fb3aa3::t_d1fd0deb81a946 2
+apps/cli/src/harnesses/pi/resources/extensions/request-context.ts
+  s_c7860538fb3aa3::t_a84b16a265765d 5-11,30-35,46-50,74-76,229-232,262,281-322,355-374,426,443-445,458-467,489,494-498
+apps/cli/src/harnesses/pi/resources/extensions/session-backup.mjs
+  s_c7860538fb3aa3::t_f59336e27fe9bd 2,6,17,23,56,58
+apps/cli/src/harnesses/pi/resources/extensions/session-naming.ts
+  s_c7860538fb3aa3::t_58fb183c6cf622 263-264
+apps/cli/src/harnesses/pi/resources/extensions/terminal-permissions.mjs
+  s_c7860538fb3aa3::t_e41e651c115948 2-5,7-9,13-14
+apps/cli/src/harnesses/pi/resources/extensions/web-search.ts
+  s_c7860538fb3aa3::t_b6cb74c4aa00d9 534-535
+apps/cli/src/harnesses/pi/resources/skills/axon/SKILL.md
+  s_c7860538fb3aa3::t_40ce6a17ff1de2 40,98,121-124
+apps/cli/src/harnesses/pi/telemetry-environment.ts
+  s_c7860538fb3aa3::t_14daade280653f 9,27-28,63-64
+apps/cli/src/harnesses/pi/telemetry/docs/data-policy.md
+  s_c7860538fb3aa3::t_ac6df5a18722c0 37-40,55-84
+apps/cli/src/harnesses/pi/telemetry/docs/limitations.md
+  s_c7860538fb3aa3::t_5c7bdb658f164f 15
+apps/cli/src/harnesses/pi/telemetry/docs/telemetry-schema.md
+  s_c7860538fb3aa3::t_d89eb4e4d6c54d 3,52,104,140-152
+apps/cli/src/harnesses/pi/telemetry/src/attributes.ts
+  s_c7860538fb3aa3::t_07812f5b336778 129-147
+apps/cli/src/harnesses/pi/telemetry/src/config.ts
+  s_c7860538fb3aa3::t_afed7f710867e2 16-20,151-152
+apps/cli/src/harnesses/pi/telemetry/src/content.ts
+  s_c7860538fb3aa3::t_e2728db73cd645 1-111
+apps/cli/src/harnesses/pi/telemetry/src/index.ts
+  s_c7860538fb3aa3::t_91992d2273b7cb 12,39-47,302-317,432-434,438,458-466,530,558-562,564-572,574,600-603,704-708,730,733-734,756-765,797,802
+apps/cli/src/harnesses/pi/telemetry/src/otel/managed-exporter.ts
+  s_c7860538fb3aa3::t_bb3bf931c98509 3-4,27,34-36,120-122,136-141,157-165
+apps/cli/src/harnesses/pi/telemetry/src/otel/runtime.ts
+  s_c7860538fb3aa3::t_0536fb2120f525 30,32,64-70,80-112,159-250,532,544,548,551-558,576,600-601
+apps/cli/src/harnesses/pi/telemetry/src/telemetry-types.ts
+  s_c7860538fb3aa3::t_6ee3a51b80e2fc 20-30,33-36
+apps/cli/src/harnesses/pi/telemetry/src/trace-context.ts
+  s_c7860538fb3aa3::t_89ddeda26dd38a 1-95
+apps/cli/src/harnesses/pi/telemetry/src/tracker.ts
+  s_c7860538fb3aa3::t_6f702d9a088e2b 6,9,17,31,33,36,38,66,68,85,96,108-138,152-153,276-277,282-283,375-385,388-453,507-513,548,674,676,700-704,706-720,740-748,750,1153-1157,1171-1175,1177,1186,1205,1212-1214,1365-1375,1441-1454,1479-1481,1485,1487-1488,1492,1513-1514,1526-1531
+apps/cli/src/harnesses/pi/telemetry/tests/compaction-linking.test.ts
+  s_c7860538fb3aa3::t_feee481f6c3e81 1-144
+apps/cli/src/harnesses/pi/telemetry/tests/content-capture.test.ts
+  s_c7860538fb3aa3::t_c8aa8ee136b6d3 1-314
+apps/cli/src/harnesses/pi/telemetry/tests/helpers.ts
+  s_c7860538fb3aa3::t_ad1110aae76a10 10,58-63,70,74,81
+apps/cli/src/harnesses/pi/telemetry/tests/index.test.ts
+  s_c7860538fb3aa3::t_2b25ff71c86050 85
+apps/cli/src/harnesses/pi/telemetry/tests/managed-exporter.test.ts
+  s_c7860538fb3aa3::t_02982fa02a616f 5,274-275,285-290,337-340
+apps/cli/src/harnesses/pi/telemetry/tests/size-bounded-exporter.test.ts
+  s_c7860538fb3aa3::t_2a1a575a1d8f93 1-81
+apps/cli/src/harnesses/pi/update-notice-environment.ts
+  s_c7860538fb3aa3::t_3c4a8963a3cf5c 1-46
+apps/cli/src/hub/catalog-client.ts
+  s_c7860538fb3aa3::t_adb9f221b1c5c1 10,93-98,105-110
+apps/cli/src/launcher/environment.ts
+  s_c7860538fb3aa3::t_495d097281b51d 53-72
+apps/cli/src/product/manifest.ts
+  s_c7860538fb3aa3::t_d576bdf37bc4f8 8-10,106-111,206,220,247,293-296
+apps/cli/src/product/paths.ts
+  s_c7860538fb3aa3::t_95a7eb472fe9de 35,85
+apps/cli/src/product/release-channel.ts
+  s_c7860538fb3aa3::t_7df6eed980d0f9 1-2,9-10,15,23,35,50
+apps/cli/src/sessions/api.ts
+  s_c7860538fb3aa3::t_4cdd1f5ff0de9d 3,57-64
+apps/cli/src/telemetry/client.ts
+  s_c7860538fb3aa3::t_77ed93b7087e97 2,62-66,69-77
+apps/cli/src/updater/release.ts
+  s_c7860538fb3aa3::t_ed8ff61bdb4fb6 68,72
+apps/cli/src/updater/startup.ts
+  s_c7860538fb3aa3::t_fe1ed2aa3ed356 9,137-192
+apps/cli/src/updater/status.ts
+  s_c7860538fb3aa3::t_f305a899975ded 1-52
+apps/cli/src/updater/update.ts
+  s_c7860538fb3aa3::t_ba2889da333f10 20,43,76,164-165,174-179,191,193,209,251-252,255,262-274,276-280,303-304,349-350,355
+apps/cli/tests/auth-log.test.ts
+  s_c7860538fb3aa3::t_984ad0bf67f955 1-279
+apps/cli/tests/axon-changelog.test.ts
+  s_c7860538fb3aa3::t_60408517886071 41,232,240-252,254,256,260,344-345,363-368
+apps/cli/tests/axon-header.test.ts
+  s_c7860538fb3aa3::t_cf97adc8380229 162-163,226,230,295-303
+apps/cli/tests/axon-update-notice.test.ts
+  s_c7860538fb3aa3::t_83fbf2954ab3d0 1-245
+apps/cli/tests/client-config.test.ts
+  s_c7860538fb3aa3::t_cde845e0c0da46 447-468
+apps/cli/tests/client-launch-preferences.test.ts
+  s_c7860538fb3aa3::t_479adbed0676a9 104,110,121
+apps/cli/tests/compaction-launch-preferences.test.ts
+  s_c7860538fb3aa3::t_0e1c64a43e2baa 20,54,170-172,190-222
+apps/cli/tests/compiled-pi-resources.test.ts
+  s_c7860538fb3aa3::t_5c2d45bc1f01f6 11,71
+apps/cli/tests/fixtures/client-launch-preferences.json
+  s_c7860538fb3aa3::t_ecce3d693c4b07 8,26,37,45,115-183,482-508
+apps/cli/tests/fixtures/otlp-body.ts
+  s_c7860538fb3aa3::t_8609c59668a1dc 1-14
+apps/cli/tests/launcher.test.ts
+  s_c7860538fb3aa3::t_a053a1ec69e871 357-358
+apps/cli/tests/litellm-client-provider.test.ts
+  s_c7860538fb3aa3::t_3e223ce893a5ba 43
+apps/cli/tests/pi-client-config.test.ts
+  s_c7860538fb3aa3::t_8279b19f1f5c3e 10,106
+apps/cli/tests/pi-package-setup.test.ts
+  s_c7860538fb3aa3::t_c3bdd8e5eef6f7 236,238,242-244,1024
+apps/cli/tests/pi-telemetry-extension-integration.test.ts
+  s_c7860538fb3aa3::t_768885b60fa33e 9,115
+apps/cli/tests/product-telemetry-client.test.ts
+  s_c7860538fb3aa3::t_09a68570f03993 15,51,182,246
+apps/cli/tests/product-telemetry-policy.test.ts
+  s_c7860538fb3aa3::t_9ae5af181db478 14,64
+apps/cli/tests/program-resume.test.ts
+  s_c7860538fb3aa3::t_1537ee0e196065 113-117,221-226
+apps/cli/tests/request-context.test.ts
+  s_c7860538fb3aa3::t_9cb088419c8ce9 19-24,41,89,133-136,139-142,179,704-908
+apps/cli/tests/request-relay.test.ts
+  s_c7860538fb3aa3::t_59ef633561e325 35,41,287-299,1360-1362,1370-1373,1673-1752
+apps/cli/tests/session-naming.test.ts
+  s_c7860538fb3aa3::t_1ccd9ffe037274 78-82,226-228
+apps/cli/tests/update.test.ts
+  s_c7860538fb3aa3::t_cdad41fa63c347 10-15,24-29,60,63,77,83-85,88,91,476-511,716-856
+apps/cli/tests/web-search.test.ts
+  s_c7860538fb3aa3::t_e871ebdc4f0128 157
+bun.lock
+  s_c7860538fb3aa3::t_05498189f4f435 13,27-28,50,122,124,126,128,130,132,134,136,144,306,386,404
+apps/cli/src/cli/client-config.ts
+  s_c7860538fb3aa3::t_fc80a9b74fe8b8 13,15,33-36,119-120,138-140,174,278-279,333-344
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e9662972d696d59f4bcae16f3bda62658ccb0ab9",
+  "prompts": {},
+  "sessions": {
+    "s_c7860538fb3aa3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "534ef202-43d9-406e-99c6-5793797f1a35",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
