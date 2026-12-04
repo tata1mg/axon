@@ -32,13 +32,13 @@ async function runRelayScript(
       }
       return actualFetch(input, init);
     }, { preconnect: actualFetch.preconnect });
-    async function bounded(work) {
+    async function bounded(work, timeoutMs = 2000) {
       let timer;
       try {
         return await Promise.race([
           work,
           new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error("Relay operation did not finish concurrently")), 2000);
+            timer = setTimeout(() => reject(new Error("Relay operation did not finish concurrently")), timeoutMs);
           }),
         ]);
       } finally { clearTimeout(timer); }
@@ -284,6 +284,19 @@ test("verification rotation persistence errors redact both old and newly issued 
     const record = log.trim().split("\\n").map(line => JSON.parse(line)).find(record => record.stage === "session_verify");
     assert.equal(record.errorCode, "EACCES");
     assert.ok(record.error.cause.message.includes("verification-save-context"));
+    // The consumed-but-unsaved rotation is the forced-logout case auth.log must explain.
+    const { fingerprint } = await import("./src/cli/auth/auth-log.ts");
+    const authLog = await Bun.file(paths.logs + "/auth.log").text();
+    assert.ok(!authLog.includes("verify/rotated+credential"));
+    const events = authLog.trim().split("\\n").map(line => JSON.parse(line));
+    const dropped = events.filter(event => event.event === "rotation_dropped");
+    assert.equal(dropped.length, 1);
+    assert.equal(dropped[0].source, "relay_verify");
+    assert.equal(dropped[0].outcome, "save_failed");
+    assert.equal(dropped[0].fingerprint, fingerprint("initial-session"));
+    const verified = events.filter(event => event.event === "verify_result");
+    assert.equal(verified.length, 1);
+    assert.equal(verified[0].outcome, "VERIFIED");
   `,
     `
     mock.module("./src/cli/auth/session.ts", () => ({
@@ -1344,7 +1357,9 @@ test("concurrent rejections of one credential share a single verification", asyn
       const path = new URL(request.url).pathname;
       if (path === "/api/v1/auth/verify-auth-token") {
         verifications += 1;
-        await new Promise(resolve => setTimeout(resolve, 100));
+        // Each rejection logs and reloads the session before verifying. Keep the first
+        // verification open long enough for a slow CI runner to reach the second one.
+        await new Promise(resolve => setTimeout(resolve, 1000));
         return Response.json({ status: "VERIFIED" });
       }
       arrived.push(path);
@@ -1352,7 +1367,10 @@ test("concurrent rejections of one credential share a single verification", asyn
       await bothArrived.promise;
       return new Response(null, { status: 401 });
     };
-    const responses = await bounded(Promise.all([send("/litellm/main"), send("/litellm/subagent")]));
+    const responses = await bounded(
+      Promise.all([send("/litellm/main"), send("/litellm/subagent")]),
+      5000,
+    );
     for (const response of responses) {
       assert.equal(response.status, 401);
       assert.match(await response.text(), /session is still valid/);
@@ -1615,4 +1633,84 @@ test("real Pi reload refreshes disk defaults but retains all launch-time environ
     "",
     true,
   );
+});
+
+test("upstream 401s record the backend's auth reason in the auth and relay logs", async () => {
+  await runRelayScript(`
+    let requestId;
+    upstream = async request => {
+      requestId = request.headers.get("x-request-id");
+      return new Response(JSON.stringify({ detail: "no" }), {
+        status: 401,
+        headers: {
+          "content-type": "application/json",
+          "x-axon-auth-reason": "session_revoked_newer_login",
+          "x-axon-error-source": "auth",
+        },
+      });
+    };
+    const response = await send("/api/v1/model-recommendations?private=query");
+    assert.equal(response.status, 401);
+    await response.body?.cancel();
+    const { fingerprint } = await import("./src/cli/auth/auth-log.ts");
+    const authLog = await Bun.file(paths.logs + "/auth.log").text();
+    assert.ok(!authLog.includes("initial-session"));
+    assert.ok(!authLog.includes("private=query"));
+    const rejected = authLog.trim().split("\\n").map(line => JSON.parse(line))
+      .filter(record => record.event === "auth_rejected");
+    assert.equal(rejected.length, 1);
+    assert.equal(rejected[0].source, "relay");
+    assert.equal(rejected[0].endpoint, "/api/v1/model-recommendations");
+    assert.equal(rejected[0].httpStatus, 401);
+    assert.equal(rejected[0].reason, "session_revoked_newer_login");
+    assert.equal(rejected[0].errorSource, "auth");
+    assert.equal(rejected[0].requestId, requestId);
+    assert.equal(rejected[0].fingerprint, fingerprint("initial-session"));
+    const relayRecord = JSON.parse((await Bun.file(relay.diagnosticsLogFile).text()).trim().split("\\n")[0]);
+    assert.equal(relayRecord.authReason, "session_revoked_newer_login");
+    assert.equal(relayRecord.errorSource, "auth");
+
+    // A model provider's own 401 has no Axon auth headers.
+    upstream = async () => new Response(null, { status: 401 });
+    const providerResponse = await send("/api/v1/model-recommendations");
+    assert.equal(providerResponse.status, 401);
+    await providerResponse.body?.cancel();
+    const last = (await Bun.file(paths.logs + "/auth.log").text()).trim().split("\\n").map(line => JSON.parse(line)).at(-1);
+    assert.equal(last.event, "auth_rejected");
+    assert.equal(last.errorSource, null);
+    assert.equal(last.reason, undefined);
+  `);
+});
+
+test("auth-layer 403s are recorded in the auth and relay logs; provider 403s are not", async () => {
+  await runRelayScript(`
+    upstream = async () => new Response(JSON.stringify({ detail: "no" }), {
+      status: 403,
+      headers: {
+        "content-type": "application/json",
+        "x-axon-auth-reason": "subscription_expired",
+        "x-axon-error-source": "auth",
+      },
+    });
+    const response = await send("/api/v1/model-recommendations");
+    assert.equal(response.status, 403);
+    await response.body?.cancel();
+    const readRejected = async () => (await Bun.file(paths.logs + "/auth.log").text()).trim().split("\\n")
+      .map(line => JSON.parse(line)).filter(record => record.event === "auth_rejected");
+    const rejected = await readRejected();
+    assert.equal(rejected.length, 1);
+    assert.equal(rejected[0].httpStatus, 403);
+    assert.equal(rejected[0].reason, "subscription_expired");
+    assert.equal(rejected[0].errorSource, "auth");
+    const relayRecord = JSON.parse((await Bun.file(relay.diagnosticsLogFile).text()).trim().split("\\n")[0]);
+    assert.equal(relayRecord.authReason, "subscription_expired");
+    assert.equal(relayRecord.errorSource, "auth");
+
+    // A model provider's own 403 is not an Axon auth rejection.
+    upstream = async () => new Response(null, { status: 403 });
+    const providerResponse = await send("/api/v1/model-recommendations");
+    assert.equal(providerResponse.status, 403);
+    await providerResponse.body?.cancel();
+    assert.equal((await readRejected()).length, 1);
+  `);
 });

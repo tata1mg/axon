@@ -8,6 +8,12 @@ import { LAUNCHER_EXIT_STATUS } from "../src/launcher/exit-status.ts";
 import { withFileLock } from "../src/launcher/file-lock.ts";
 import { resolveAxonPaths } from "../src/product/paths.ts";
 import {
+  describeReleaseChannel,
+  readReleaseChannel,
+  releaseChannelForVersion,
+  saveReleaseChannel,
+} from "../src/product/release-channel.ts";
+import {
   formatReleaseChecksums,
   hostReleaseTarget,
   RELEASE_TARGETS,
@@ -15,7 +21,12 @@ import {
 } from "../src/product/release-targets.ts";
 import { type UpdateProgressView, withUpdateProgress } from "../src/updater/progress.ts";
 import { latestReleaseVersion, releaseHashes } from "../src/updater/release.ts";
-import { runStartupUpdate, scheduleBackgroundUpdate } from "../src/updater/startup.ts";
+import {
+  runStartupUpdate,
+  scheduleBackgroundUpdate,
+  startSessionUpdateChecks,
+} from "../src/updater/startup.ts";
+import { binaryIdentity } from "../src/updater/status.ts";
 import {
   automaticUpdatesAllowed,
   checkForUpdate,
@@ -46,9 +57,10 @@ interface Fixture {
 }
 
 async function fixture(
-  binaryVersion = version,
+  binaryVersion: string = version,
   basePath = "",
   launchScript = "",
+  release = version,
 ): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), "axon-update-"));
   roots.push(root);
@@ -62,20 +74,21 @@ async function fixture(
   const binary = new TextEncoder().encode(script);
   const archive = Bun.gzipSync(binary);
   let archiveHash = sha256(archive);
-  let latest = version;
+  let latest = release;
   const requests: string[] = [];
   const server: Bun.Server<undefined> = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request): Response {
-      const path = new URL(request.url).pathname;
-      requests.push(path);
+      const url = new URL(request.url);
+      const path = url.pathname;
+      requests.push(path + url.search);
       if (path === `${basePath}/api/v1/cli/releases/latest/VERSION`)
         return new Response(`${latest}\n`);
-      if (path === `${basePath}/api/v1/cli/releases/${version}/${assets.checksums}`) {
+      if (path === `${basePath}/api/v1/cli/releases/${release}/${assets.checksums}`) {
         return new Response(formatReleaseChecksums(target, archiveHash, sha256(binary)));
       }
-      if (path === `${basePath}/api/v1/cli/releases/${version}/${assets.archive}`) {
+      if (path === `${basePath}/api/v1/cli/releases/${release}/${assets.archive}`) {
         return Response.redirect(`http://127.0.0.1:${server.port}/archive`, 302);
       }
       if (path === "/archive") return new Response(archive);
@@ -413,6 +426,42 @@ describe("CLI manual and background updates", () => {
     );
   });
 
+  test("records the installed release and the binary it describes for running sessions", async () => {
+    const f = await fixture();
+    expect(await installUpdate(f.context)).toBe(version);
+    expect(await Bun.file(f.paths.updateStatus).json()).toEqual({
+      schemaVersion: 1,
+      installedVersion: version,
+      latestVersion: version,
+      binary: await binaryIdentity(f.paths.managedBinary),
+    });
+    expect((await stat(f.paths.updateStatus)).mode & 0o077).toBe(0);
+  });
+
+  test("records an up-to-date check, clearing an older available release", async () => {
+    const f = await fixture();
+    f.setVersion("0.1.0");
+    expect(await installUpdate(f.context)).toBeUndefined();
+    expect(await Bun.file(f.paths.updateStatus).json()).toMatchObject({
+      installedVersion: "0.1.0",
+      latestVersion: "0.1.0",
+      binary: await binaryIdentity(f.paths.managedBinary),
+    });
+  });
+
+  test("records a release it could not install as available, describing the unchanged binary", async () => {
+    const f = await fixture();
+    f.setHash("0".repeat(64));
+    await expect(installUpdate(f.context)).rejects.toMatchObject({
+      exitStatus: LAUNCHER_EXIT_STATUS.updateFailure,
+    });
+    expect(await Bun.file(f.paths.updateStatus).json()).toMatchObject({
+      installedVersion: "0.1.0",
+      latestVersion: version,
+      binary: await binaryIdentity(f.paths.managedBinary),
+    });
+  });
+
   test("updates below /axon without prefixing the redirected storage URL", async () => {
     const f = await fixture(version, "/axon");
     expect(await installUpdate(f.context)).toBe(version);
@@ -614,6 +663,147 @@ describe("background update scheduling", () => {
         },
       }),
     ).toBe(false);
+  });
+});
+
+describe("release channels", () => {
+  const beta = "0.2.0-beta.1";
+  const versionRequest = "/api/v1/cli/releases/latest/VERSION";
+
+  test("switching to beta installs the beta release, then saves the selection", async () => {
+    // Beta builds append the channel to --version; the updater must still verify them.
+    const f = await fixture(`${beta} (channel: stable)`, "", "", beta);
+    expect(await installUpdate({ ...f.context, channel: "beta" })).toBe(beta);
+    expect(f.requests[0]).toBe(`${versionRequest}?channel=beta`);
+    expect(await Bun.file(f.paths.managedBinary).text()).toContain(beta);
+    expect(readReleaseChannel(f.paths.home)).toBe("beta");
+    expect(await Bun.file(f.paths.updateStatus).json()).toMatchObject({ installedVersion: beta });
+  });
+
+  test("plain and automatic updates follow the saved channel", async () => {
+    const f = await fixture(beta, "", "", beta);
+    await saveReleaseChannel(f.paths.home, "beta");
+    expect(await checkForUpdate(f.context)).toBe(beta);
+    expect(f.requests).toEqual([`${versionRequest}?channel=beta`]);
+  });
+
+  test("the stable channel never installs a prerelease, and beta never a stable release", async () => {
+    const f = await fixture(beta, "", "", beta);
+    await expect(installUpdate(f.context)).rejects.toMatchObject({
+      exitStatus: LAUNCHER_EXIT_STATUS.updateFailure,
+    });
+    f.setVersion(version);
+    await expect(installUpdate({ ...f.context, channel: "beta" })).rejects.toMatchObject({
+      exitStatus: LAUNCHER_EXIT_STATUS.updateFailure,
+    });
+    expect(await Bun.file(f.paths.managedBinary).text()).toBe(oldBinary);
+    expect(describeReleaseChannel(f.paths.home)).toBe("stable");
+  });
+
+  test("returning to stable may move to an older release", async () => {
+    const f = await fixture();
+    await saveReleaseChannel(f.paths.home, "beta");
+    await Bun.write(f.paths.managedBinary, `#!/bin/sh\nprintf '%s\\n' '0.3.0-beta.2'\n`);
+    const context = { ...f.context, build: { ...f.context.build, version: "0.3.0-beta.2" } };
+    // Without an explicit switch, an older stable release is never installed.
+    await saveReleaseChannel(f.paths.home, "stable");
+    expect(await installUpdate(context)).toBeUndefined();
+    await saveReleaseChannel(f.paths.home, "beta");
+    expect(await installUpdate({ ...context, channel: "stable" })).toBe(version);
+    expect(await Bun.file(f.paths.managedBinary).text()).toContain(version);
+    expect(readReleaseChannel(f.paths.home)).toBe("stable");
+  });
+
+  test("a failed switch keeps the previous selection and binary", async () => {
+    const f = await fixture(beta, "", "", beta);
+    f.setHash("0".repeat(64));
+    await expect(installUpdate({ ...f.context, channel: "beta" })).rejects.toMatchObject({
+      exitStatus: LAUNCHER_EXIT_STATUS.updateFailure,
+    });
+    expect(await Bun.file(f.paths.managedBinary).text()).toBe(oldBinary);
+    expect(await Bun.file(join(f.paths.home, "release-channel.json")).exists()).toBe(false);
+  });
+
+  test("a paused beta reports a readable reason", async () => {
+    const f = await fixture();
+    const context = {
+      ...f.context,
+      channel: "beta" as const,
+      client: {
+        ...f.context.client,
+        fetcher: (async () => new Response("", { status: 503 })) as unknown as typeof fetch,
+      },
+    };
+    await expect(installUpdate(context)).rejects.toThrow("Beta is currently unavailable or paused");
+  });
+
+  test("selection: missing is stable, damaged refuses updates, versions map to channels", async () => {
+    const f = await fixture();
+    expect(readReleaseChannel(f.paths.home)).toBe("stable");
+    await Bun.write(join(f.paths.home, "release-channel.json"), "{broken");
+    expect(() => readReleaseChannel(f.paths.home)).toThrow("Repair release-channel.json");
+    expect(describeReleaseChannel(f.paths.home)).toBe("unknown");
+    await expect(installUpdate(f.context)).rejects.toMatchObject({
+      exitStatus: LAUNCHER_EXIT_STATUS.updateFailure,
+    });
+    expect(releaseChannelForVersion("1.2.1")).toBe("stable");
+    expect(releaseChannelForVersion("1.2.1+build.5")).toBe("stable");
+    expect(releaseChannelForVersion("1.3.0-beta.1")).toBe("beta");
+  });
+});
+
+describe("session update checks", () => {
+  const build: BuildInfo = { ...BUILD_INFO, kind: "binary", target };
+
+  async function watch(
+    args: readonly string[],
+    overrides: {
+      invocation?: typeof interactive;
+      environment?: NodeJS.ProcessEnv;
+      build?: BuildInfo;
+      managed?: boolean;
+      nextCheckAt?: number;
+    } = {},
+  ): Promise<{ spawned: (readonly string[])[]; paths: ReturnType<typeof resolveAxonPaths> }> {
+    const root = await mkdtemp(join(tmpdir(), "axon-session-checks-"));
+    roots.push(root);
+    const paths = resolveAxonPaths({}, root);
+    if (overrides.nextCheckAt !== undefined) {
+      await Bun.write(paths.updateState, JSON.stringify({ nextCheckAt: overrides.nextCheckAt }));
+    }
+    const spawned: (readonly string[])[] = [];
+    const stop = await startSessionUpdateChecks(args, {
+      build: overrides.build ?? build,
+      environment: overrides.environment ?? {},
+      invocation: overrides.invocation ?? interactive,
+      paths,
+      isManagedBinary: async () => overrides.managed ?? true,
+      spawn: (command) => spawned.push(command),
+      intervalMs: 5,
+    });
+    await Bun.sleep(40);
+    stop();
+    return { spawned, paths };
+  }
+
+  test("an open interactive session starts the managed binary's worker when a check is due", async () => {
+    const { spawned, paths } = await watch([]);
+    expect(spawned.length).toBeGreaterThan(0);
+    expect(spawned[0]).toEqual([paths.managedBinary, "__background-update"]);
+  });
+
+  test("respects the worker's check interval", async () => {
+    expect((await watch([], { nextCheckAt: Date.now() + 60_000 })).spawned).toEqual([]);
+  });
+
+  test("skips non-interactive, offline, opted-out, CI, source, and unmanaged launches", async () => {
+    const piped = { ci: false, stdinIsTty: false, stdoutIsTty: false };
+    expect((await watch(["--mode", "rpc"], { invocation: piped })).spawned).toEqual([]);
+    expect((await watch(["--offline"])).spawned).toEqual([]);
+    expect((await watch([], { environment: { AXON_NO_UPDATE: "1" } })).spawned).toEqual([]);
+    expect((await watch([], { invocation: { ...interactive, ci: true } })).spawned).toEqual([]);
+    expect((await watch([], { build: { ...build, kind: "dev" } })).spawned).toEqual([]);
+    expect((await watch([], { managed: false })).spawned).toEqual([]);
   });
 });
 

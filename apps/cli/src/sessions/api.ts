@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { logDroppedRotation } from "../cli/auth/auth-log.ts";
 import { loadEncryptedSession, refreshEncryptedSession } from "../cli/auth/session.ts";
 import {
   fillEndpointTemplate,
@@ -53,7 +54,14 @@ export class BackupApi {
       throw new Error("Backup request failed or timed out; snapshot remains pending");
     }
     const refreshed = response.headers.get("x-session-refresh-token");
-    if (refreshed) await refreshEncryptedSession(this.paths, token, refreshed);
+    if (refreshed) {
+      await refreshEncryptedSession(this.paths, token, refreshed, { source: "sessions_api" }).catch(
+        async (error: unknown) => {
+          await logDroppedRotation(this.paths, "sessions_api", token, { outcome: "save_failed" });
+          throw error;
+        },
+      );
+    }
     // If a login changed during a request, do not chain its response under a different account.
     const expected = refreshed || token;
     if ((await loadEncryptedSession(this.paths)) !== expected)

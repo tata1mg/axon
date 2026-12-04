@@ -531,6 +531,8 @@ async function search(
     const sessionId = ctx?.sessionManager?.getSessionId();
     if (sessionId && /^[A-Za-z0-9._:/-]{1,128}$/.test(sessionId))
       headers.set("x-litellm-session-id", sessionId);
+    // Without a name LiteLLM logs the generation under an opaque per-request default.
+    headers.set("langfuse_generation_name", "web-search");
     if (requestContext) {
       const tags = requestContext.tags("web_search");
       const existingTags = headers.get("x-litellm-tags");

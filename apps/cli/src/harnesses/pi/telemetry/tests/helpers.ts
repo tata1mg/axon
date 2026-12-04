@@ -7,6 +7,7 @@ import {
   SimpleSpanProcessor,
   TracerProvider,
 } from "@opentelemetry/sdk-trace";
+import { ReservableIdGenerator } from "../src/otel/runtime.ts";
 import type { LogSeverity, TelemetryRuntime } from "../src/telemetry-types.ts";
 
 /** Keep fallback tests independent of the Axon session running the test command. */
@@ -54,22 +55,30 @@ export interface TestRuntimeFixture {
   spans(): ReadableSpan[];
 }
 
-export function createTestRuntime(): TestRuntimeFixture {
+export interface TestRuntimeOptions {
+  /** Hand out reserved ids like the real runtime (every root trace sampled). */
+  readonly reservable?: boolean;
+}
+
+export function createTestRuntime(options: TestRuntimeOptions = {}): TestRuntimeFixture {
   const commonAttributes: Attributes = {
     "user.id": "developer@example.com",
     "user.email": "developer@example.com",
     "pi.identity.source": "git_email",
   };
   const exporter = new InMemorySpanExporter();
+  const ids = options.reservable ? new ReservableIdGenerator() : undefined;
   const provider = new TracerProvider({
     resource: resourceFromAttributes(commonAttributes),
     spanProcessors: [new SimpleSpanProcessor({ exporter })],
+    ...(ids ? { idGenerator: ids } : {}),
   });
   const metrics: RecordedMetric[] = [];
   const logs: RecordedLog[] = [];
 
   const runtime: TelemetryRuntime = {
     tracer: provider.getTracer("test"),
+    ...(ids ? { ids, sampleAll: true } : {}),
     commonAttributes,
     metrics: {
       count(name, value = 1, attributes = {}) {

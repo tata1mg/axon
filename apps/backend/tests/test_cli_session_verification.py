@@ -48,7 +48,10 @@ def test_cli_verification_refresh_contract(
                 headers={"Authorization": "Bearer saved-secret"},
             )
         assert response.status_code == 200
-        assert response.json() == {"status": expected_status}
+        # Old auth services send no reason code; non-verified outcomes still carry one.
+        reason = None if expected_status == "VERIFIED" else "unknown"
+        assert response.json() == {"status": expected_status, **({"reason": reason} if reason else {})}
+        assert response.headers.get("x-axon-auth-reason") == reason
         assert response.headers.get("x-session-refresh-token") == rotation
         assert response.headers["cache-control"] == "no-store"
         assert len(seen) == 1

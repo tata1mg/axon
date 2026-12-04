@@ -110,9 +110,12 @@ describe("axon extension program resume", () => {
    * Run the extension in its own process: it registers process-wide signal and exit listeners.
    * `steps` drive it; each is one of the events below.
    */
-  async function run(steps: string[], environment: Record<string, string> = {}) {
+  async function run(
+    steps: string[],
+    environment: Record<string, string> = {},
+    sessionFile = join(directory, "sessions", "session.jsonl"),
+  ) {
     const sessionDir = join(directory, "sessions");
-    const sessionFile = join(sessionDir, "session.jsonl");
     const outputFile = join(directory, "output.json");
     const script = join(directory, "drive.ts");
     await Bun.write(
@@ -213,6 +216,12 @@ process.exit(0);
       "--session",
       SESSION_ID,
     ]);
+  });
+
+  test("names a session file opened from outside the session directory by its path", async () => {
+    const sessionFile = join(directory, "elsewhere", "session.jsonl");
+    const result = await run(["persist", "start"], {}, sessionFile);
+    expect(result.reports[0]?.argv).toEqual([PROGRAM, "pi", "--session", sessionFile]);
   });
 
   test("reports nothing without a token", async () => {

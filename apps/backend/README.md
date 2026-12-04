@@ -493,6 +493,115 @@ The proxy accepts only POSTs to `/api/v1/otel/v1/traces`, `/v1/metrics`, and `/v
 
 `PROXY.UPSTREAM_URL` is a private collector base (optional path prefix), not a signal-specific URL. Its origin must be explicitly approved in `ALLOWED_TELEMETRY_ORIGINS`. HTTP is allowed for trusted private-network collectors; public CLI-to-backend traffic requires HTTPS except local development. `PROXY.HEADERS` stays server-side. Caller authorization/cookies/query parameters are never forwarded. Redirects are refused; OTLP response bodies/statuses/Retry-After are preserved. Gzip uploads are decoded with a bounded expansion limit; collector requests are sent as uncompressed protobuf. Wire/decoded payload, response, record-count, timeout, and concurrent-request limits are enforced. The per-user-team rate limit and concurrency limit are **per backend worker**; add ingress/global controls for multiple workers and unauthenticated abuse.
 
+#### Prompt/tool content and Langfuse agent traces
+
+Three switches control prompt and tool content. All default to off:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `TELEMETRY.CAPTURE_CONTENT` | `false` | Served as `telemetry.captureContent`; tells the CLI to attach content attributes to agent and tool spans. |
+| `PROXY.FORWARD_CONTENT` | `false` | When false, the collector copy of every trace batch has the content attributes removed from spans and span events. |
+| `PROXY.LANGFUSE.ENABLED` | `false` | Translates agent/tool spans into Langfuse observations and exports them asynchronously. Served to clients as the derived, read-only `telemetry.langfuse` flag (it cannot be set under `TELEMETRY`), which the CLI uses to link LiteLLM's Langfuse generations to these spans. |
+
+Content attributes are `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions`,
+`gen_ai.tool.call.arguments`, and `gen_ai.tool.call.result`. Stripping happens after Langfuse translation,
+so Langfuse can show content that the collector never stores.
+
+Sizing with content on: each content value is capped at 32,000 characters by the CLI, and batches of
+1 KiB or more arrive gzip-compressed, but a decoded batch of many large tool results can pass the
+default 4 MiB `MAX_DECODED_BODY_BYTES` and be refused with 413 (the CLI does not retry that). Raise it
+to 16 MiB (`16777216`) and `MAX_BODY_BYTES` to 4 MiB when you enable `CAPTURE_CONTENT`. Keep
+`TRACE_SAMPLE_RATIO` at 1 while Langfuse is enabled: an unsampled trace sends no agent or tool spans,
+and the CLI then falls back to LiteLLM-only nesting for it.
+
+To turn the Langfuse agent view on: set `PROXY.LANGFUSE` (enabled, URL, keys), set
+`TELEMETRY.CAPTURE_CONTENT` to `true`, and restart. CLIs pick both flags up from `/api/v1/cli/config`
+on their next launch; no CLI-side Langfuse credentials exist.
+
+```json
+"PROXY": {
+  "ENABLED": true,
+  "UPSTREAM_URL": "https://collector.example.com",
+  "FORWARD_CONTENT": false,
+  "LANGFUSE": {
+    "ENABLED": true,
+    "BASE_URL": "https://cloud.langfuse.com",
+    "PUBLIC_KEY": "pk-lf-...",
+    "SECRET_KEY": "sk-lf-...",
+    "ENVIRONMENT": "production",
+    "MAX_QUEUE_SPANS": 10000,
+    "MAX_BATCH_SPANS": 500,
+    "FLUSH_INTERVAL_MS": 1000,
+    "REQUEST_TIMEOUT_SECONDS": 10
+  }
+}
+```
+
+| `PROXY.LANGFUSE` setting | Default | Allowed values |
+| --- | --- | --- |
+| `ENABLED` | `false` | boolean; absent, null, or false turns Langfuse off and skips the other keys' validation |
+| `BASE_URL` | required | HTTPS URL without credentials, query, or fragment (a path prefix is kept, a trailing slash is removed); plain HTTP only for `localhost`, `127.0.0.1`, or `[::1]` |
+| `PUBLIC_KEY`, `SECRET_KEY` | required | non-empty printable ASCII; the secret never appears in logs or settings `repr` |
+| `ENVIRONMENT` | none | optional; `^(?!langfuse)[a-z0-9_-]{1,40}$`, set as `langfuse.environment` on every observation |
+| `MAX_QUEUE_SPANS` | 10000 | 100–1,000,000 spans buffered per worker; the queue also holds at most 64 MiB of encoded spans per worker, whichever is reached first |
+| `MAX_BATCH_SPANS` | 500 | 1–5000 spans per export request |
+| `FLUSH_INTERVAL_MS` | 1000 | 100–60000 ms |
+| `REQUEST_TIMEOUT_SECONDS` | 10 | 1–60 s per export request |
+
+Integer settings reject booleans, strings, and floats. Invalid values fail startup with the usual
+`CLI_CLIENT_CONFIG contains invalid telemetry settings` error. Enabling Langfuse while
+`TELEMETRY.TRACE_SAMPLE_RATIO` is below 1 is allowed but logs a startup warning, because sampled-out
+traces leave gaps in Langfuse.
+
+For each authenticated trace batch, after identity rewriting, the proxy keeps only three kinds of span and
+drops every other one (runs, turns, `chat {model}` inference spans, waits, session summaries).
+Each must also carry `axon.langfuse.linked = true`: CLIs set it only when they point LiteLLM's
+Langfuse generations at those spans. Older CLIs never set it, so they keep exporting to the collector
+exactly as before and never add a second, contentless trace beside LiteLLM's in Langfuse:
+
+- **Agent** (`gen_ai.operation.name = invoke_agent`). The observation type is `agent`. Its name is
+  `axon.agent.name`, or `axon` for a top-level prompt (no parent) and `axon-subagent` for a subagent.
+  `gen_ai.input.messages`/`gen_ai.output.messages` become `[{"role", "content"}]` JSON with text parts
+  joined by newlines; content that is not GenAI message JSON passes through unchanged. Only the root
+  agent sets `langfuse.trace.name = axon-prompt` and `session.id`. Trace input, output, user, metadata,
+  and tags are left to LiteLLM's generations, and subagents never set trace-level fields.
+- **Tool** (`gen_ai.operation.name = execute_tool`). The observation type is `tool`, named after
+  `gen_ai.tool.name`. Arguments become the input and the result becomes the output, both unchanged. The
+  parent becomes `axon.observation.parent_id` (16 lowercase hex characters naming the agent or parent
+  tool span) because the OTel parent is a turn span that Langfuse never receives. If the attribute is
+  missing or invalid, the OTel parent is kept.
+- **Compaction** (span name `pi.session.compaction`). The observation type is `span`, named
+  `compaction`. Its OTel parent is the running prompt's agent span; LiteLLM's summary generation (named
+  `compaction`) nests under it. A compaction between prompts has no parent and becomes its own trace,
+  `langfuse.trace.name = axon-compaction` with `session.id`, so it appears in the session instead of
+  under an earlier prompt. With content capture, the summary (`gen_ai.output.messages`) is the output.
+
+Exported spans carry an empty resource and the scope name `langfuse-sdk`, so Langfuse maps only
+`langfuse.*` attributes instead of copying raw attributes into metadata. Level is `ERROR` for span status
+ERROR. It is `WARNING` for an `aborted`/`interrupted` tool outcome, for an agent whose
+`pi.interaction.outcome` is present and not `settled`, or for an agent whose `pi.stop_reason` is
+`aborted`, or for a compaction whose `pi.compaction.outcome` is not `ok` (skipped, aborted, superseded,
+interrupted). The status message is the span status message, then `error.message`, then a short outcome
+text for warnings. Metadata (`langfuse.observation.metadata.<key>`) keeps OTel value types:
+
+| Observation | Metadata key ← source attribute |
+| --- | --- |
+| agent | `session_id` ← `session.id`, `repo` ← `pi.repo.slug`, `project` ← `pi.project.name`, `mode` ← `pi.mode`, `launch_host` ← `axon.launch.host`, `workflow` ← `axon.workflow.name`, `safehouse` ← `axon.safehouse`, `parent_session_id` ← `pi.session.parent_id`, `outcome` ← `pi.interaction.outcome`, `inference_calls` ← `pi.interaction.inference_calls`, `tool_calls` ← `pi.interaction.tool_calls`, `llm_errors` ← `pi.interaction.llm_errors`, `tool_errors` ← `pi.interaction.tool_errors`, `stop_reason` ← `pi.stop_reason`, `failure_kind` ← `pi.failure.kind`, `input_tokens` ← `gen_ai.usage.input_tokens`, `output_tokens` ← `gen_ai.usage.output_tokens`, `cost_usd` ← `pi.cost.usd`, `user_id` ← `axon.user_id`, `terminal` ← `terminal.type`, and from the resource, `cli_version` ← `axon.cli.version`, `pi_version` ← `pi.version` |
+| compaction | `reason` ← `pi.compaction.reason`, `trigger` ← `pi.compaction.trigger`, `native_reason` ← `pi.compaction.native_reason`, `model` ← `pi.compaction.model`, `custom_summary` ← `pi.compaction.custom_summary`, `from_extension` ← `pi.compaction.from_extension`, `start_inferred` ← `pi.compaction.start_inferred`, `will_retry` ← `pi.compaction.will_retry`, `tokens_before` ← `pi.compaction.tokens_before`, `outcome` ← `pi.compaction.outcome`, `error_kind` ← `pi.compaction.error.kind`, `input_tokens` ← `gen_ai.usage.input_tokens`, `output_tokens` ← `gen_ai.usage.output_tokens`, `cost_usd` ← `pi.cost.usd` |
+| tool | `tool_call_id` ← `gen_ai.tool.call.id`, `outcome` ← `pi.tool.outcome`, `error_kind` ← `pi.tool.error.kind`, `source` ← `pi.tool.source`, `exit_code` ← `pi.command.exit_code`, `mcp_server` ← `pi.tool.mcp.server`, `output_size` ← `pi.tool.output_size` |
+
+The ingestion path never waits on Langfuse. Translation runs once per batch and puts spans on a bounded
+in-memory queue per worker, before the batch is forwarded to the collector and whatever the collector
+returns. If a client retries after a collector failure, Langfuse upserts the duplicate spans by span ID.
+When the queue is full (by span count or by its 64 MiB byte cap), the newest spans are dropped and a count-only warning is logged at most once a
+minute. One background worker posts protobuf to `{BASE_URL}/api/public/otel/v1/traces` with Basic auth
+and `x-langfuse-ingestion-version: 4`. It flushes at `MAX_BATCH_SPANS` or every `FLUSH_INTERVAL_MS`,
+and caps each request at about 3 MB. Network errors, timeouts, 429, 502, 503, and 504 get up to 3 attempts,
+with 0.5 s and 1 s backoff or a numeric `Retry-After` capped at 10 s. Other non-2xx responses drop the
+batch and log only the status code. On shutdown the queue is flushed within a 5-second deadline. The
+exporter uses its own HTTP client with operator CA trust and no ambient proxies or redirects. Queued
+spans are lost if the process crashes.
+
 Environment fallback retains standard HTTP/protobuf or gRPC exporters and environment-supplied headers/API keys. It never automatically attaches a Axon session, and its Git-email/installation-UUID attribution remains unchanged. Collector access and retention must cover verified employee identity and private repository names.
 
 #### Pi startup defaults
@@ -615,6 +724,7 @@ Add optional siblings of `PI` under `CLI_CLIENT_CONFIG` (these are examples, not
 "COMPACTION": {
   "ENABLED": true,
   "MODEL": "litellm/your-summary-model",
+  "THINKING_LEVEL": "low",
   "THRESHOLD_TOKENS": 80000,
   "MAX_OUTPUT_TOKENS": 8192,
   "TIMEOUT_MS": 120000
@@ -630,7 +740,8 @@ Add optional siblings of `PI` under `CLI_CLIENT_CONFIG` (these are examples, not
 }
 ```
 
-The response uses `compaction` (`enabled`, `model`, `thresholdTokens`, `maxOutputTokens`, `timeoutMs`),
+The response uses `compaction` (`enabled`, `model`, `thinkingLevel`, `thresholdTokens`, `maxOutputTokens`,
+`timeoutMs`),
 `modelRecommender` (`enabled`, `timeoutMs`, `autoSelectMs`), and `litellmClient`
 (`discoveryTimeoutMs`, `defaultContextWindow`), without bumping schema version 1. Each supplied field
 wins over its inherited CLI environment value. Missing/null fields retain local environment/default
@@ -641,6 +752,9 @@ arbitrary environment keys, or generic Pi settings. `LITELLM_CLIENT` is distinct
 Booleans are JSON booleans. Numeric fields must be integral JSON numbers (1 and 1.0 are equivalent),
 not booleans, strings, fractions, or non-finite values. Compaction numbers and context fallback are
 1–2147483647; recommender timeout/countdown are 1–300000 ms; discovery timeout is 0–300000 ms.
+`COMPACTION.THINKING_LEVEL` is one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; when
+unset, the summary uses the session's current thinking level. The CLI sends reasoning only to
+reasoning models and moves the level to one the summary model supports.
 Zero disables provider discovery, including affected provider integrations. Recommender zero is not an
 independent auto-select-off control. The model must be a trimmed `provider/model-id` (IDs may contain
 slashes), at most 256 characters, without blank components or control characters. Registry/auth checks

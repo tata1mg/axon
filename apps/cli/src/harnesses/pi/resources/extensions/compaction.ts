@@ -10,6 +10,7 @@ import {
  * backend fields at authenticated online startup, ahead of inherited local values.
  * Backend changes require a new launch, not /reload; this extension never fetches config.
  *   PI_COMPACTION_MODEL=litellm/your-summary-model (provider/model ID)
+ *   PI_COMPACTION_THINKING_LEVEL=low (off|minimal|low|medium|high|xhigh|max; default: session level)
  *   PI_COMPACTION_THRESHOLD_TOKENS=80000
  *   PI_COMPACTION_MAX_OUTPUT_TOKENS=8192 (optional output cap)
  *   PI_COMPACTION_TIMEOUT_MS=120000
@@ -21,10 +22,21 @@ import {
  */
 type CompactionPreparation = Parameters<typeof compact>[0];
 type SummaryModel = NonNullable<ExtensionContext["model"]>;
+type ThinkingLevel = NonNullable<Parameters<typeof compact>[6]>;
+const THINKING_LEVELS: readonly ThinkingLevel[] = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
 
 interface CompactionConfig {
   readonly enabled: boolean;
   readonly model: string | undefined;
+  readonly thinkingLevel: ThinkingLevel | undefined;
   readonly thresholdTokens: number | undefined;
   readonly maxOutputTokens: number | undefined;
   readonly timeoutMs: number | undefined;
@@ -38,7 +50,8 @@ const REQUEST_CONTEXT_READY_CHANNEL = "axon:request-context-ready";
 interface RequestContext {
   tags(callKind: "compaction"): string;
   metadata(callKind: "compaction"): Readonly<Record<string, string>>;
-  traceHeaders(): Readonly<Record<string, string>>;
+  /** Nests the summary under the compaction span and names its generation, while linked. */
+  traceHeaders(toolCallId: undefined, callKind: "compaction"): Readonly<Record<string, string>>;
 }
 
 function isRequestContext(value: unknown): value is RequestContext {
@@ -73,7 +86,7 @@ function requestHeaders(
       : {
           "x-litellm-tags": context.tags("compaction"),
           "x-litellm-spend-logs-metadata": JSON.stringify(context.metadata("compaction")),
-          ...context.traceHeaders(),
+          ...context.traceHeaders(undefined, "compaction"),
         }),
   };
   return Object.keys(headers).length === 0 ? undefined : headers;
@@ -106,6 +119,7 @@ function readConfig(): CompactionConfig {
     return {
       enabled: false,
       model: undefined,
+      thinkingLevel: undefined,
       thresholdTokens: undefined,
       maxOutputTokens: undefined,
       timeoutMs: undefined,
@@ -115,9 +129,14 @@ function readConfig(): CompactionConfig {
   if (model !== undefined && (model.indexOf("/") < 1 || model.endsWith("/"))) {
     throw new Error("PI_COMPACTION_MODEL must use provider/model-id format");
   }
+  const thinkingLevel = setting("THINKING_LEVEL");
+  if (thinkingLevel !== undefined && !THINKING_LEVELS.includes(thinkingLevel as ThinkingLevel)) {
+    throw new Error(`PI_COMPACTION_THINKING_LEVEL must be one of ${THINKING_LEVELS.join(", ")}`);
+  }
   return {
     enabled: true,
     model,
+    thinkingLevel: thinkingLevel as ThinkingLevel | undefined,
     thresholdTokens: integerSetting("THRESHOLD_TOKENS"),
     maxOutputTokens: integerSetting("MAX_OUTPUT_TOKENS"),
     timeoutMs: integerSetting("TIMEOUT_MS"),
@@ -128,6 +147,7 @@ function hasOverrides(config: CompactionConfig): boolean {
   return (
     config.enabled &&
     (config.model !== undefined ||
+      config.thinkingLevel !== undefined ||
       config.thresholdTokens !== undefined ||
       config.maxOutputTokens !== undefined ||
       config.timeoutMs !== undefined)
@@ -188,7 +208,8 @@ async function summarize(
     headers,
     customInstructions,
     requestSignal,
-    ctx.thinkingLevel ?? "off",
+    // Pi sends reasoning only to reasoning models and clamps it to the levels the model supports.
+    config.thinkingLevel ?? ctx.thinkingLevel ?? "off",
     (requestModel, context, options) => {
       // Resolve request-time auth through the chosen registered provider,
       // including LiteLLM's relay; never borrow another provider's credentials.
@@ -447,7 +468,8 @@ export default function compactionExtension(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("compaction-config", {
-    description: "Show compaction model and token threshold overrides (PI_COMPACTION_*)",
+    description:
+      "Show compaction model, thinking level and token threshold overrides (PI_COMPACTION_*)",
     handler: async (_args, ctx) => {
       const config = configFor(ctx);
       if (!config) return;
@@ -464,6 +486,7 @@ export default function compactionExtension(pi: ExtensionAPI): void {
         [
           `Compaction overrides: ${hasOverrides(config) ? "enabled" : "off (native Pi behavior)"}`,
           `Summary model: ${model}`,
+          `Summary thinking level: ${config.thinkingLevel ?? `session level (${ctx.thinkingLevel ?? "off"})`}`,
           `Automatic compaction: ${settings.enabled ? "enabled" : "disabled in Pi settings"}`,
           `Trigger: ${config.thresholdTokens ?? "native Pi threshold"} tokens (checked when idle)`,
           `Keep recent: ${settings.keepRecentTokens} tokens (Pi settings)`,

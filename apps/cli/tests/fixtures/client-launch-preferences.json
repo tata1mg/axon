@@ -5,6 +5,7 @@
       "fields": {
         "ENABLED": "enabled",
         "MODEL": "model",
+        "THINKING_LEVEL": "thinkingLevel",
         "THRESHOLD_TOKENS": "thresholdTokens",
         "MAX_OUTPUT_TOKENS": "maxOutputTokens",
         "TIMEOUT_MS": "timeoutMs"
@@ -22,6 +23,7 @@
           "input": {
             "ENABLED": null,
             "MODEL": null,
+            "THINKING_LEVEL": null,
             "THRESHOLD_TOKENS": null,
             "MAX_OUTPUT_TOKENS": null,
             "TIMEOUT_MS": null
@@ -32,6 +34,7 @@
           "input": {
             "ENABLED": false,
             "MODEL": "litellm/team/summary",
+            "THINKING_LEVEL": "low",
             "THRESHOLD_TOKENS": 80000,
             "MAX_OUTPUT_TOKENS": 8192,
             "TIMEOUT_MS": 120000
@@ -39,6 +42,7 @@
           "output": {
             "enabled": false,
             "model": "litellm/team/summary",
+            "thinkingLevel": "low",
             "thresholdTokens": 80000,
             "maxOutputTokens": 8192,
             "timeoutMs": 120000
@@ -106,6 +110,75 @@
           },
           "output": {
             "model": "p/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+          }
+        },
+        {
+          "input": {
+            "THINKING_LEVEL": "off"
+          },
+          "output": {
+            "thinkingLevel": "off"
+          }
+        },
+        {
+          "input": {
+            "THINKING_LEVEL": "minimal"
+          },
+          "output": {
+            "thinkingLevel": "minimal"
+          }
+        },
+        {
+          "input": {
+            "THINKING_LEVEL": "low"
+          },
+          "output": {
+            "thinkingLevel": "low"
+          }
+        },
+        {
+          "input": {
+            "THINKING_LEVEL": "medium"
+          },
+          "output": {
+            "thinkingLevel": "medium"
+          }
+        },
+        {
+          "input": {
+            "THINKING_LEVEL": "high"
+          },
+          "output": {
+            "thinkingLevel": "high"
+          }
+        },
+        {
+          "input": {
+            "THINKING_LEVEL": "xhigh"
+          },
+          "output": {
+            "thinkingLevel": "xhigh"
+          }
+        },
+        {
+          "input": {
+            "THINKING_LEVEL": "max"
+          },
+          "output": {
+            "thinkingLevel": "max"
+          }
+        },
+        {
+          "input": {
+            "ENABLED": null,
+            "MODEL": null,
+            "THINKING_LEVEL": "low",
+            "THRESHOLD_TOKENS": null,
+            "MAX_OUTPUT_TOKENS": null,
+            "TIMEOUT_MS": null
+          },
+          "output": {
+            "thinkingLevel": "low"
           }
         },
         {
@@ -406,6 +479,33 @@
         },
         {
           "TIMEOUT_MS": []
+        },
+        {
+          "THINKING_LEVEL": ""
+        },
+        {
+          "THINKING_LEVEL": "LOW"
+        },
+        {
+          "THINKING_LEVEL": " low"
+        },
+        {
+          "THINKING_LEVEL": "turbo"
+        },
+        {
+          "THINKING_LEVEL": "none"
+        },
+        {
+          "THINKING_LEVEL": 1
+        },
+        {
+          "THINKING_LEVEL": true
+        },
+        {
+          "THINKING_LEVEL": []
+        },
+        {
+          "THINKING_LEVEL": {}
         }
       ]
     },

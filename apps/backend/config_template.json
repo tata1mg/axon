@@ -77,6 +77,7 @@
     "COMPACTION": {
       "ENABLED": null,
       "MODEL": null,
+      "THINKING_LEVEL": null,
       "THRESHOLD_TOKENS": null,
       "MAX_OUTPUT_TOKENS": null,
       "TIMEOUT_MS": null
@@ -104,7 +105,8 @@
       "METRIC_EXPORT_INTERVAL_MS": 10000,
       "BATCH_SCHEDULE_DELAY_MS": 1000,
       "MAX_EXPORT_BATCH_SIZE": 256,
-      "MAX_QUEUE_SIZE": 2048
+      "MAX_QUEUE_SIZE": 2048,
+      "CAPTURE_CONTENT": false
     },
     "PROXY": {
       "ENABLED": false,
@@ -115,7 +117,19 @@
       "MAX_BODY_BYTES": 2097152,
       "MAX_DECODED_BODY_BYTES": 4194304,
       "MAX_CONCURRENT_REQUESTS": 20,
-      "RATE_LIMIT_PER_MINUTE": 120
+      "RATE_LIMIT_PER_MINUTE": 120,
+      "FORWARD_CONTENT": false,
+      "LANGFUSE": {
+        "ENABLED": false,
+        "BASE_URL": "",
+        "PUBLIC_KEY": "",
+        "SECRET_KEY": "",
+        "ENVIRONMENT": null,
+        "MAX_QUEUE_SPANS": 10000,
+        "MAX_BATCH_SPANS": 500,
+        "FLUSH_INTERVAL_MS": 1000,
+        "REQUEST_TIMEOUT_SECONDS": 10
+      }
     }
   },
   "MODEL_RECOMMENDER": {

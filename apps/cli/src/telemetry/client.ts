@@ -1,10 +1,12 @@
 import { BUILD_INFO } from "../build-info.ts";
+import { logDroppedRotation } from "../cli/auth/auth-log.ts";
 import { loadEncryptedSession, refreshEncryptedSession } from "../cli/auth/session.ts";
 import { fetchClientConfig, type TelemetryConfig } from "../cli/client-config.ts";
 import { isPiOffline } from "../harnesses/pi/setup/packages/invocation.ts";
 import type { TelemetryRuntime } from "../harnesses/pi/telemetry/src/telemetry-types.ts";
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../product/endpoints.ts";
 import type { AxonPaths } from "../product/paths.ts";
+import { releaseChannelForVersion } from "../product/release-channel.ts";
 import { createTelemetryBatchEnvironment } from "./batching.ts";
 import { hasProductEvents, subscribeProductEvents, takeProductEvents } from "./product-events.ts";
 
@@ -48,15 +50,22 @@ export async function initializeProductTelemetry(
         if (!decision.offline) {
           let session = await loadEncryptedSession(paths);
           if (session) {
-            const result = await fetchClientConfig(session, options);
+            const result = await fetchClientConfig(session, {
+              ...options,
+              authLog: { paths, source: "telemetry_init" },
+            });
+            const usedSession = session;
             if (
               result.sessionRefreshToken &&
-              (await refreshEncryptedSession(
-                paths,
-                session,
-                result.sessionRefreshToken,
-                AbortSignal.timeout(700),
-              ))
+              (await refreshEncryptedSession(paths, usedSession, result.sessionRefreshToken, {
+                signal: AbortSignal.timeout(700),
+                source: "telemetry_init",
+              }).catch(async (error: unknown) => {
+                await logDroppedRotation(paths, "telemetry_init", usedSession, {
+                  outcome: "save_failed",
+                });
+                throw error;
+              }))
             )
               session = result.sessionRefreshToken;
             if ((await loadEncryptedSession(paths)) === session)
@@ -84,7 +93,7 @@ export async function initializeProductTelemetry(
         OTEL_TRACES_SAMPLER_ARG: String(telemetry.traceSampleRatio),
         OTEL_METRIC_EXPORT_INTERVAL: String(telemetry.metricExportIntervalMs),
         ...createTelemetryBatchEnvironment(telemetry),
-        OTEL_RESOURCE_ATTRIBUTES: `axon.cli.version=${encodeURIComponent(BUILD_INFO.version)}`,
+        OTEL_RESOURCE_ATTRIBUTES: `axon.cli.version=${encodeURIComponent(BUILD_INFO.version)},axon.release.channel=${releaseChannelForVersion(BUILD_INFO.version)}`,
       });
       if (!config) return;
       runtime = createOtelRuntime(config, { userId: "managed", source: "axon_auth" }, undefined, {

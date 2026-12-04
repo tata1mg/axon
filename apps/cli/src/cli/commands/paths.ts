@@ -20,6 +20,7 @@ export function printPaths(paths: AxonPaths): void {
     ["locks", paths.locks],
     ["launcher state", paths.launcherState],
     ["update state", paths.updateState],
+    ["update status", paths.updateStatus],
     ["rollback hold", paths.holdState],
   ] as const;
 

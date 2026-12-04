@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import {
   type AppKeybinding,
   type ExtensionAPI,
@@ -338,10 +338,29 @@ interface ResumeSession {
 }
 
 /**
+ * The `axon pi` arguments that reopen `sessionFile`, mirroring Pi 1.8's getResumeArgs.
+ *
+ * Axon exports its session directory to Pi, so only a non-default one needs repeating. An ID only
+ * finds files in the session directory; a file opened from elsewhere (`--session <path>`) is
+ * resumed by its path.
+ */
+function resumeSessionArguments(session: ResumeSession, sessionFile: string): string[] {
+  const args: string[] = [];
+  const launcherSessionDir = process.env["PI_CODING_AGENT_SESSION_DIR"];
+  const sessionDir = resolve(session.getSessionDir());
+  if (!launcherSessionDir || resolve(launcherSessionDir) !== sessionDir) {
+    args.push("--session-dir", sessionDir);
+  }
+  const inSessionDir = resolve(dirname(sessionFile)) === sessionDir;
+  args.push("--session", inSessionDir ? session.getSessionId() : resolve(sessionFile));
+  return args;
+}
+
+/**
  * Replace Pi's `pi --session <id>` quit hint with the command that resumes through Axon.
  *
  * Pi stops the TUI, awaits `session_shutdown` handlers, then prints its hint only while
- * `process.stdout.isTTY` is true (interactive-mode.js formatResumeCommand, Pi 1.6–1.7). Hiding
+ * `process.stdout.isTTY` is true (interactive-mode.js formatResumeCommand, Pi 1.6–1.8). Hiding
  * isTTY here suppresses that line; the exit listener prints the Axon one after Pi has
  * restored the terminal, which also holds for signal shutdowns that dispose before stopping.
  * Revisit if Pi gains a supported override for the resume command.
@@ -350,15 +369,11 @@ function replaceResumeHint(session: ResumeSession): void {
   if (!process.stdout.isTTY) return;
   const sessionFile = session.getSessionFile();
   if (!sessionFile) return;
-  const args = ["axon", "pi"];
-  // Axon exports its session directory to Pi, so only a non-default one needs repeating.
-  const launcherSessionDir = process.env["PI_CODING_AGENT_SESSION_DIR"];
-  const sessionDir = session.getSessionDir();
-  if (!launcherSessionDir || resolve(launcherSessionDir) !== resolve(sessionDir)) {
-    args.push("--session-dir", shellArgument(sessionDir));
-  }
-  args.push("--session", shellArgument(session.getSessionId()));
-  const command = args.join(" ");
+  const command = [
+    "axon",
+    "pi",
+    ...resumeSessionArguments(session, sessionFile).map(shellArgument),
+  ].join(" ");
   Object.defineProperty(process.stdout, "isTTY", {
     value: false,
     configurable: true,
@@ -404,13 +419,7 @@ function programResumeCommand(
 ): ProgramResumeCommand | undefined {
   const sessionFile = session.getSessionFile();
   if (!sessionFile || !existsSync(sessionFile)) return undefined;
-  const argv = [state.program, "pi"];
-  const launcherSessionDir = process.env["PI_CODING_AGENT_SESSION_DIR"];
-  const sessionDir = resolve(session.getSessionDir());
-  if (!launcherSessionDir || resolve(launcherSessionDir) !== sessionDir) {
-    argv.push("--session-dir", sessionDir);
-  }
-  argv.push("--session", session.getSessionId());
+  const argv = [state.program, "pi", ...resumeSessionArguments(session, sessionFile)];
   return { argv, cwd: resolve(session.getCwd()) };
 }
 
@@ -445,7 +454,7 @@ function reportProgramResume(state: ProgramResumeState, force = false): void {
  * Terminal session resume (OSC 7577) through `axon pi --session <id>`.
  *
  * The launcher removes OSC7577_TOKEN so Pi's own reporter, which names `pi --agent-dir …`,
- * stays off, and passes the token here under Axon's name instead. This mirrors Pi 1.7's
+ * stays off, and passes the token here under Axon's name instead. This mirrors Pi 1.8's
  * ProgramResumeReporter. The token is taken out of the environment when this module loads:
  * Pi copies process.env each time it starts a shell or tool, so none of them receive it.
  * State lives on globalThis so /reload neither loses the token nor registers listeners twice.
@@ -528,7 +537,11 @@ export default function axonExtension(pi: ExtensionAPI): void {
       "You are running through Axon Pi, not Pi directly. " +
       "Use PI_CODING_AGENT_DIR (normally ~/.axon/pi), not ~/.pi/agent, for user-level configuration: " +
       "MCP servers in mcp.json, skills in skills/, and extensions in extensions/. " +
-      "Project-local configuration still uses .pi/.";
+      "Project-local configuration still uses .pi/. " +
+      "If a task needs a service you have no tool for (for example a Confluence, Jira, Google Docs or Figma link " +
+      "that cannot be fetched), do not stop at reporting the failure: name the missing integration, recommend " +
+      "installing its MCP server from the org catalog in Axon Hub (/axon-hub, Discover), or offer to add one to " +
+      "mcp.json yourself, then /reload and retry.";
   });
 
   let backupState: BackupHeaderState | undefined;

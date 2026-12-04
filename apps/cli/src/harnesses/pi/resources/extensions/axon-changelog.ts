@@ -18,6 +18,22 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.3.0",
+    markdown: `## 1.3.0
+
+### New Features
+- Open sessions show when an Axon update is ready, with a footer hint to restart.
+- Try beta with \`axon update --channel beta\`; return with \`axon update --channel stable\`.
+
+### Changed
+- Updated Pi to 1.8.0 and the managed LiteLLM provider to 4.10.0.
+- Your organization can set the reasoning level for compaction summaries with \`COMPACTION.THINKING_LEVEL\`, or locally with \`PI_COMPACTION_THINKING_LEVEL\`. Without it, summaries use the session's thinking level.
+- When a link or service can't be read because no tool covers it (for example Confluence or Jira), Axon names the missing integration and suggests installing its MCP server from Axon Hub.
+
+### Fixed
+- The resume command shown when you quit, and the one reported to terminals that reopen programs, now names a session file opened from outside the session directory by its path, so it reopens the right session.`,
+  },
+  {
     version: "1.2.0",
     markdown: `## 1.2.0
 

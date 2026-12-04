@@ -8,6 +8,7 @@ import { normalizeManifestPackages } from "../src/harnesses/pi/setup/packages/ma
 import { AXON_MANIFEST, EMBEDDED_PI_RESOURCES } from "../src/product/manifest.ts";
 import { resolveAxonPaths } from "../src/product/paths.ts";
 import { STARTUP_TIPS } from "../src/product/tips.ts";
+import { requestBody } from "./fixtures/otlp-body.ts";
 import { writePiPackageFixture } from "./fixtures/pi-packages.ts";
 
 async function output(child: Bun.Subprocess<"ignore", "pipe", "pipe">) {
@@ -56,7 +57,7 @@ test.each(["unminified", "minified"] as const)(
           });
         }
         if (path.startsWith("/api/v1/otel/")) {
-          exported.push(Buffer.from(await request.arrayBuffer()));
+          exported.push(await requestBody(request));
           return new Response(null, { headers: { "content-type": "application/x-protobuf" } });
         }
         return new Response(null, { status: 404 });

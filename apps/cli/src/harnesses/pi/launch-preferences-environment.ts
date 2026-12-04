@@ -23,6 +23,7 @@ export function createCompactionOverrides(policy?: CompactionConfig): Environmen
   return preferenceOverrides(policy, {
     enabled: "PI_COMPACTION_ENABLED",
     model: "PI_COMPACTION_MODEL",
+    thinkingLevel: "PI_COMPACTION_THINKING_LEVEL",
     thresholdTokens: "PI_COMPACTION_THRESHOLD_TOKENS",
     maxOutputTokens: "PI_COMPACTION_MAX_OUTPUT_TOKENS",
     timeoutMs: "PI_COMPACTION_TIMEOUT_MS",

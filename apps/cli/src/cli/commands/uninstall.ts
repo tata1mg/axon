@@ -39,6 +39,8 @@ export async function runUninstall(paths: AxonPaths, options: UninstallOptions):
   await rm(paths.managedBinary, { force: true });
   await rm(paths.previousBinary, { force: true });
   await rm(paths.piWrapper, { force: true });
+  // It describes the removed binary; running sessions must not offer to restart into nothing.
+  await rm(paths.updateStatus, { force: true });
   console.log(`removed managed binary: ${paths.managedBinary}`);
   console.log(`removed Pi wrapper: ${paths.piWrapper}`);
 

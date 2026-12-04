@@ -16,6 +16,12 @@ import requestContext, {
   ticketFromBranch,
 } from "../src/harnesses/pi/resources/extensions/request-context.ts";
 import { normalizeWorkflowName } from "../src/harnesses/pi/telemetry/src/environment.ts";
+import {
+  type AgentIds,
+  type SpanIds,
+  TRACE_CONTEXT_CHANNEL,
+  type TraceContextAccessor,
+} from "../src/harnesses/pi/telemetry/src/trace-context.ts";
 
 const environmentKeys = [
   "AXON_WORKFLOW",
@@ -32,6 +38,7 @@ const environmentKeys = [
   "HERDR_PANE_ID",
   "REX_BLOCK",
   "REX_SERVER",
+  "PI_AXON_LANGFUSE_LINK",
 ] as const;
 let savedEnvironment: Record<string, string | undefined>;
 const directories: string[] = [];
@@ -79,6 +86,7 @@ function setup(repository: Partial<Repository> = {}, execute?: ExtensionAPI["exe
   const handlers = new Map<string, Handler[]>();
   const gitCalls: string[] = [];
   const published: unknown[] = [];
+  const listeners = new Map<string, ((data: unknown) => void)[]>();
   let onPublished: (() => void) | undefined;
   let gate: Promise<void> | undefined;
   const failures = new Map<string, Error | Partial<Awaited<ReturnType<ExtensionAPI["exec"]>>>>();
@@ -122,9 +130,16 @@ function setup(repository: Partial<Repository> = {}, execute?: ExtensionAPI["exe
           onPublished = undefined;
         }
       },
-      on: () => () => {},
+      on(channel: string, listener: (data: unknown) => void) {
+        listeners.set(channel, [...(listeners.get(channel) ?? []), listener]);
+        return () => {};
+      },
     },
   } as unknown as ExtensionAPI);
+  /** Another extension publishing on Pi's event bus. */
+  const broadcast = (channel: string, data: unknown) => {
+    for (const listener of listeners.get(channel) ?? []) listener(data);
+  };
 
   const context = (provider: string) =>
     ({
@@ -161,6 +176,7 @@ function setup(repository: Partial<Repository> = {}, execute?: ExtensionAPI["exe
     metadata,
     holdGit,
     branchSent,
+    broadcast,
     nextPublished: () =>
       new Promise<void>((resolve) => {
         onPublished = resolve;
@@ -684,4 +700,209 @@ test.each([
   ],
 ])("inherited trace from %j", (environment, expected) => {
   expect(inheritedTrace(environment)).toEqual(expected);
+});
+
+// ---------------------------------------------------------------------------
+// Linked to the backend's Langfuse copy of the telemetry extension's spans
+// ---------------------------------------------------------------------------
+
+const AGENT_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
+const AGENT_SPAN = "00f067aa0ba902b7";
+const TOOL_SPAN = "53995c3f42cd8ad8";
+
+/** Stands in for the telemetry extension's accessor; tests move its interaction and tools. */
+function fakeTraceContext(initial?: AgentIds) {
+  let current = initial;
+  let reserved: AgentIds | undefined;
+  let compaction: SpanIds | undefined;
+  const tools = new Map<string, string>();
+  const accessor: TraceContextAccessor = {
+    agent: (options) => current ?? (options?.reserve ? reserved : undefined),
+    toolSpanId: (toolCallId) => tools.get(toolCallId),
+    compaction: () => compaction,
+  };
+  return {
+    accessor,
+    set: (agent: AgentIds | undefined) => {
+      current = agent;
+    },
+    compact: (ids: SpanIds | undefined) => {
+      compaction = ids;
+    },
+    reserve: (agent: AgentIds) => {
+      reserved = agent;
+    },
+    tools,
+  };
+}
+
+test("linked, LiteLLM writes the trace for agent-turn calls while tool requests nest under the tool span", async () => {
+  process.env["PI_AXON_LANGFUSE_LINK"] = "true";
+  const trace = fakeTraceContext({ traceId: AGENT_TRACE, spanId: AGENT_SPAN, subagent: false });
+  const fixture = setup();
+  await fixture.fire("session_start");
+  fixture.broadcast(TRACE_CONTEXT_CHANNEL, trace.accessor);
+  await fixture.fire("before_agent_start", { messageType: "user", prompt: "find the docs" });
+
+  const first = await fixture.request();
+  // An agent-turn call writes the trace, so LiteLLM sets its input and output from the conversation.
+  expect(first["langfuse_trace_id"]).toBe(AGENT_TRACE);
+  expect(first["langfuse_trace_name"]).toBe("axon-prompt");
+  expect(first["langfuse_parent_observation_id"]).toBe(AGENT_SPAN);
+  expect(first["langfuse_existing_trace_id"]).toBeUndefined();
+  expect(first["langfuse_generation_name"]).toBe("llm-call");
+  expect(first["langfuse_generation_id"]).toMatch(/^[0-9a-f]{16}$/);
+
+  trace.tools.set("search-1", TOOL_SPAN);
+  await fixture.fire("tool_execution_start", { toolCallId: "search-1", toolName: "web_search" });
+  // AXON_TRACEPARENT links a subagent; these let one whose telemetry is off still append here.
+  expect(process.env[TRACE_ID_ENV]).toBe(AGENT_TRACE);
+  expect(process.env[PARENT_OBSERVATION_ID_ENV]).toBe(TOOL_SPAN);
+  const context = fixture.published.at(-1) as RequestContext;
+  expect(context.traceHeaders("search-1")).toEqual({
+    langfuse_existing_trace_id: AGENT_TRACE,
+    langfuse_parent_observation_id: TOOL_SPAN,
+  });
+
+  await fixture.fire("session_before_compact");
+  const compaction = await fixture.request();
+  expect(compaction["langfuse_generation_name"]).toBe("compaction");
+  // Every other call only appends, so it never replaces the trace's input and output.
+  expect(compaction["langfuse_existing_trace_id"]).toBe(AGENT_TRACE);
+  expect(compaction["langfuse_trace_id"]).toBeUndefined();
+  await fixture.fire("session_compact");
+
+  // After the prompt settles, requests still belong to its trace.
+  trace.set(undefined);
+  expect(context.traceHeaders()).toEqual({
+    langfuse_existing_trace_id: AGENT_TRACE,
+    langfuse_parent_observation_id: AGENT_SPAN,
+  });
+});
+
+const COMPACTION_TRACE = "0af7651916cd43dd8448eb211c80319c";
+const COMPACTION_SPAN = "b7ad6b7169203331";
+
+test("linked, compaction summaries nest under the compaction span on both paths", async () => {
+  process.env["PI_AXON_LANGFUSE_LINK"] = "true";
+  const trace = fakeTraceContext({ traceId: AGENT_TRACE, spanId: AGENT_SPAN, subagent: false });
+  const fixture = setup();
+  await fixture.fire("session_start");
+  fixture.broadcast(TRACE_CONTEXT_CHANNEL, trace.accessor);
+  await fixture.fire("before_agent_start", { messageType: "user", prompt: "keep going" });
+
+  // Pi's own compaction during a prompt: the span sits in the prompt's trace.
+  trace.compact({ traceId: AGENT_TRACE, spanId: COMPACTION_SPAN });
+  await fixture.fire("session_before_compact");
+  const native = await fixture.request();
+  expect(native["langfuse_existing_trace_id"]).toBe(AGENT_TRACE);
+  expect(native["langfuse_parent_observation_id"]).toBe(COMPACTION_SPAN);
+  expect(native["langfuse_generation_name"]).toBe("compaction");
+  expect(native["langfuse_trace_id"]).toBeUndefined();
+  await fixture.fire("session_compact");
+  trace.compact(undefined);
+
+  // Axon's configured compaction bypasses the header hook; a manual /compact between prompts
+  // is its own trace.
+  trace.set(undefined);
+  trace.compact({ traceId: COMPACTION_TRACE, spanId: COMPACTION_SPAN });
+  const context = fixture.published.at(-1) as RequestContext;
+  expect(context.traceHeaders(undefined, "compaction")).toEqual({
+    langfuse_existing_trace_id: COMPACTION_TRACE,
+    langfuse_parent_observation_id: COMPACTION_SPAN,
+    langfuse_generation_name: "compaction",
+  });
+
+  // An unexported compaction span falls back to the prompt, still named as a compaction.
+  trace.compact(undefined);
+  expect(context.traceHeaders(undefined, "compaction")).toEqual({
+    langfuse_existing_trace_id: AGENT_TRACE,
+    langfuse_parent_observation_id: AGENT_SPAN,
+    langfuse_generation_name: "compaction",
+  });
+});
+
+test("unlinked, compaction summaries keep LiteLLM-only nesting and no name", async () => {
+  const fixture = setup();
+  await fixture.fire("session_start");
+  await fixture.fire("before_agent_start", { messageType: "user", prompt: "keep going" });
+  await fixture.request();
+  const context = fixture.published.at(-1) as RequestContext;
+  const headers = context.traceHeaders(undefined, "compaction");
+  expect(headers["langfuse_generation_name"]).toBeUndefined();
+  expect(headers).toEqual(context.traceHeaders());
+});
+
+test("linked, a prompt whose trace is not exported never reuses the previous prompt's trace", async () => {
+  process.env["PI_AXON_LANGFUSE_LINK"] = "true";
+  const trace = fakeTraceContext({ traceId: AGENT_TRACE, spanId: AGENT_SPAN, subagent: false });
+  const fixture = setup();
+  await fixture.fire("session_start");
+  fixture.broadcast(TRACE_CONTEXT_CHANNEL, trace.accessor);
+  await fixture.fire("before_agent_start", { messageType: "user", prompt: "first" });
+  expect((await fixture.request())["langfuse_trace_id"]).toBe(AGENT_TRACE);
+
+  // The next prompt is sampled out: the accessor has no agent for it.
+  trace.set(undefined);
+  await fixture.fire("before_agent_start", { messageType: "user", prompt: "second" });
+  const headers = await fixture.request();
+  expect(headers["langfuse_trace_id"]).toMatch(/^[0-9a-f]{32}$/);
+  expect(headers["langfuse_trace_id"]).not.toBe(AGENT_TRACE);
+  expect(headers["langfuse_parent_observation_id"]).toBeUndefined();
+  expect(headers["langfuse_existing_trace_id"]).toBeUndefined();
+  expect(headers["langfuse_generation_name"]).toBeUndefined();
+});
+
+test("linked, a subagent only appends to its parent's trace", async () => {
+  process.env["PI_AXON_LANGFUSE_LINK"] = "true";
+  const trace = fakeTraceContext({ traceId: AGENT_TRACE, spanId: AGENT_SPAN, subagent: true });
+  const fixture = setup();
+  await fixture.fire("session_start");
+  fixture.broadcast(TRACE_CONTEXT_CHANNEL, trace.accessor);
+  await fixture.fire("before_agent_start", { messageType: "user", prompt: "research" });
+  const headers = await fixture.request();
+  expect(headers["langfuse_existing_trace_id"]).toBe(AGENT_TRACE);
+  expect(headers["langfuse_parent_observation_id"]).toBe(AGENT_SPAN);
+  expect(headers["langfuse_trace_id"]).toBeUndefined();
+  expect(headers["langfuse_trace_name"]).toBeUndefined();
+});
+
+test("linked, a request before the first prompt uses the ids reserved for that prompt", async () => {
+  process.env["PI_AXON_LANGFUSE_LINK"] = "true";
+  const trace = fakeTraceContext();
+  const reserved = { traceId: AGENT_TRACE, spanId: AGENT_SPAN, subagent: false };
+  trace.reserve(reserved);
+  const fixture = setup();
+  await fixture.fire("session_start");
+  fixture.broadcast(TRACE_CONTEXT_CHANNEL, trace.accessor);
+  await fixture.request();
+  // Session naming sends its title request from Pi's input event, before the run starts.
+  const context = fixture.published.at(-1) as RequestContext;
+  expect(context.traceHeaders()).toEqual({
+    langfuse_existing_trace_id: AGENT_TRACE,
+    langfuse_parent_observation_id: AGENT_SPAN,
+  });
+});
+
+test.each([
+  ["telemetry has no exported interaction", "true", true],
+  ["the backend does not forward to Langfuse", undefined, true],
+  ["no telemetry extension published ids", "true", false],
+])("unlinked when %s: requests keep the LiteLLM-only nesting", async (_name, link, publish) => {
+  if (link === undefined) delete process.env["PI_AXON_LANGFUSE_LINK"];
+  else process.env["PI_AXON_LANGFUSE_LINK"] = link;
+  const trace = fakeTraceContext(
+    _name === "telemetry has no exported interaction"
+      ? undefined
+      : { traceId: AGENT_TRACE, spanId: AGENT_SPAN, subagent: false },
+  );
+  const fixture = setup();
+  await fixture.fire("session_start");
+  if (publish) fixture.broadcast(TRACE_CONTEXT_CHANNEL, trace.accessor);
+  await fixture.fire("before_agent_start");
+  const headers = await fixture.request();
+  expect(headers["langfuse_trace_id"]).toMatch(/^[0-9a-f]{32}$/);
+  expect(headers["langfuse_trace_id"]).not.toBe(AGENT_TRACE);
+  expect(headers["langfuse_parent_observation_id"]).toBeUndefined();
+  expect(headers["langfuse_generation_name"]).toBeUndefined();
 });

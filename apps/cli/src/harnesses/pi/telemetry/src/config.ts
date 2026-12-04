@@ -13,6 +13,11 @@ export interface OrgTelemetryConfig {
   readonly scheduledDelayMs: number;
   readonly exportTimeoutMs: number;
   readonly shutdownTimeoutMs: number;
+  /**
+   * Attach prompt, answer and tool content to spans (managed policy only). The backend proxy
+   * builds the Langfuse agent view from it and strips it from the collector copy by default.
+   */
+  readonly captureContent: boolean;
 }
 
 function isFalse(value: string | undefined): boolean {
@@ -143,5 +148,7 @@ export function resolveConfig(
     scheduledDelayMs: batchSetting(env, "SCHEDULE_DELAY", 1_000, 100, 60_000),
     exportTimeoutMs: batchSetting(env, "EXPORT_TIMEOUT", 3_000, 500, 60_000),
     shutdownTimeoutMs: 2_000,
+    // Only a managed launch may turn content on: the backend decides where content goes.
+    captureContent: managed && env["PI_ORG_OTEL_CAPTURE_CONTENT"]?.trim().toLowerCase() === "true",
   };
 }

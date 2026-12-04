@@ -125,3 +125,22 @@ export const COUNTER_UNITS: Readonly<Record<string, string>> = {
   "pi.telemetry.export_errors": "{error}",
   "pi.telemetry.dropped": "{record}",
 };
+
+// Content capture (managed `captureContent` policy only). Values are bounded, redacted text; the
+// backend proxy forwards them to Langfuse and strips them from the collector copy by default.
+export const ATTR_INPUT_MESSAGES = "gen_ai.input.messages";
+export const ATTR_OUTPUT_MESSAGES = "gen_ai.output.messages";
+export const ATTR_TOOL_CALL_ARGUMENTS = "gen_ai.tool.call.arguments";
+export const ATTR_TOOL_CALL_RESULT = "gen_ai.tool.call.result";
+/** Observation name for the agent span in Langfuse; absent means the backend's default. */
+export const ATTR_AGENT_NAME = "axon.agent.name";
+/**
+ * The span a tool hangs under in Langfuse: the interaction for a top-level tool, the calling tool
+ * for a nested one. Its OTel parent is a turn span that Langfuse never receives.
+ */
+export const ATTR_OBSERVATION_PARENT = "axon.observation.parent_id";
+/**
+ * On agent and tool spans when LiteLLM's Langfuse generations point at them. The backend forwards
+ * only these to Langfuse, so a CLI that never linked cannot add a second trace beside LiteLLM's.
+ */
+export const ATTR_LANGFUSE_LINKED = "axon.langfuse.linked";

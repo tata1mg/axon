@@ -260,6 +260,8 @@ export default function sessionNamingExtension(pi: ExtensionAPI): void {
         );
         Object.assign(headers, requestContext.traceHeaders());
       }
+      // Without a name LiteLLM logs the generation under an opaque per-request default.
+      headers["langfuse_generation_name"] = "session-title";
     }
     // Reasoning models share their output cap between thinking and visible text, so a 128-token
     // cap can be exhausted before the title is written, even with low reasoning effort.

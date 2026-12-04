@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException, Path, Request, Response, status
 from pydantic import BaseModel
 
+from app.authentication import AUTH_REASON_HEADER, auth_failure_headers, record_auth_failure
 from app.clients.auth_service import (
     AuthServiceClient,
     AuthServiceError,
@@ -72,36 +73,43 @@ def browser_login_url(settings: AuthServiceSettings, session_id: str) -> str:
     )
 
 
-@router.post("/verify-auth-token", response_model=AuthSessionVerification)
+@router.post("/verify-auth-token", response_model=AuthSessionVerification, response_model_exclude_none=True)
 async def verify_cli_session(
     request: Request, response: Response, refresh_expired: bool = False
 ) -> AuthSessionVerification:
     """Verify CLI sessions; return opted-in rotations only in the private refresh header."""
-    credentials = request.headers.getlist("authorization")
-    if len(credentials) != 1:
-        raise HTTPException(401, "Authentication required", headers={"Cache-Control": "no-store"})
-    scheme, separator, encrypted_session = credentials[0].partition(" ")
-    if (
-        scheme.lower() != "bearer"
-        or not separator
-        or not encrypted_session
-        or any(not 33 <= ord(character) <= 126 for character in encrypted_session)
-    ):
-        raise HTTPException(401, "Authentication required", headers={"Cache-Control": "no-store"})
     try:
-        result = await get_auth_service_client(request).verify_auth_token(
-            credentials[0], refresh_expired=refresh_expired
-        )
-    except (AuthServiceError, RuntimeError) as exc:
-        status_code = exc.status_code if isinstance(exc, AuthServiceError) else 503
-        detail = "Authentication required" if status_code in {401, 403} else "Auth service is unavailable"
-        raise HTTPException(status_code, detail, headers={"Cache-Control": "no-store"}) from exc
+        credentials = request.headers.getlist("authorization")
+        if len(credentials) != 1:
+            raise AuthServiceError("Missing or ambiguous authorization", status_code=401, reason="credential_missing")
+        scheme, separator, encrypted_session = credentials[0].partition(" ")
+        if (
+            scheme.lower() != "bearer"
+            or not separator
+            or not encrypted_session
+            or any(not 33 <= ord(character) <= 126 for character in encrypted_session)
+        ):
+            raise AuthServiceError("Invalid encrypted session credential", status_code=401, reason="credential_missing")
+        try:
+            client = get_auth_service_client(request)
+        except RuntimeError as exc:
+            raise AuthServiceError("Auth service is unavailable", reason="auth_service_not_configured") from exc
+        result = await client.verify_auth_token(credentials[0], refresh_expired=refresh_expired)
+    except AuthServiceError as exc:
+        detail = "Authentication required" if exc.status_code in {401, 403} else "Auth service is unavailable"
+        raise HTTPException(exc.status_code, detail, headers=auth_failure_headers(exc)) from exc
     response.headers["Cache-Control"] = "no-store"
     if refresh_expired and result.encrypted_session_data and result.status in {"VERIFIED", "EXPIRED"}:
         # axon-auth reports EXPIRED even when it successfully refreshed the session.
         response.headers["x-session-refresh-token"] = result.encrypted_session_data
         return AuthSessionVerification(status="VERIFIED")
-    return AuthSessionVerification(status=result.status)
+    if result.reason is not None:
+        # The CLI re-prompts for login on these statuses, so record why. EXPIRED without
+        # refresh_expired is the expected answer to a read-only probe, not a rejection.
+        if refresh_expired or result.status != "EXPIRED":
+            record_auth_failure(result.reason, 200, result.latency_ms)
+        response.headers[AUTH_REASON_HEADER] = result.reason
+    return AuthSessionVerification(status=result.status, reason=result.reason)
 
 
 @router.post("/browser-login", response_model=BrowserLoginStart)
@@ -138,7 +146,8 @@ async def get_browser_login_session(
             raise ValueError("Authenticated response has no encrypted session")
     except (AuthServiceError, ValueError) as exc:
         # Never include upstream response bodies: they can contain credentials.
-        logger.warning("Browser login session lookup failed")
+        reason = exc.reason if isinstance(exc, AuthServiceError) else "auth_service_invalid_response"
+        logger.warning("Browser login session lookup failed reason=%s", reason)
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
             "Auth service is temporarily unavailable",

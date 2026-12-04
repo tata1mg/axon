@@ -154,6 +154,7 @@ describe("standalone LiteLLM web search", () => {
     expect(requestHeaders().get("langfuse_trace_name")).toBe("axon-prompt");
     // The search nests under the generation that asked for this tool call.
     expect(requestHeaders().get("langfuse_parent_observation_id")).toBe("0123456789abcdef");
+    expect(requestHeaders().get("langfuse_generation_name")).toBe("web-search");
     const metadata = sentPayload()["metadata"] as Record<string, unknown>;
     expect(metadata["spend_logs_metadata"]).toMatchObject({
       repo: "tata1mg/app",

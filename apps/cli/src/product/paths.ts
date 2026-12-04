@@ -30,6 +30,7 @@ export interface AxonPaths {
   readonly locks: string;
   readonly launcherState: string;
   readonly updateState: string;
+  readonly updateStatus: string;
   readonly holdState: string;
 }
 
@@ -75,6 +76,7 @@ export function resolveAxonPaths(
     locks,
     launcherState: join(home, "state.json"),
     updateState: join(home, "update.json"),
+    updateStatus: join(home, "update-status.json"),
     holdState: join(home, "hold.json"),
   });
 }

@@ -2,7 +2,9 @@ import { z } from "zod";
 import { BUILD_INFO } from "../build-info.ts";
 import { isSingleCommandPrefix } from "../harnesses/pi/terminal-permissions/command-parser.ts";
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../product/endpoints.ts";
+import type { AxonPaths } from "../product/paths.ts";
 import { emitProductEvent } from "../telemetry/product-events.ts";
+import { type AuthEventSource, logDroppedRotation } from "./auth/auth-log.ts";
 
 export const CLIENT_CONFIG_TIMEOUT_MS = 700;
 const MAX_CONFIG_BYTES = 16 * 1024;
@@ -20,6 +22,10 @@ const telemetrySchema = z
     batchScheduleDelayMs: z.number().int().min(100).max(60_000).default(1_000),
     maxExportBatchSize: z.number().int().min(1).max(4_096).default(256),
     maxQueueSize: z.number().int().min(64).max(16_384).default(2_048),
+    // Attach prompt, answer and tool content to spans; the backend decides where it goes.
+    captureContent: z.boolean().optional(),
+    // The backend forwards agent and tool spans to Langfuse, so LiteLLM's generations link to them.
+    langfuse: z.boolean().optional(),
   })
   .refine(
     (telemetry) => telemetry.maxExportBatchSize <= telemetry.maxQueueSize,
@@ -102,6 +108,8 @@ const piSchema = z
     (pi) => (pi.defaultProvider === undefined) === (pi.defaultModel === undefined),
     "defaultProvider and defaultModel must be set together",
   );
+// Pi's thinking levels.
+const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const positiveInteger = z.number().int().min(1).max(2_147_483_647);
 const countdown = z.number().int().min(1).max(300_000);
 const compactionSchema = z.object({
@@ -119,6 +127,9 @@ const compactionSchema = z.object({
       );
     }, "Expected a trimmed provider/model-id without control characters"),
   ),
+  // Reasoning for the summary request; absent keeps the session's current thinking level.
+  // Unlike tuiDefaultModel, an unknown level rejects the section: the backend validates the same list.
+  thinkingLevel: optionalOverride(z.enum(PI_THINKING_LEVELS)),
   thresholdTokens: optionalOverride(positiveInteger),
   maxOutputTokens: optionalOverride(positiveInteger),
   timeoutMs: optionalOverride(positiveInteger),
@@ -143,8 +154,6 @@ const litellmFeaturesSchema = z.object({
   skills: z.boolean(),
   budget: z.boolean(),
 });
-// Pi's thinking levels. An unknown level (a newer Pi's) is dropped; the model still applies.
-const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const modelReferenceText = z
   .string()
   .min(1)
@@ -154,6 +163,7 @@ const modelReferenceText = z
     "Expected trimmed text without control characters",
   );
 // The model a new TUI session starts with while the user has no saved Pi default model.
+// An unknown thinking level (a newer Pi's) is dropped; the model still applies.
 const tuiDefaultModelSchema = z.object({
   provider: modelReferenceText,
   model: modelReferenceText,
@@ -256,6 +266,8 @@ export interface ClientConfigFetchOptions {
   readonly fetcher?: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
   readonly timeoutMs?: number;
   readonly onInvalidSection?: InvalidSectionHandler;
+  /** Records rotations this fetch discards in the local auth log. */
+  readonly authLog?: { readonly paths: AxonPaths; readonly source: AuthEventSource };
 }
 
 /** No cache, redirects, or body/header logging. Only successful responses may rotate auth. */
@@ -287,6 +299,13 @@ export async function fetchClientConfig(
         reason: response.status >= 500 ? "http_5xx" : "http_4xx",
         durationMs: Date.now() - startedAt,
       });
+      if (options.authLog && response.headers.has("x-session-refresh-token")) {
+        // Only successful responses may rotate auth; record that this one was discarded.
+        await logDroppedRotation(options.authLog.paths, options.authLog.source, encryptedSession, {
+          outcome: "http_error",
+          httpStatus: response.status,
+        });
+      }
       return {};
     }
     const refreshed = response.headers.get("x-session-refresh-token");
