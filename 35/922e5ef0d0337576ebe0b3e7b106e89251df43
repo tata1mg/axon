@@ -1,0 +1,27 @@
+apps/cli/src/product/manifest.ts
+  s_805ed435cbc9ef::t_a9fe67dd808c01 170,187-191
+  s_805ed435cbc9ef::t_3ced4101eb2bd9 192-193
+apps/cli/src/product/tips.ts
+  s_805ed435cbc9ef::t_15bf33fda840fd 7
+apps/cli/tests/pi-package-setup.test.ts
+  s_805ed435cbc9ef::t_803bc2c87d91e3 215-219
+  s_805ed435cbc9ef::t_93e74c92041974 214
+apps/cli/src/harnesses/pi/resources/skills/axon/SKILL.md
+  s_805ed435cbc9ef::t_c9fa9b715b5611 9-10,20-21,51-54,75,108-127,135-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "35922e5ef0d0337576ebe0b3e7b106e89251df43",
+  "prompts": {},
+  "sessions": {
+    "s_805ed435cbc9ef": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "513691",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
