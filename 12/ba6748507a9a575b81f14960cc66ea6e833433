@@ -1,0 +1,40 @@
+apps/cli/src/axon-safehouse/launch.ts
+  s_4bacac07ee0907::t_8abbfdbb5bec30 653-657,659-682,684-686,688-690,694,704
+  s_4bacac07ee0907::t_8ae24625640bf9 658
+  s_4bacac07ee0907::t_9ccc75134f56b7 585-594
+apps/cli/src/axon-safehouse/startup-directory.ts
+  s_4bacac07ee0907::t_3f02ae42933eca 1-2,81
+  s_4bacac07ee0907::t_b044d9c29dc9b0 3-80,82-94
+  s_4bacac07ee0907::t_1833f3330729bc 95
+apps/cli/src/axon-safehouse/filesystem.ts
+  s_4bacac07ee0907::t_4b118bc15447ee 1,228,234-244,259,298-310,315,317,323
+  s_4bacac07ee0907::t_902edf5d368e28 282-283
+apps/cli/install.sh
+  s_79db15de666832::t_db6095813895d0 263-264,276-292
+apps/cli/src/launcher/launch-harness.ts
+  s_4bacac07ee0907::t_9a836442a5d8ce 8,45,69-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "12ba6748507a9a575b81f14960cc66ea6e833433",
+  "prompts": {},
+  "sessions": {
+    "s_4bacac07ee0907": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "514529",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    },
+    "s_79db15de666832": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "514561",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
