@@ -582,7 +582,16 @@ export async function createAxonSafehouseLaunchSpec(
       ...runtimePackagePaths,
       ...(await installedPackagePaths(
         home,
-        [...repositories, ...userWritePaths],
+        // An explicitly approved home/root must not trigger a recursive scan of the
+        // whole machine before startup. Conventional package stores and component
+        // filters still protect installed code, including dependency trees created later.
+        [
+          ...repositories.filter(
+            (path) =>
+              path !== parse(path).root && !isWithin(path, home) && !isWithin(path, axonHome),
+          ),
+          ...userWritePaths,
+        ],
         resources.packageScans,
       )),
     ].filter((path) => !isWithin(axonHome, path));
@@ -641,21 +650,48 @@ export async function createAxonSafehouseLaunchSpec(
       ? managedCodePaths.filter((path) => !writePaths.some((target) => isWithin(path, target)))
       : managedCodePaths;
     const metadataWriteDenials = purpose === "administration" ? metadata : readOnlyMetadata;
-    // Brokered project/grant writes go through the parent, but workflow leases and
-    // journals are session-owned. A parent grant such as ~/.pi must not revoke that
-    // narrow store grant. Explicit read-only paths, blocks and code protections still win.
-    const brokeredWriteFilters = brokeredSession
-      ? [project, ...policyWritePaths, ...preferences.writePaths, ...metadata].map((path) => {
-          const filter = `(subpath ${quoted(path)})`;
-          return workflowStore
-            ? `(require-all ${filter} (require-not (subpath ${quoted(workflowStore)})))`
-            : filter;
-        })
+    // Approving a broad project does not make the chat a writer for the whole tree.
+    // Its existing state, temp, Git/MCP and device grants must remain usable even
+    // when they sit below a brokered or read-only home/root project.
+    const broadProject =
+      projectAccess &&
+      (project === parse(project).root || isWithin(project, home) || isWithin(project, axonHome));
+    const requiredWritePaths = broadProject
+      ? await Promise.all(
+          [
+            ...writableDirectories,
+            ...GIT_USER_PATHS.map((path) => join(home, path)),
+            ...MCP_USER_PATHS.map((path) => join(home, path)),
+            "/dev",
+          ].map((path) => canonicalPath(path)),
+        )
       : [];
+    const projectWriteFilter = (path: string): string => {
+      const filter = `(subpath ${quoted(path)})`;
+      const exceptions =
+        broadProject && path === project
+          ? requiredWritePaths
+          : workflowStore
+            ? [workflowStore]
+            : [];
+      return exceptions.length
+        ? `(require-all ${filter} ${exceptions.map((exception) => `(require-not (subpath ${quoted(exception)}))`).join(" ")})`
+        : filter;
+    };
+    // Workflow leases and journals are session-owned even with a parent grant.
+    // Explicit read-only paths, blocks and code protections still win.
+    const brokeredWriteFilters = brokeredSession
+      ? [project, ...policyWritePaths, ...preferences.writePaths, ...metadata].map(
+          projectWriteFilter,
+        )
+      : [];
+    const readOnlyProject = projectAccess && preferences.projectMode === "read-only";
+    const readOnlyProjectFilters =
+      readOnlyProject && broadProject ? [projectWriteFilter(project)] : [];
     const deniedWritePaths = [
       ...deniedReadPaths,
       ...preferences.readPaths,
-      ...(projectAccess && preferences.projectMode === "read-only" ? [project] : []),
+      ...(readOnlyProject && !broadProject ? [project] : []),
       ...managedWriteDenials,
       ...metadataWriteDenials,
       ...dependencyPaths,
@@ -665,7 +701,7 @@ export async function createAxonSafehouseLaunchSpec(
       deniedReadPaths,
       deniedWritePaths,
       [],
-      [...brokeredWriteFilters, ...provisioningPackageFilters],
+      [...brokeredWriteFilters, ...readOnlyProjectFilters, ...provisioningPackageFilters],
     );
     // Explicit package grants must not inherit session-only read-only exclusions.
     // Backend/user denies, managed code and the project's Git metadata still win.

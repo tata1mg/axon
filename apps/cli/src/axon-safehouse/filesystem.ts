@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
@@ -224,10 +225,21 @@ export async function protectedFilesystemPaths(
   );
 }
 
-/** Canonical directories no project may contain or sit inside. */
+/** Canonical directories requiring explicit launch approval or runtime isolation. */
 interface ProjectBoundary {
   readonly home: string;
   readonly axonHome: string;
+}
+
+// Approval belongs to this launch's async scope, never saved settings or child environments.
+const approvedProjectDirectory = new AsyncLocalStorage<{
+  readonly directory: string;
+  readonly axonHome: string;
+}>();
+
+function isProjectDirectoryApproved(directory: string, boundary: ProjectBoundary): boolean {
+  const approval = approvedProjectDirectory.getStore();
+  return approval?.directory === directory && approval.axonHome === boundary.axonHome;
 }
 
 async function projectBoundary(paths: AxonPaths): Promise<ProjectBoundary> {
@@ -244,7 +256,7 @@ function isBlockedProject(project: string, { home, axonHome }: ProjectBoundary):
   );
 }
 
-/** Home, filesystem roots and Axon storage can never become a project. */
+/** Detect broad roots and Axon storage, even when the active launch has approved a root. */
 export async function isBlockedProjectDirectory(paths: AxonPaths, cwd: string): Promise<boolean> {
   const [project, boundary] = await Promise.all([canonicalPath(cwd), projectBoundary(paths)]);
   return isBlockedProject(project, boundary);
@@ -267,7 +279,8 @@ async function resolveProject(paths: AxonPaths, cwd: string) {
   const [directory, boundary] = await Promise.all([canonicalPath(cwd), projectBoundary(paths)]);
   return {
     ...(await projectForDirectory(directory, boundary)),
-    blocked: isBlockedProject(directory, boundary),
+    blocked:
+      isBlockedProject(directory, boundary) && !isProjectDirectoryApproved(directory, boundary),
     boundary,
   };
 }
@@ -282,19 +295,32 @@ async function assertProjectDirectory(project: string): Promise<string> {
   return project;
 }
 
+/** Run only a user-confirmed directory with launch-local approval; never approve Axon storage. */
+export async function withApprovedFilesystemProject<Result>(
+  paths: AxonPaths,
+  cwd: string,
+  operation: () => Promise<Result>,
+): Promise<Result> {
+  const [directory, boundary] = await Promise.all([canonicalPath(cwd), projectBoundary(paths)]);
+  await assertProjectDirectory(directory);
+  if (isWithin(boundary.axonHome, directory))
+    throw axonSafehouseFailure("Axon runtime directories cannot be used as a project");
+  return approvedProjectDirectory.run({ directory, axonHome: boundary.axonHome }, operation);
+}
+
 /** Validate the launch directory, then return its project and the boundary used to check it. */
 async function validatedProject(paths: AxonPaths, cwd: string) {
   const [directory, boundary] = await Promise.all([canonicalPath(cwd), projectBoundary(paths)]);
   // Checked before the checkout walk, which needs the directory to exist.
-  if (isBlockedProject(directory, boundary))
+  if (isBlockedProject(directory, boundary) && !isProjectDirectoryApproved(directory, boundary))
     throw axonSafehouseFailure(
-      "Choose a project directory, not a home, system root or Axon runtime directory",
+      "Choose a project directory, or launch Axon interactively to confirm a home or filesystem root. Axon runtime directories cannot be used as a project",
     );
   const { project } = await projectForDirectory(directory, boundary);
   return { project: await assertProjectDirectory(project), boundary };
 }
 
-/** A project profile can grant many repositories, but never the whole home or managed storage. */
+/** Broad project roots require launch-local approval; additional grants remain restricted. */
 export async function validateFilesystemProject(paths: AxonPaths, cwd: string): Promise<string> {
   return (await validatedProject(paths, cwd)).project;
 }

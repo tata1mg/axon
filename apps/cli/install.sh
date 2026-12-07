@@ -260,8 +260,8 @@ BIN_DIR=$MANAGED_HOME/bin
 BINARY=$BIN_DIR/$PROGRAM
 PREVIOUS_BINARY=$BIN_DIR/$PROGRAM.prev
 
-# Reuse the CLI only for confirmation when returning to stable. Beta installs
-# download beta directly, even when an older installed CLI still requires an invite.
+# Reuse the CLI updater when returning to stable. Beta installs download beta
+# directly, even when an older installed CLI still requires an invite.
 if [ "$CHANNEL" = stable ] && [ -x "$BINARY" ] && "$BINARY" update --help 2>/dev/null | grep -q -- '--channel'; then
   INSTALLED_VERSION=$("$BINARY" --version 2>/dev/null || true)
   RETURN_TO_STABLE=0
@@ -273,10 +273,23 @@ if [ "$CHANNEL" = stable ] && [ -x "$BINARY" ] && "$BINARY" update --help 2>/dev
     *-*) RETURN_TO_STABLE=1 ;;
   esac
   if [ "$RETURN_TO_STABLE" -eq 1 ]; then
-    # The installer usually receives piped stdin. Give the CLI the terminal for
-    # its downgrade confirmation, rather than consuming the installer stream.
-    if [ -r /dev/tty ] && [ -w /dev/tty ]; then
-      "$BINARY" update --channel stable < /dev/tty || die "could not return to stable; your current installation was preserved"
+    # Confirm in the shell: the installed Bun CLI's raw-mode prompt can stop
+    # receiving keyboard input under curl | sh, even with stdin on /dev/tty.
+    if { true < /dev/tty > /dev/tty; } 2>/dev/null; then
+      while :; do
+        printf '%s' 'Return to stable? This may downgrade Axon. Stable settings are preserved separately from beta; chats are shared. [y/N] ' > /dev/tty
+        IFS= read -r answer < /dev/tty || die "could not read confirmation for returning to stable; your current installation was preserved"
+        case "$answer" in
+          y|Y|[yY][eE][sS]) break ;;
+          ''|n|N|[nN][oO])
+            say "Return to stable cancelled; your current installation was preserved."
+            exit 0
+            ;;
+          *) printf '%s\n' 'Please enter yes or no.' > /dev/tty ;;
+        esac
+      done
+      # Approval was collected above; never let the updater consume installer stdin.
+      "$BINARY" update --channel stable --yes < /dev/null || die "could not return to stable; your current installation was preserved"
     else
       die "returning to stable requires confirmation; run axon update --channel stable, or add --yes to that command"
     fi

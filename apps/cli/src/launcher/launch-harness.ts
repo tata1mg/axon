@@ -5,6 +5,7 @@ import { canonicalPath, isBlockedProjectDirectory } from "../axon-safehouse/file
 import { authorizeAxonSafehouseBootstrap, axonSafehouseFailure } from "../axon-safehouse/policy.ts";
 import { createAxonSafehouseRpcTransport } from "../axon-safehouse/rpc-configuration.ts";
 import { withAxonSafehouseSession } from "../axon-safehouse/session.ts";
+import { withSafehouseStartupDirectory } from "../axon-safehouse/startup-directory.ts";
 import { prepareSafehouseWithPermissionRetry } from "../axon-safehouse/startup-permissions.ts";
 import { measureSafehouseAuthorization } from "../axon-safehouse/telemetry.ts";
 import { piRestartArguments } from "../harnesses/pi/restart.ts";
@@ -41,7 +42,7 @@ export async function launchRegisteredHarness(
     readonly authenticationDeferred?: boolean;
     readonly safehouseDisabled?: boolean;
   } = {},
-): Promise<never> {
+): Promise<void> {
   const cwd = process.cwd();
   const inheritedEnvironment = process.env;
   const paths = resolveAxonPaths(inheritedEnvironment);
@@ -65,24 +66,30 @@ export async function launchRegisteredHarness(
     !piOptionTokens(userArguments).some((argument) =>
       ["--session", "--continue", "-c", "--resume", "-r", "--extension", "-e"].includes(argument),
     );
-  return withAxonSafehouseSession(
-    {
-      cwd,
-      environment: inheritedEnvironment,
-      paths,
-      ...(optOutRequested ? { safehouseOptOutRequested: true } : {}),
-      ...(catalogOnly ? { catalogOnly: true } : {}),
-    },
-    (context) =>
-      launchAxonSafehouseHarness(
-        registration,
-        catalogOnly ? [...userArguments, "--no-session"] : userArguments,
-        Date.now(),
-        context,
-        options,
-      ),
-    authorization,
-  );
+  const launch = (directory: string): Promise<never> =>
+    withAxonSafehouseSession(
+      {
+        cwd: directory,
+        environment: inheritedEnvironment,
+        paths,
+        ...(optOutRequested ? { safehouseOptOutRequested: true } : {}),
+        ...(catalogOnly ? { catalogOnly: true } : {}),
+      },
+      (context) =>
+        launchAxonSafehouseHarness(
+          registration,
+          catalogOnly ? [...userArguments, "--no-session"] : userArguments,
+          Date.now(),
+          context,
+          options,
+        ),
+      authorization,
+    );
+  if (classifyPiInvocation(userArguments) === "interactive") {
+    await withSafehouseStartupDirectory(paths, cwd, launch);
+    return;
+  }
+  await launch(cwd);
 }
 
 async function launchAxonSafehouseHarness(
