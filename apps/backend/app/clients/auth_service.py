@@ -74,13 +74,7 @@ class AuthServiceError(Exception):
         self.latency_ms = latency_ms
         # This comes only from our private auth service, never a model provider.
         # Keep the same bounded, header-safe format used for successful rotations.
-        self.session_refresh_token = (
-            session_refresh_token
-            if session_refresh_token
-            and len(session_refresh_token) < 1024 * 1024
-            and all(33 <= ord(character) <= 126 for character in session_refresh_token)
-            else None
-        )
+        self.session_refresh_token = _sanitize_session_refresh_token(session_refresh_token)
 
 
 class AuthData(BaseModel):
@@ -143,8 +137,8 @@ class AuthServiceClient:
 
     async def _send(
         self, method: str, url: str, operation: str, *, headers: dict[str, str], params: dict[str, str] | None = None
-    ) -> tuple[httpx.Response, float]:
-        """Call axon-auth, mapping failures to a status and a sanitized reason with latency."""
+    ) -> tuple[httpx.Response, float, str | None]:
+        """Call axon-auth, preserving a header-safe rotation alongside the response and latency."""
         request_id = REQUEST_ID.get()
         if request_id is not None:
             # Already validated/normalized by the observability middleware.
@@ -176,6 +170,8 @@ class AuthServiceClient:
                 latency_ms=_elapsed(started),
             ) from exc
         latency_ms = _elapsed(started)
+        # Capture the rotation before status checks or body parsing can reject the response.
+        session_refresh_token = _sanitize_session_refresh_token(response.headers.get("x-session-refresh-token"))
         if not response.is_success:
             rejected = response.status_code in {401, 403}
             raise AuthServiceError(
@@ -183,20 +179,22 @@ class AuthServiceClient:
                 status_code=response.status_code if rejected else 503,
                 reason=_response_reason(response) or ("unknown" if rejected else "auth_service_error"),
                 latency_ms=latency_ms,
-                session_refresh_token=response.headers.get("x-session-refresh-token"),
+                session_refresh_token=session_refresh_token,
             )
-        return response, latency_ms
+        return response, latency_ms, session_refresh_token
 
     async def get_session(self, session_id: str) -> dict[str, object]:
-        response, latency_ms = await self._send(
+        response, latency_ms, session_refresh_token = await self._send(
             "GET", "get-session", "session lookup", headers={"X-Unique-Session-Id": session_id}
         )
         try:
             payload = response.json()
         except ValueError as exc:
-            raise _invalid_response("session lookup", latency_ms) from exc
+            raise _invalid_response(
+                "session lookup", latency_ms, session_refresh_token=session_refresh_token
+            ) from exc
         if not isinstance(payload, dict):
-            raise _invalid_response("session lookup", latency_ms)
+            raise _invalid_response("session lookup", latency_ms, session_refresh_token=session_refresh_token)
         return payload
 
     async def get_auth_data(
@@ -205,7 +203,7 @@ class AuthServiceClient:
         grace_params: dict[str, str],
     ) -> AuthDataResponse:
         """Validate a session and return auth data and response headers from axon-auth."""
-        response, latency_ms = await self._send(
+        response, latency_ms, session_refresh_token = await self._send(
             "GET",
             "v2/get-auth-data",
             "identity lookup",
@@ -216,11 +214,13 @@ class AuthServiceClient:
         try:
             return AuthDataResponse.model_validate(response.json())
         except (ValueError, ValidationError) as exc:
-            raise _invalid_response("identity lookup", latency_ms) from exc
+            raise _invalid_response(
+                "identity lookup", latency_ms, session_refresh_token=session_refresh_token
+            ) from exc
 
     async def verify_identity(self, authorization: str) -> dict[str, object]:
         """Obtain verified telemetry identity, preserving any refreshed session."""
-        response, latency_ms = await self._send(
+        response, latency_ms, session_refresh_token = await self._send(
             "POST",
             "verify-auth-token",
             "identity verification",
@@ -230,16 +230,19 @@ class AuthServiceClient:
         try:
             payload = response.json()
         except ValueError as exc:
-            raise _invalid_response("identity verification", latency_ms) from exc
+            raise _invalid_response(
+                "identity verification", latency_ms, session_refresh_token=session_refresh_token
+            ) from exc
 
         if not isinstance(payload, dict) or payload.get("status") not in ("VERIFIED", "EXPIRED", "NOT_VERIFIED"):
-            raise _invalid_response("identity verification", latency_ms)
+            raise _invalid_response("identity verification", latency_ms, session_refresh_token=session_refresh_token)
         if payload["status"] == "NOT_VERIFIED":
             raise AuthServiceError(
                 "Authentication failed",
                 status_code=401,
                 reason=_response_reason(response) or "unknown",
                 latency_ms=latency_ms,
+                session_refresh_token=session_refresh_token,
             )
         return payload
 
@@ -247,7 +250,7 @@ class AuthServiceClient:
         self, authorization: str, *, refresh_expired: bool = False
     ) -> AuthSessionVerificationResult:
         """Verify a session, optionally refreshing expired access tokens for startup."""
-        response, latency_ms = await self._send(
+        response, latency_ms, session_refresh_token = await self._send(
             "POST",
             "v2/verify-auth-token",
             "session verification",
@@ -261,7 +264,9 @@ class AuthServiceClient:
                 payload = {key: value for key, value in payload.items() if key != "reason"}
             result = AuthSessionVerificationResult.model_validate(payload)
         except (ValueError, ValidationError) as exc:
-            raise _invalid_response("session verification", latency_ms) from exc
+            raise _invalid_response(
+                "session verification", latency_ms, session_refresh_token=session_refresh_token
+            ) from exc
         result.reason = None if result.status == "VERIFIED" else _response_reason(response) or "unknown"
         result._latency_ms = latency_ms
         return result
@@ -282,11 +287,26 @@ def _elapsed(started: float) -> float:
     return round((time.monotonic() - started) * 1000, 1)
 
 
-def _invalid_response(operation: str, latency_ms: float) -> AuthServiceError:
+def _sanitize_session_refresh_token(value: str | None) -> str | None:
+    """Accept only bounded, printable ASCII credentials safe for forwarding in headers."""
+    if (
+        isinstance(value, str)
+        and value
+        and len(value) < 1024 * 1024
+        and all(33 <= ord(character) <= 126 for character in value)
+    ):
+        return value
+    return None
+
+
+def _invalid_response(
+    operation: str, latency_ms: float, *, session_refresh_token: str | None = None
+) -> AuthServiceError:
     return AuthServiceError(
         f"Auth service {operation} returned an invalid response",
         reason="auth_service_invalid_response",
         latency_ms=latency_ms,
+        session_refresh_token=session_refresh_token,
     )
 
 

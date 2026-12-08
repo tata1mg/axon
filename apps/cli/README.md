@@ -371,7 +371,17 @@ PI_CODING_AGENT_DIR=${AXON_HOME}/pi
 PI_CODING_AGENT_SESSION_DIR=${AXON_HOME}/pi/sessions
 ```
 
-With the default Axon home, these resolve to `~/.axon/pi` and `~/.axon/pi/sessions`. Pi settings, auth, installed npm/git packages, temporary package caches, and sessions used through Axon therefore remain separate from the user's normal `~/.pi/agent` directory. The values override inherited `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR` settings, including for forwarded Pi package commands.
+With the default Axon home, stable releases use `~/.axon/pi` and `~/.axon/pi/sessions`. Beta releases use `~/.axon/channels/beta/pi` for Pi configuration and packages, and share the same session directory with stable. Run `axon paths` to see the resolved locations. Pi settings, auth, installed npm/git packages, temporary package caches, and sessions used through Axon therefore remain separate from the user's normal `~/.pi/agent` directory. The values override inherited `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR` settings, including for forwarded Pi package commands.
+
+**Under Safehouse**, Axon grants access to the resolved managed home, including channel-specific Pi
+settings, MCP state, installed packages, bundled runtime resources, and the shared session directory.
+Custom `AXON_HOME` values must name a dedicated directory, not the OS home or one of its ancestors.
+Existing grants for shared skills (`~/.agents/skills`), Git/SSH, and MCP state (`~/.config/mcp`)
+remain in place. When a Pi session starts in a project under home, Pi can also read its supported
+home-level `AGENTS.md` and `CLAUDE.md` context files without getting recursive access to home.
+Global Pi commands such as `axon pi mcp list` and `axon pi config` can run from home with a private working
+directory; project sessions and local administration still require a project directory. The shared
+DeputyDev login (`~/.deputydev`) stays outside the sandbox, and explicit filesystem denials still apply.
 
 Pi launches set `PI_SKIP_VERSION_CHECK=1` to disable Pi's startup version request. They also remove every provider API-key variable documented by Pi (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `XAI_API_KEY`, and the rest of the list exported as `PI_STRIPPED_PROVIDER_VARIABLES` in [`src/harnesses/pi/environment.ts`](src/harnesses/pi/environment.ts)) so ambient personal credentials never select a provider implicitly. `LITELLM_*` variables, `GOOGLE_APPLICATION_CREDENTIALS`, cloud SDK configuration, and proxy variables are kept because the pinned `pi-provider-litellm` package is the organization provider path. This provider-key policy applies to every `axon pi` launch without mutating `process.env`. The managed Axon extension also replaces the direct `amazon-bedrock` catalog with an empty model list, so AWS profiles (including SSO/role profiles), IAM/session credentials, container/web-identity credentials, and tokens saved by `/login amazon-bedrock` cannot expose direct Bedrock models. AWS environment variables and shared files remain available to tools; saved provider credentials are not deleted. Bedrock-backed models served through LiteLLM are unaffected.
 
