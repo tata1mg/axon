@@ -1,0 +1,35 @@
+apps/cli/tests/client-config.test.ts
+  s_e313ce00cd88b3::t_4559b045aa3f91 52-62
+apps/backend/app/clients/auth_service.py
+  s_e313ce00cd88b3::t_4e8631de74caa0 36-37
+apps/backend/app/services/admin/guards.py
+  s_e313ce00cd88b3::t_e9c0ce6438b85b 216-227,246-249,261
+apps/backend/tests/test_admin_dashboard.py
+  s_e313ce00cd88b3::t_0e29c82ddabf39 156,166,425-440
+apps/backend/tests/test_auth_failure_reasons.py
+  s_e313ce00cd88b3::t_c7a81afdf17741 70
+apps/cli/README.md
+  s_e313ce00cd88b3::t_49bcdb6167deb7 374
+apps/cli/src/cli/client-config.ts
+  s_e313ce00cd88b3::t_a8ed22d57c9abc 6,294-295
+apps/cli/src/hub/catalog-client.ts
+  s_e313ce00cd88b3::t_3a13d85d52761a 11-15,100
+apps/cli/src/telemetry/client.ts
+  s_e313ce00cd88b3::t_1c63da5c18f65f 53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "97f2cad0102d7888e006c1a958bd17e90abaed29",
+  "prompts": {},
+  "sessions": {
+    "s_e313ce00cd88b3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a930ad5f-0de2-4445-9b54-f13ac3ad5791",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
