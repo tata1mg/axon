@@ -8,7 +8,11 @@
 
 import { BUILD_INFO } from "../build-info.ts";
 import { logDroppedRotation } from "../cli/auth/auth-log.ts";
-import { loadEncryptedSession, refreshEncryptedSession } from "../cli/auth/session.ts";
+import {
+  isEncryptedSession,
+  loadEncryptedSession,
+  refreshEncryptedSession,
+} from "../cli/auth/session.ts";
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../product/endpoints.ts";
 import type { AxonPaths } from "../product/paths.ts";
 import { type CatalogItem, catalogEnvelopeSchema, parseCatalogItems } from "./catalog-schema.ts";
@@ -93,7 +97,7 @@ export async function fetchPublishedCatalog(
     // Authentication can rotate before the catalog handler fails. Save it before
     // inspecting the status, using the same compare-and-swap as successful responses.
     const refreshed = response.headers.get("x-session-refresh-token");
-    if (refreshed && refreshed.length <= 8192 && /^[\x21-\x7e]+$/.test(refreshed)) {
+    if (isEncryptedSession(refreshed)) {
       // A failed save is recorded without exposing credentials or overwriting another login.
       await refreshEncryptedSession(paths, session, refreshed, { source: "catalog" }).catch(
         async () => {

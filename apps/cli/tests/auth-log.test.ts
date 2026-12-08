@@ -249,7 +249,6 @@ test("rotations on non-2xx responses are preserved without logging credentials",
     await fetchClientConfig("used-session", {
       serviceOrigin: "http://127.0.0.1:1",
       fetcher: rotatingFailure,
-      authLog: { paths, source: "pi_startup" },
     }),
   ).toEqual({ sessionRefreshToken: "lost-rotation" });
   const catalog = await fetchPublishedCatalog(paths, {
@@ -263,7 +262,6 @@ test("rotations on non-2xx responses are preserved without logging credentials",
   await fetchClientConfig("used-session", {
     serviceOrigin: "http://127.0.0.1:1",
     fetcher: async () => new Response(null, { status: 500 }),
-    authLog: { paths, source: "pi_startup" },
   });
 
   expect(await loadEncryptedSession(paths)).toBe("lost-rotation");
