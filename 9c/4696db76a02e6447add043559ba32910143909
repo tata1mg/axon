@@ -1,0 +1,19 @@
+apps/cli/tests/client-config.test.ts
+  s_e313ce00cd88b3::t_8815816ea2fafd 56-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9c4696db76a02e6447add043559ba32910143909",
+  "prompts": {},
+  "sessions": {
+    "s_e313ce00cd88b3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a930ad5f-0de2-4445-9b54-f13ac3ad5791",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
