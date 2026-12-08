@@ -153,6 +153,7 @@ class FakeAuth:
         self.identities = {CREDENTIAL: {"user_id": 7, "user_email": ADMIN_EMAIL, "user_name": "Root"}}
         self.rotations: dict[str, str] = {}
         self.failure: int | None = None
+        self.failure_rotation: str | None = None
         self.seen: list[tuple[str, dict]] = []
 
     async def get_session(self, session_id: str) -> dict:
@@ -162,7 +163,7 @@ class FakeAuth:
     async def get_auth_data(self, authorization: str, grace_params: dict) -> AuthDataResponse:
         self.seen.append((authorization, grace_params))
         if self.failure is not None:
-            raise AuthServiceError("synthetic", status_code=self.failure)
+            raise AuthServiceError("synthetic", status_code=self.failure, session_refresh_token=self.failure_rotation)
         credential = authorization.removeprefix("Bearer ")
         if credential not in self.identities:
             raise AuthServiceError("synthetic", status_code=401)
@@ -419,6 +420,22 @@ def test_rotation_reaches_the_browser_even_when_the_role_is_insufficient(harness
     response = signed_in(harness).get("/api/v1/admin/members")
     assert response.status_code == 403
     assert decode_credential(set_cookies(response)[SESSION_COOKIE].value) == "next"
+
+
+def test_rotation_reaches_the_browser_when_auth_is_temporarily_unavailable(harness: SimpleNamespace) -> None:
+    # axon-auth rotated, then its membership lookup failed: the retry must use the new credential.
+    harness.auth.failure, harness.auth.failure_rotation = 503, "next"
+    response = signed_in(harness).get("/api/v1/admin/session")
+    assert response.status_code == 503
+    assert decode_credential(set_cookies(response)[SESSION_COOKIE].value) == "next"
+    assert "next" not in response.text
+
+
+def test_rejection_after_rotation_still_signs_out(harness: SimpleNamespace) -> None:
+    harness.auth.failure, harness.auth.failure_rotation = 401, "next"
+    response = signed_in(harness).get("/api/v1/admin/session")
+    assert response.status_code == 401
+    assert all(decode_credential(value.value) != "next" for value in set_cookies(response).values())
 
 
 @pytest.mark.parametrize(("failure", "expected"), [(401, 401), (403, 401), (503, 503)])

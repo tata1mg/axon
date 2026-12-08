@@ -51,6 +51,7 @@ function expectedProvider(environment: NodeJS.ProcessEnv) {
       PI_CODING_AGENT_DIR: paths.pi,
       PI_MODEL_RECOMMENDER_RPC: "1",
       PI_CODING_AGENT_SESSION_DIR: paths.piSessions,
+      DO_NOT_TRACK: "1",
     },
   };
 }

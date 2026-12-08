@@ -67,6 +67,7 @@ def auth_error(handler: Handler, call: str = "get_auth_data") -> AuthServiceErro
         (401, {}, {"detail": "private"}, 401, "unknown"),
         (503, {"X-Auth-Reason": "supabase_rate_limited"}, {}, 503, "supabase_rate_limited"),
         (503, {}, {"detail": "x", "reason_code": "supabase_unavailable"}, 503, "supabase_unavailable"),
+        (503, {"X-Auth-Reason": "auth_lookup_unavailable"}, {}, 503, "auth_lookup_unavailable"),
         (500, {}, {"detail": "private"}, 503, "auth_service_error"),
         (302, {"Location": "https://evil.test"}, {}, 503, "auth_service_error"),
     ],

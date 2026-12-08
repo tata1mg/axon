@@ -67,6 +67,11 @@ function axonEnvironment(paths: AxonPaths): JsonObject[] {
     { name: "PI_MODEL_RECOMMENDER_RPC", value: "1", sensitive: false },
     // T3 Code runs short-lived probes with --offline; Axon must verify online.
     { name: "AXON_IGNORE_OFFLINE", value: "1", sensitive: false },
+    // Opt out of T3 Code telemetry in everything the Axon provider starts, such as the
+    // `t3` CLI that agents run. Axon's own telemetry does not read either variable.
+    // T3 Code's desktop app and server read these from the user's login shell instead.
+    { name: "T3CODE_TELEMETRY_ENABLED", value: "false", sensitive: false },
+    { name: "DO_NOT_TRACK", value: "1", sensitive: false },
   ];
 }
 

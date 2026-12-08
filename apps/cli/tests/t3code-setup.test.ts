@@ -52,6 +52,8 @@ function expectedAxon(environment: NodeJS.ProcessEnv) {
       { name: "PI_CODING_AGENT_SESSION_DIR", value: paths.piSessions, sensitive: false },
       { name: "PI_MODEL_RECOMMENDER_RPC", value: "1", sensitive: false },
       { name: "AXON_IGNORE_OFFLINE", value: "1", sensitive: false },
+      { name: "T3CODE_TELEMETRY_ENABLED", value: "false", sensitive: false },
+      { name: "DO_NOT_TRACK", value: "1", sensitive: false },
     ],
     config: { binaryPath: paths.piWrapper },
   };
