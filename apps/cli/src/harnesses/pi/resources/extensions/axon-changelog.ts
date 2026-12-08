@@ -18,6 +18,14 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.3.1",
+    markdown: `## 1.3.1
+
+### Fixed
+- Configuration and Axon Hub failures no longer discard refreshed login credentials.
+- Authentication errors preserve refreshed credentials even when the auth service rejects a session or returns an invalid response, reducing unexpected sign-outs.`,
+  },
+  {
     version: "1.3.0",
     markdown: `## 1.3.0
 

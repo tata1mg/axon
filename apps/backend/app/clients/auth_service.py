@@ -190,9 +190,7 @@ class AuthServiceClient:
         try:
             payload = response.json()
         except ValueError as exc:
-            raise _invalid_response(
-                "session lookup", latency_ms, session_refresh_token=session_refresh_token
-            ) from exc
+            raise _invalid_response("session lookup", latency_ms, session_refresh_token=session_refresh_token) from exc
         if not isinstance(payload, dict):
             raise _invalid_response("session lookup", latency_ms, session_refresh_token=session_refresh_token)
         return payload
@@ -214,9 +212,7 @@ class AuthServiceClient:
         try:
             return AuthDataResponse.model_validate(response.json())
         except (ValueError, ValidationError) as exc:
-            raise _invalid_response(
-                "identity lookup", latency_ms, session_refresh_token=session_refresh_token
-            ) from exc
+            raise _invalid_response("identity lookup", latency_ms, session_refresh_token=session_refresh_token) from exc
 
     async def verify_identity(self, authorization: str) -> dict[str, object]:
         """Obtain verified telemetry identity, preserving any refreshed session."""
