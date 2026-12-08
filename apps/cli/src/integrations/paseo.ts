@@ -80,6 +80,9 @@ function mergePaseoConfig(
       PI_CODING_AGENT_DIR: paths.pi,
       PI_MODEL_RECOMMENDER_RPC: "1",
       PI_CODING_AGENT_SESSION_DIR: paths.piSessions,
+      // Paseo sends no telemetry; this opts out tools the agent runs that honor DO_NOT_TRACK.
+      // Axon's own telemetry does not read it.
+      DO_NOT_TRACK: "1",
     },
   };
   const features = section(config, "features", "features");
