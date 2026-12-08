@@ -1,0 +1,35 @@
+apps/cli/package.json
+  h_dc688f708c4675 3
+apps/backend/app/clients/auth_service.py
+  s_05f88494089754::t_14452c38f9890f 290-304,309
+  s_05f88494089754::t_a9ab14453b430a 77,140-141,173-174,182,184,187,193-195,197,206,217-219,223,233-235,238,245,253,267-269
+apps/backend/pyproject.toml
+  h_dc688f708c4675 3
+apps/backend/uv.lock
+  h_dc688f708c4675 2,73
+apps/cli/README.md
+  h_dc688f708c4675 374-384
+bun.lock
+  h_dc688f708c4675 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d89bcdaa4e472a9e7ea5f8947c3cd743a2ffd79a",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  },
+  "sessions": {
+    "s_05f88494089754": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "513549",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
