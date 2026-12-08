@@ -53,7 +53,9 @@ describe("protected client config", () => {
     const rotated = (value: string) =>
       fetchClientConfig("saved-token", {
         serviceOrigin: "https://axon.example.test",
-        fetcher: fetcher(new Response(null, { status: 503, headers: { "x-session-refresh-token": value } })),
+        fetcher: fetcher(
+          new Response(null, { status: 503, headers: { "x-session-refresh-token": value } }),
+        ),
       });
     const large = "a".repeat(10_000);
     expect(await rotated(large)).toEqual({ sessionRefreshToken: large });
