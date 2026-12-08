@@ -33,6 +33,8 @@ AUTH_SERVICE_REASONS = frozenset(
         "subscription_expired",
         "supabase_rate_limited",
         "supabase_unavailable",
+        # The session was refreshed, then axon-auth's membership lookup failed (503, carries the rotation).
+        "auth_lookup_unavailable",
     }
 )
 # Failures detected by this backend rather than reported by axon-auth.

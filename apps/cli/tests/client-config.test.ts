@@ -49,6 +49,17 @@ describe("protected client config", () => {
     });
   });
 
+  test("accepts rotations the backend accepts, including ones over 8 KiB, and rejects unsafe ones", async () => {
+    const rotated = (value: string) =>
+      fetchClientConfig("saved-token", {
+        serviceOrigin: "https://axon.example.test",
+        fetcher: fetcher(new Response(null, { status: 503, headers: { "x-session-refresh-token": value } })),
+      });
+    const large = "a".repeat(10_000);
+    expect(await rotated(large)).toEqual({ sessionRefreshToken: large });
+    expect(await rotated("has space")).toEqual({});
+  });
+
   test("allows an absent telemetry policy and strips unknown fields", () => {
     expect(
       parseClientConfig({ schemaVersion: 1, endpoint: "https://evil.test", user: {} }),
