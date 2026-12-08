@@ -13,6 +13,7 @@ import {
 import { rejectedSessionMessage } from "../src/cli/auth/ensure-session.ts";
 import {
   clearEncryptedSession,
+  loadEncryptedSession,
   refreshEncryptedSession,
   saveEncryptedSession,
 } from "../src/cli/auth/session.ts";
@@ -239,7 +240,7 @@ test("verification records the server's reason and request ID and exposes them",
   expect(JSON.stringify(verifications)).not.toContain("verified-session");
 });
 
-test("rotations discarded with non-2xx responses are recorded as dropped", async () => {
+test("rotations on non-2xx responses are preserved without logging credentials", async () => {
   const paths = await fixture();
   await saveEncryptedSession(paths, "used-session");
   const rotatingFailure = async () =>
@@ -248,32 +249,31 @@ test("rotations discarded with non-2xx responses are recorded as dropped", async
     await fetchClientConfig("used-session", {
       serviceOrigin: "http://127.0.0.1:1",
       fetcher: rotatingFailure,
-      authLog: { paths, source: "pi_startup" },
     }),
-  ).toEqual({});
+  ).toEqual({ sessionRefreshToken: "lost-rotation" });
   const catalog = await fetchPublishedCatalog(paths, {
     kinds: { mcp: 1 },
     serviceOrigin: "http://127.0.0.1:1",
     fetcher: rotatingFailure,
   });
   expect(catalog.status).toBe("unavailable");
-  // Without a rotation header nothing was dropped.
+  expect(await loadEncryptedSession(paths)).toBe("lost-rotation");
+  // Without a rotation header the failed response cannot change the session.
   await fetchClientConfig("used-session", {
     serviceOrigin: "http://127.0.0.1:1",
     fetcher: async () => new Response(null, { status: 500 }),
-    authLog: { paths, source: "pi_startup" },
   });
 
-  const dropped = (await records(paths)).filter((record) => record["event"] === "rotation_dropped");
-  expect(dropped).toMatchObject([
-    {
-      source: "pi_startup",
-      outcome: "http_error",
-      httpStatus: 503,
-      fingerprint: fingerprint("used-session"),
-    },
-    { source: "catalog", outcome: "http_error", httpStatus: 503 },
-  ]);
-  expect(dropped).toHaveLength(2);
-  expect(JSON.stringify(dropped)).not.toContain("lost-rotation");
+  expect(await loadEncryptedSession(paths)).toBe("lost-rotation");
+  const events = await records(paths);
+  expect(events.filter((record) => record["event"] === "rotation_dropped")).toHaveLength(0);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      event: "rotation_saved",
+      source: "catalog",
+      fingerprint: fingerprint("lost-rotation"),
+      previousFingerprint: fingerprint("used-session"),
+    }),
+  );
+  expect(JSON.stringify(events)).not.toContain("lost-rotation");
 });

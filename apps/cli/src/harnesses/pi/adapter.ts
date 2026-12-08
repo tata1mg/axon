@@ -116,7 +116,6 @@ export function createPiAdapter(): HarnessAdapter {
         // All startup preferences share this one bounded fetch, regardless of local switches.
         if (encryptedSession && !setup.offline) {
           const result = await fetchClientConfig(encryptedSession, {
-            authLog: { paths: context.paths, source: "pi_startup" },
             // Startup precedes the TUI, so this is the one place stderr diagnostics are safe.
             onInvalidSection: (section) =>
               console.error(

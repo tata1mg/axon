@@ -42,7 +42,12 @@ def record_auth_failure(reason: str, status_code: int, latency_ms: float | None 
 def auth_failure_headers(exc: AuthServiceError) -> dict[str, str]:
     """Record an auth failure and return the headers for its error response."""
     record_auth_failure(exc.reason, exc.status_code, exc.latency_ms)
-    return {"Cache-Control": "no-store", AUTH_REASON_HEADER: exc.reason, AUTH_ERROR_SOURCE_HEADER: "auth"}
+    headers = {"Cache-Control": "no-store", AUTH_REASON_HEADER: exc.reason, AUTH_ERROR_SOURCE_HEADER: "auth"}
+    if exc.session_refresh_token:
+        # Entitlement can fail after authentication rotated. Keep the rejection,
+        # but let the caller safely persist the credential it now needs.
+        headers["x-session-refresh-token"] = exc.session_refresh_token
+    return headers
 
 
 async def authenticate_request(request: Request, *, parse_body: bool = False) -> AuthData:
