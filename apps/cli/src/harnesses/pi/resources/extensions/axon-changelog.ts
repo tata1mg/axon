@@ -18,6 +18,13 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.4.0-beta.2",
+    markdown: `## 1.4.0-beta.2
+
+### Fixed
+- Axon saves refreshed login credentials even if verification fails, so the next attempt can use the new credential.`,
+  },
+  {
     version: "1.4.0-beta.1",
     markdown: `## 1.4.0-beta.1
 

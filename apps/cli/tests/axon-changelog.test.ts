@@ -251,16 +251,15 @@ describe("Axon startup release tracking", () => {
   });
 
   test("a beta upgrade shows only unseen Axon entries once, including after a reload", async () => {
-    const current = "1.4.0-beta.1";
+    const current = "1.4.0-beta.2";
     process.env["PI_AXON_CLI_VERSION"] = current;
-    await writeState("1.2.0-beta.1");
+    await writeState("1.4.0-beta.1");
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    const notes = [current, "1.3.1", "1.3.0", "1.2.0"].map(
-      (release) => required(AXON_RELEASES.find(({ version }) => version === release)).markdown,
+    expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(
+      required(AXON_RELEASES.find(({ version }) => version === current)).markdown,
     );
-    expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(notes.join("\n\n"));
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
     expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe(current);
@@ -341,6 +340,7 @@ test("latest applicable changelog entry matches the CLI release version", async 
 
 test("skipped releases include all unseen entries, newest first", () => {
   const versions = [
+    "1.4.0-beta.2",
     "1.4.0-beta.1",
     "1.3.1",
     "1.3.0",

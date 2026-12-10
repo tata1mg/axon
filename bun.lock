@@ -10,7 +10,7 @@
     },
     "apps/cli": {
       "name": "axon-cli",
-      "version": "1.4.0-beta.1",
+      "version": "1.4.0-beta.2",
       "bin": {
         "axon": "src/index.ts",
       },
