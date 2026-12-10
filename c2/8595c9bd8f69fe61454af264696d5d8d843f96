@@ -1,0 +1,53 @@
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  h_dc688f708c4675 29-37
+  h_dc688f708c4675 27-28
+apps/cli/tests/axon-changelog.test.ts
+  h_dc688f708c4675 41,232
+apps/cli/src/cli/client-config.ts
+  h_dc688f708c4675 14,279,322-327,336
+apps/backend/app/authentication.py
+  h_dc688f708c4675 45-50
+apps/backend/app/clients/auth_service.py
+  h_dc688f708c4675 36-37,64-70,77-79,142-143,175-176,184,186,189,195,197,206,217,221,231-233,236,243,251,265-267,288-302,307
+apps/backend/app/services/admin/guards.py
+  h_dc688f708c4675 216-227,246-249,261
+apps/backend/pyproject.toml
+  h_dc688f708c4675 3
+apps/backend/tests/test_admin_dashboard.py
+  h_dc688f708c4675 156,166,425-440
+apps/backend/tests/test_auth_failure_reasons.py
+  h_dc688f708c4675 70
+apps/backend/uv.lock
+  h_dc688f708c4675 2,73
+apps/cli/README.md
+  h_dc688f708c4675 139-140,195-200
+apps/cli/src/cli/commands/setup-t3code.ts
+  h_dc688f708c4675 5-14,39,52
+apps/cli/src/hub/catalog-client.ts
+  h_dc688f708c4675 11-15,97-98,100-101,109-111
+apps/cli/src/integrations/paseo.ts
+  h_dc688f708c4675 83-85
+apps/cli/src/integrations/t3code.ts
+  h_dc688f708c4675 70-74
+apps/cli/src/telemetry/client.ts
+  h_dc688f708c4675 62
+apps/cli/tests/auth-log.test.ts
+  h_dc688f708c4675 16,243,253,260-261,267-278
+apps/cli/tests/client-config.test.ts
+  h_dc688f708c4675 52-64
+apps/cli/tests/paseo-setup.test.ts
+  h_dc688f708c4675 54
+apps/cli/tests/t3code-setup.test.ts
+  h_dc688f708c4675 55-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c28595c9bd8f69fe61454af264696d5d8d843f96",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
