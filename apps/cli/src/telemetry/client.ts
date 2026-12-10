@@ -59,10 +59,7 @@ export async function initializeProductTelemetry(
         if (!decision.offline) {
           let session = await loadEncryptedSession(paths);
           if (session) {
-            const result = await fetchClientConfig(session, {
-              ...options,
-              authLog: { paths, source: "telemetry_init" },
-            });
+            const result = await fetchClientConfig(session, options);
             const usedSession = session;
             if (
               result.sessionRefreshToken &&

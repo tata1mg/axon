@@ -10,9 +10,8 @@ import {
   SERVICE_ENDPOINTS,
   type ServiceEndpointPath,
 } from "../product/endpoints.ts";
-import type { AxonPaths } from "../product/paths.ts";
 import { emitProductEvent } from "../telemetry/product-events.ts";
-import { type AuthEventSource, logDroppedRotation } from "./auth/auth-log.ts";
+import { isEncryptedSession } from "./auth/session.ts";
 
 export const CLIENT_CONFIG_TIMEOUT_MS = 700;
 const MAX_CONFIG_BYTES = 16 * 1024;
@@ -275,11 +274,9 @@ export interface ClientConfigFetchOptions {
   readonly fetcher?: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
   readonly timeoutMs?: number;
   readonly onInvalidSection?: InvalidSectionHandler;
-  /** Records rotations this fetch discards in the local auth log. */
-  readonly authLog?: { readonly paths: AxonPaths; readonly source: AuthEventSource };
 }
 
-/** No cache, redirects, or body/header logging. Only successful responses may rotate auth. */
+/** No cache, redirects, or body/header logging. Preserve rotations even when config fails. */
 export function fetchClientConfig(
   encryptedSession: string,
   options: ClientConfigFetchOptions = {},
@@ -322,6 +319,12 @@ async function fetchConfigResponse(
         signal,
       },
     );
+    // The backend may refresh authentication before a route or downstream service fails.
+    // Preserve that credential independently of the HTTP status and config body.
+    const refreshed = response.headers.get("x-session-refresh-token");
+    // Same bounds as the saved session, so a credential the backend accepts is never dropped here.
+    const sessionRefreshToken = isEncryptedSession(refreshed) ? refreshed : undefined;
+    const rotation = sessionRefreshToken ? { sessionRefreshToken } : {};
     if (!response.ok) {
       emitProductEvent({
         category: "config",
@@ -330,29 +333,8 @@ async function fetchConfigResponse(
         reason: response.status >= 500 ? "http_5xx" : "http_4xx",
         durationMs: Date.now() - startedAt,
       });
-      // An unauthenticated (bootstrap) fetch has no session whose rotation could be lost.
-      if (
-        options.authLog &&
-        encryptedSession !== undefined &&
-        response.headers.has("x-session-refresh-token")
-      ) {
-        // Only successful responses may rotate auth; record that this one was discarded.
-        await logDroppedRotation(options.authLog.paths, options.authLog.source, encryptedSession, {
-          outcome: "http_error",
-          httpStatus: response.status,
-        });
-      }
-      return {};
+      return rotation;
     }
-    const refreshed = response.headers.get("x-session-refresh-token");
-    const sessionRefreshToken =
-      encryptedSession !== undefined &&
-      refreshed &&
-      refreshed.length <= 8192 &&
-      /^[\x21-\x7e]+$/.test(refreshed)
-        ? refreshed
-        : undefined;
-    const rotation = sessionRefreshToken ? { sessionRefreshToken } : {};
     // Settings are optional, but an auth-service-issued rotation must not be
     // lost merely because a successful response has invalid/late config JSON.
     try {

@@ -431,7 +431,6 @@ async function refreshPiDefaults(
   let failureLogged = false;
   diagnostic.attempt(1);
   const result = await fetchClientConfig(expectedSession, {
-    authLog: { paths, source: "client_config" },
     onInvalidSection: (section) => {
       if (section === "pi" || section === "litellmFeatures") piInvalid = true;
       if (section === "tuiDefaultModel") tuiDefaultModelInvalid = true;

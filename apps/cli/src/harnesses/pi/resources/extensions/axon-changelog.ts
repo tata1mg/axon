@@ -26,6 +26,17 @@ export const AXON_RELEASES = [
 - Leave beta with \`axon update --channel stable\`. Stable keeps its own settings; chats are shared.`,
   },
   {
+    version: "1.3.1",
+    markdown: `## 1.3.1
+
+### Fixed
+- Configuration and Axon Hub failures no longer discard refreshed login credentials.
+- Authentication errors preserve refreshed credentials even when the auth service rejects a session or returns an invalid response, reducing unexpected sign-outs.
+
+### Changed
+- \`axon setup t3code\` turns off T3 Code telemetry for Axon sessions (\`T3CODE_TELEMETRY_ENABLED=false\`, \`DO_NOT_TRACK=1\`) and explains how to turn it off in the T3 Code app. \`axon setup paseo\` sets \`DO_NOT_TRACK=1\` for Axon sessions. Rerun setup to apply.`,
+  },
+  {
     version: "1.3.0",
     markdown: `## 1.3.0
 

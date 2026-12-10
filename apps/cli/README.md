@@ -136,7 +136,8 @@ axon setup paseo --yes                              # accept integration updates
 This local-only command does not require sign-in or install Paseo. It edits
 `~/.paseo/config.json` by default, adding `agents.providers.axon` as a provider extending `pi`.
 The provider runs `${AXON_HOME:-$HOME/.axon}/bin/axon pi` and sets `PI_CODING_AGENT_DIR`,
-`PI_CODING_AGENT_SESSION_DIR`, and `PI_MODEL_RECOMMENDER_RPC=1` using your Axon paths.
+`PI_CODING_AGENT_SESSION_DIR`, and `PI_MODEL_RECOMMENDER_RPC=1` using your Axon paths, plus
+`DO_NOT_TRACK=1` so tools the agent runs that honor it skip telemetry (Paseo itself sends none).
 If the config does not exist, setup creates it only when it finds `paseo` on `PATH` or the
 macOS app in `/Applications` or `~/Applications`. An existing config also allows setup
 when Paseo is installed elsewhere.
@@ -191,8 +192,12 @@ This local-only command does not require sign-in or install T3 Code. It edits
 `${T3CODE_HOME:-~/.t3}/userdata/settings.json`, adding `providerInstances.axon`: a `pi` driver
 instance named **Axon** whose binary is the `axon-pi` wrapper (see below), which setup creates
 or repairs. Its environment sets `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`,
-`PI_MODEL_RECOMMENDER_RPC=1`, and `AXON_IGNORE_OFFLINE=1` as plain, non-sensitive values;
-other variables you added are kept. Setup also sets `enabled: false` on the built-in `codex`,
+`PI_MODEL_RECOMMENDER_RPC=1`, `AXON_IGNORE_OFFLINE=1`, `T3CODE_TELEMETRY_ENABLED=false`, and
+`DO_NOT_TRACK=1` as plain, non-sensitive values; other variables you added are kept. The last two
+turn off T3 Code telemetry for everything the Axon provider starts, such as the `t3` CLI. They do
+not reach the T3 Code app itself, which reads them from your login shell: to turn off its
+telemetry, add `export T3CODE_TELEMETRY_ENABLED=false` to your shell profile and restart T3 Code.
+Axon's own telemetry does not read either variable. Setup also sets `enabled: false` on the built-in `codex`,
 `cursor`, `grok`, `opencode`, `antigravity`, `kiro`, `pi`, `muse`, and `fx` instances. Claude
 (`claudeAgent`), instances you created, and all other settings are left unchanged.
 

@@ -213,6 +213,18 @@ def _deny(status_code: int, detail: str, headers: dict[str, str] | None = None) 
     raise admin_error(status_code, detail, headers)
 
 
+def _carry_rotation(
+    request: Request, settings: AdminDashboardSettings, rotated: str, signed_out: dict[str, str]
+) -> None:
+    """Queue the rotated credential's cookie; AdminRoute adds it to whatever response is sent."""
+    carrier = Response()
+    try:
+        set_session_cookie(carrier, settings, rotated)
+    except CredentialTooLargeError:
+        _deny(401, "Sign in to continue", signed_out)
+    setattr(request.state, _ROTATION_STATE, carrier.headers["set-cookie"])
+
+
 def require_admin(minimum: AdminRole) -> Callable[..., Awaitable[AdminPrincipal]]:
     """Dependency factory: ``Depends(require_admin(AdminRole.ADMIN))``."""
 
@@ -231,6 +243,10 @@ def require_admin(minimum: AdminRole) -> Callable[..., Awaitable[AdminPrincipal]
         except AuthServiceError as exc:
             if exc.status_code in {401, 403}:
                 _deny(401, "Sign in to continue", signed_out)
+            # axon-auth can rotate and then fail a later lookup. Keep the new credential so the
+            # retry does not reuse the consumed one and end the browser session.
+            if exc.session_refresh_token and exc.session_refresh_token != credential:
+                _carry_rotation(request, settings, exc.session_refresh_token, signed_out)
             _deny(503, "Sign-in is temporarily unavailable")
 
         role = settings.role_for(identity.email)
@@ -242,12 +258,7 @@ def require_admin(minimum: AdminRole) -> Callable[..., Awaitable[AdminPrincipal]
             # axon-auth may invalidate the old credential once it rotates, so the new
             # one must reach the browser on every outcome: AdminRoute adds it to the
             # response, including the 403 below and any error the endpoint raises.
-            carrier = Response()
-            try:
-                set_session_cookie(carrier, settings, rotated)
-            except CredentialTooLargeError:
-                _deny(401, "Sign in to continue", signed_out)
-            setattr(request.state, _ROTATION_STATE, carrier.headers["set-cookie"])
+            _carry_rotation(request, settings, rotated, signed_out)
 
         if not role.includes(minimum):
             _deny(403, "Your role does not allow this action")
