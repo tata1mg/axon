@@ -22,7 +22,7 @@ export const AXON_RELEASES = [
     markdown: `## 1.4.0-beta.1
 
 ### Changed
-- This beta includes everything in Axon 1.3.0; see its notes below.
+- This beta includes everything in Axon 1.3.1; see its notes below.
 - Leave beta with \`axon update --channel stable\`. Stable keeps its own settings; chats are shared.`,
   },
   {

@@ -238,16 +238,16 @@ describe("Axon startup release tracking", () => {
   });
 
   test("an upgrade shows only unseen Axon entries once, including after a reload", async () => {
-    await writeState("1.2.0");
+    await writeState("1.3.0");
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
     expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(
-      required(AXON_RELEASES.find(({ version }) => version === "1.3.0")).markdown,
+      required(AXON_RELEASES.find(({ version }) => version === "1.3.1")).markdown,
     );
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.3.0");
+    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.3.1");
   });
 
   test("a beta upgrade shows only unseen Axon entries once, including after a reload", async () => {
@@ -257,7 +257,7 @@ describe("Axon startup release tracking", () => {
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    const notes = [current, "1.3.0", "1.2.0"].map(
+    const notes = [current, "1.3.1", "1.3.0", "1.2.0"].map(
       (release) => required(AXON_RELEASES.find(({ version }) => version === release)).markdown,
     );
     expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(notes.join("\n\n"));
@@ -342,6 +342,7 @@ test("latest applicable changelog entry matches the CLI release version", async 
 test("skipped releases include all unseen entries, newest first", () => {
   const versions = [
     "1.4.0-beta.1",
+    "1.3.1",
     "1.3.0",
     "1.2.0",
     "1.2.0-beta.1",
@@ -360,12 +361,9 @@ test("skipped releases include all unseen entries, newest first", () => {
   const notes = versions.map(
     (version) => required(AXON_RELEASES.find((entry) => entry.version === version)).markdown,
   );
-  expect(newReleaseNotes("1.0.0", "1.4.0-beta.1")).toBe(notes.join("\n\n"));
-  expect(newReleaseNotes("1.0.0", "1.3.0")).toBe(notes.slice(1).join("\n\n"));
-  expect(newReleaseNotes("1.0.0", "1.2.0")).toBe(notes.slice(2).join("\n\n"));
-  expect(newReleaseNotes("1.0.0", "1.2.0-beta.1")).toBe(notes.slice(3).join("\n\n"));
-  expect(newReleaseNotes("1.0.0", "1.1.0")).toBe(notes.slice(4).join("\n\n"));
-  expect(newReleaseNotes("1.0.0", "1.1.0-beta.5")).toBe(notes.slice(5).join("\n\n"));
+  for (const [index, version] of versions.entries()) {
+    expect(newReleaseNotes("1.0.0", version)).toBe(notes.slice(index).join("\n\n"));
+  }
   expect(newReleaseNotes("1.0.0", "1.0.2")).not.toContain("## 1.0.0");
   expect(newReleaseNotes("1.0.1", "1.0.2")).not.toContain("## 1.0.1");
 });

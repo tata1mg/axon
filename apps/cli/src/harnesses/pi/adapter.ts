@@ -123,7 +123,6 @@ export function createPiAdapter(): HarnessAdapter {
           const result = authorizedConfig
             ? { config: authorizedConfig, sessionRefreshToken: undefined }
             : await fetchClientConfig(encryptedSession, {
-                authLog: { paths: context.paths, source: "pi_startup" },
                 // Startup precedes the TUI, so stderr diagnostics are safe here.
                 onInvalidSection: (section) =>
                   console.error(
