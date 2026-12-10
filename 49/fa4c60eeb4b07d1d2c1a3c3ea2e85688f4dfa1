@@ -1,0 +1,22 @@
+.github/workflows/ci.yml
+  h_dc688f708c4675 89-90,92-93
+apps/cli/src/cli/auth/verification.ts
+  h_dc688f708c4675 102-108,129,142,192
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  h_dc688f708c4675 25
+apps/cli/tests/auth-log.test.ts
+  h_dc688f708c4675 243-285
+apps/cli/tests/axon-changelog.test.ts
+  h_dc688f708c4675 241,246,250,260,345,364-366
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "49fa4c60eeb4b07d1d2c1a3c3ea2e85688f4dfa1",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
