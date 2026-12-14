@@ -36,6 +36,7 @@ from app.core.cli_config import (
 )
 from app.core.s3 import S3StorageSettings, parse_s3_storage
 from app.core.session_storage import SessionStorageSettings, parse_session_storage
+from app.core.smtp import SMTPSettings, parse_smtp
 from app.core.terminal_permissions import TerminalPermissionsSettings, parse_terminal_permissions
 from app.core.web_search import WebSearchSettings, parse_web_search
 from app.telemetry import BackendTelemetrySettings, parse_backend_telemetry
@@ -91,6 +92,15 @@ class DatabaseSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class LiteLLMOnboardingSettings:
+    """Inline invitation delivery policy; no worker or retry queue."""
+
+    enabled: bool = False
+    public_ui_base_url: str = ""
+    request_timeout_seconds: int = 120
+
+
+@dataclass(frozen=True, slots=True)
 class LiteLLMSettings:
     """Private LiteLLM upstream and reverse-proxy connection-pool settings."""
 
@@ -113,6 +123,7 @@ class LiteLLMSettings:
     identity_sync_cache_max_entries: int = 1000
     team_id: str = ""
     team_role: str = "user"
+    onboarding: LiteLLMOnboardingSettings = field(default_factory=LiteLLMOnboardingSettings)
     decision_timeout_seconds: int = 120
     decision_max_concurrency: int = 10
     read_timeout_seconds: int = 360
@@ -226,6 +237,7 @@ class Settings:
     terminal_permissions: TerminalPermissionsSettings | None = None
     axon_safehouse: AxonSafehouseSettings = field(default_factory=AxonSafehouseSettings)
     admin_dashboard: AdminDashboardSettings = field(default_factory=AdminDashboardSettings)
+    smtp: SMTPSettings = field(default_factory=SMTPSettings)
 
 
 def _cli_pi_settings(raw_config: dict[str, Any]) -> CliPiConfig | None:
@@ -596,6 +608,17 @@ def _session_backups(raw: dict) -> SessionStorageSettings | None:
         raise ConfigurationError("config.SESSION_BACKUPS contains invalid settings") from None
 
 
+def _smtp(raw: dict[str, Any], *, onboarding_enabled: bool) -> SMTPSettings:
+    try:
+        settings = parse_smtp(raw)
+    except (ValueError, TypeError) as exc:
+        # SMTP parser errors name keys only, never credential values.
+        raise ConfigurationError(str(exc)) from None
+    if onboarding_enabled and not settings.enabled:
+        raise ConfigurationError("SMTP_ENABLED must be true when LiteLLM onboarding is enabled")
+    return settings
+
+
 def _web_search(raw: dict[str, Any]) -> WebSearchSettings:
     try:
         return parse_web_search(raw)
@@ -636,6 +659,56 @@ def _admin_dashboard(raw: dict[str, Any], *, auth_service_configured: bool) -> A
         raise ConfigurationError(f"config.{exc}") from None
     except TypeError:
         raise ConfigurationError("config.ADMIN_DASHBOARD contains invalid settings") from None
+
+
+def _litellm_onboarding(source: dict[str, Any]) -> LiteLLMOnboardingSettings:
+    path = "config.LITELLM.ONBOARDING"
+    config = source.get("ONBOARDING", {})
+    if not isinstance(config, dict):
+        raise ConfigurationError(f"{path} must be an object")
+    enabled = _boolean(config, "ENABLED", path, default=False)
+    public_url = _optional_string(config, "PUBLIC_UI_BASE_URL", path).rstrip("/")
+    if public_url:
+        try:
+            parsed = urlsplit(public_url)
+            valid_port = parsed.port is None or 1 <= parsed.port <= 65535
+        except ValueError:
+            raise ConfigurationError(f"{path}.PUBLIC_UI_BASE_URL is invalid") from None
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or not valid_port
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or any(ord(char) <= 32 or ord(char) >= 127 for char in public_url)
+            or "\\" in public_url
+            or "%" in parsed.path
+            or any(part in {".", ".."} for part in parsed.path.split("/"))
+            or (parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"})
+        ):
+            raise ConfigurationError(
+                f"{path}.PUBLIC_UI_BASE_URL must be HTTPS (or loopback HTTP) without credentials, query, or fragment"
+            )
+    if enabled and not public_url:
+        raise ConfigurationError(f"{path}.PUBLIC_UI_BASE_URL is required when enabled")
+    return LiteLLMOnboardingSettings(
+        enabled=enabled,
+        public_ui_base_url=public_url,
+        request_timeout_seconds=_integer(config, "REQUEST_TIMEOUT_SECONDS", path, default=120, maximum=120),
+    )
+
+
+def _validate_litellm_onboarding(litellm: LiteLLMSettings, auth_service: AuthServiceSettings | None) -> None:
+    if not litellm.onboarding.enabled:
+        return
+    if not litellm.api_key or not litellm.identity_sync_enabled or auth_service is None:
+        raise ConfigurationError("LiteLLM onboarding requires API_KEY, identity synchronization, and AUTH_SERVICE")
+    if litellm.team_role != "user":
+        raise ConfigurationError("LiteLLM viewer onboarding requires TEAM_ROLE=user")
+    if litellm.identity_sync_timeout_seconds >= litellm.onboarding.request_timeout_seconds:
+        raise ConfigurationError("LiteLLM onboarding REQUEST_TIMEOUT_SECONDS must exceed IDENTITY_SYNC_TIMEOUT_SECONDS")
 
 
 @cache
@@ -708,6 +781,7 @@ def get_settings() -> Settings:
         team_id=litellm_team_id,
         team_role=litellm_team_role,
         identity_sync_enabled=litellm_identity_sync,
+        onboarding=_litellm_onboarding(litellm_config),
         ui_enabled=_boolean(litellm_config, "UI_ENABLED", "config.LITELLM", default=False),
         ui_body_idle_timeout_seconds=_integer(
             litellm_config, "UI_BODY_IDLE_TIMEOUT_SECONDS", "config.LITELLM", default=30
@@ -772,6 +846,8 @@ def get_settings() -> Settings:
     # Decisions hold buffered connections for minutes; identity sync needs the remainder.
     if litellm.decision_max_concurrency >= litellm.management_max_connections:
         raise ConfigurationError("config.LITELLM.DECISION_MAX_CONCURRENCY must be less than MANAGEMENT_MAX_CONNECTIONS")
+
+    _validate_litellm_onboarding(litellm, auth_service)
 
     database = DatabaseSettings(
         name=_string(database_config, "DB_NAME", f"config.DATABASE.{DATABASE_CONFIG_NAME}"),
@@ -845,6 +921,7 @@ def get_settings() -> Settings:
         admin_dashboard=_admin_dashboard(raw_config, auth_service_configured=auth_service is not None),
         backend_telemetry=backend_telemetry,
         sentry=_sentry_settings(raw_config),
+        smtp=_smtp(raw_config, onboarding_enabled=litellm.onboarding.enabled),
         log_level=log_level,
         log_format=log_format,
     )

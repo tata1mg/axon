@@ -9,6 +9,16 @@
   "LOG_FORMAT": "json",
   "ACCESS_LOG": true,
   "FRONTEND_DIR": "static",
+  "SMTP": {
+    "ENABLED": false,
+    "HOST": "smtp.gmail.com",
+    "PORT": 587,
+    "USER": "",
+    "APP_PASSWORD": "",
+    "FROM_EMAIL": "",
+    "FROM_NAME": "Axon Team",
+    "TIMEOUT_SECONDS": 15
+  },
   "CLI_INSTALL": {
     "RELEASES_URL": "https://YOUR_ORIGIN/api/v1/cli/releases"
   },
@@ -172,6 +182,11 @@
     "API_KEY": "",
     "DECISION_TIMEOUT_SECONDS": 120,
     "IDENTITY_SYNC_ENABLED": true,
+    "ONBOARDING": {
+      "ENABLED": false,
+      "PUBLIC_UI_BASE_URL": "",
+      "REQUEST_TIMEOUT_SECONDS": 120
+    },
     "UI_ENABLED": false,
     "UI_BODY_IDLE_TIMEOUT_SECONDS": 30,
     "UI_WRITE_TIMEOUT_SECONDS": 30,

@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from app.clients.auth_service import AuthenticatedUser
+from app.clients.litellm.invitations import LiteLLMOnboardingError
 from app.clients.litellm.transport import LiteLLMTransport
 from app.core.config import LiteLLMSettings
 
@@ -32,10 +33,18 @@ _MAX_USER_LOOKUP_PAGES = 10
 class LiteLLMIdentityError(Exception):
     """A sanitized synchronization failure; never include upstream bodies or keys."""
 
-    def __init__(self, message: str, *, upstream_status_code: int | None = None, status_code: int = 503) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        upstream_status_code: int | None = None,
+        status_code: int = 503,
+        retryable: bool = False,
+    ) -> None:
         super().__init__(message)
         self.upstream_status_code = upstream_status_code
         self.status_code = status_code
+        self.retryable = retryable
 
 
 class LiteLLMIdentityClient:
@@ -68,13 +77,14 @@ class LiteLLMIdentityClient:
                 timeout_seconds=self.settings.identity_sync_timeout_seconds,
             )
         except httpx.HTTPError as exc:
-            raise LiteLLMIdentityError(f"LiteLLM management request failed at {path}") from exc
+            raise LiteLLMIdentityError(f"LiteLLM management request failed at {path}", retryable=True) from exc
         if allow_missing and response.status_code == 404:
             return None
         if not response.is_success:
             raise LiteLLMIdentityError(
                 f"LiteLLM management request rejected at {path} (HTTP {response.status_code})",
                 upstream_status_code=response.status_code,
+                retryable=response.status_code == 429 or response.status_code >= 500,
             )
         try:
             result = response.json()
@@ -178,10 +188,14 @@ class LiteLLMIdentityClient:
             payload: dict[str, Any] = {
                 "user_email": email,
                 "user_alias": user.user_name,
-                "user_role": "internal_user",
+                "user_role": "internal_user_viewer" if self.settings.onboarding.enabled else "internal_user",
                 "auto_create_key": False,
                 "send_invite_email": False,
-                "metadata": {"source": "meta-harness", _USER_METADATA_KEY: str(user.user_id)},
+                "metadata": {
+                    "source": "meta-harness",
+                    _USER_METADATA_KEY: str(user.user_id),
+                    **({"axon_dashboard_onboarding": True} if self.settings.onboarding.enabled else {}),
+                },
                 "teams": [{"team_id": team_id, "user_role": self.settings.team_role}],
             }
             try:
@@ -201,6 +215,67 @@ class LiteLLMIdentityClient:
         if record.get("blocked") is True:
             raise LiteLLMIdentityError("LiteLLM user is disabled", status_code=403)
         return await self._ensure_user_metadata(record, email, str(user.user_id))
+
+    async def onboarding_user(self, user: AuthenticatedUser, native_user_id: str | None = None) -> dict[str, Any]:
+        """Resolve verified users and confirm viewer-only access before issuing invitations."""
+        email = user.user_email.strip().casefold()
+        async with self._lock:
+            record = (
+                await self._lookup("/user/info", {"user_id": native_user_id}, "user_info", {"user_id": native_user_id})
+                if native_user_id is not None
+                else await self._user_by_email(email)
+            )
+            if native_user_id is not None and record is None:
+                raise LiteLLMOnboardingError("mapped_user_missing")
+            if record is not None:
+                self._check_onboarding_owner(record, user)
+                if record.get("user_email", "").strip().casefold() != email:
+                    if native_user_id is None:
+                        raise LiteLLMOnboardingError("identity_conflict")
+                    conflict = await self._user_by_email(email)
+                    if conflict is not None and conflict["user_id"] != native_user_id:
+                        raise LiteLLMOnboardingError("email_conflict")
+                    await self._request(
+                        "POST", "/user/update", payload={"user_id": native_user_id, "user_email": email}
+                    )
+            team = await self._existing_team(self.settings.team_id)
+            record = await self._ensure_user(user, email, self.settings.team_id)
+            self._check_onboarding_owner(record, user)
+            if native_user_id is not None and record["user_id"] != native_user_id:
+                raise LiteLLMOnboardingError("identity_conflict")
+            await self._ensure_membership(team, record["user_id"], self.settings.team_id)
+            return await self._ensure_onboarding_viewer(record, user)
+
+    async def _ensure_onboarding_viewer(self, record: dict[str, Any], user: AuthenticatedUser) -> dict[str, Any]:
+        # Invitations inherit the native user's role; there is no role on the
+        # invitation itself. Change only the role, preserving budgets and metadata.
+        if record["user_role"] != "internal_user_viewer":
+            await self._request(
+                "POST", "/user/update", payload={"user_id": record["user_id"], "user_role": "internal_user_viewer"}
+            )
+        updated = await self._lookup(
+            "/user/info", {"user_id": record["user_id"]}, "user_info", {"user_id": record["user_id"]}
+        )
+        if updated is None:
+            raise LiteLLMOnboardingError("mapped_user_missing")
+        self._check_onboarding_owner(updated, user)
+        email_matches = updated.get("user_email", "").strip().casefold() == user.user_email.strip().casefold()
+        owner_matches = self._auth_user_reference(updated) == str(user.user_id)
+        if not email_matches or not owner_matches:
+            raise LiteLLMOnboardingError("identity_conflict")
+        if updated.get("user_role") != "internal_user_viewer":
+            raise LiteLLMOnboardingError("viewer_role_not_persisted")
+        return updated
+
+    def _check_onboarding_owner(self, record: dict[str, Any], user: AuthenticatedUser) -> None:
+        if record.get("blocked") is True:
+            raise LiteLLMOnboardingError("user_blocked")
+        if record.get("user_role") not in {"internal_user", "internal_user_viewer"}:
+            raise LiteLLMOnboardingError("privileged_role_review_required")
+        # An unbound account may be adopted only through the exact verified email;
+        # _ensure_user then persists and verifies the Axon ownership metadata.
+        if self._auth_user_reference(record) not in {None, str(user.user_id)}:
+            raise LiteLLMOnboardingError("identity_ownership_review_required")
 
     @staticmethod
     def _auth_user_reference(record: dict[str, Any]) -> str | None:

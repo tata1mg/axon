@@ -88,6 +88,8 @@ def test_full_migration_chain_applies_and_rolls_back_in_order(disposable_db: str
     catalog_table = 'public."META_HARNESS_catalog_items"'
     audit_table = 'public."META_HARNESS_admin_audit_events"'
     sessions_table = 'public."META_HARNESS_sessions"'
+    onboarding_table = 'public."META_HARNESS_litellm_invitation_emails"'
+    tables = (onboarding_table, catalog_table, audit_table, sessions_table)
 
     async def check() -> None:
         result = await run_dbmate(disposable_db, "migrate")
@@ -99,16 +101,28 @@ def test_full_migration_chain_applies_and_rolls_back_in_order(disposable_db: str
 
         try:
             versions = [row["version"] for row in await db.fetch("SELECT version FROM schema_migrations ORDER BY 1")]
-            assert versions == ["20261002140000", "20261117120000", "20261117160000"]
-            assert [await exists(table) for table in (catalog_table, audit_table, sessions_table)] == [True] * 3
+            assert versions == [
+                "20261002140000",
+                "20261117120000",
+                "20261117160000",
+                "20261214190000",
+            ]
+            assert [await exists(table) for table in tables] == [True] * 4
+            assert (
+                await db.fetchval(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_name = 'META_HARNESS_litellm_invitation_emails'"
+                )
+                == 13
+            )
             # Each rollback removes only the newest migration's tables.
-            for expected in ([False, True, True], [False, False, True]):
+            for expected in ([False, True, True, True], [False, False, True, True], [False, False, False, True]):
                 result = await run_dbmate(disposable_db, "down")
                 assert result.returncode == 0, result.stdout + result.stderr
-                assert [await exists(table) for table in (catalog_table, audit_table, sessions_table)] == expected
+                assert [await exists(table) for table in tables] == expected
             result = await run_dbmate(disposable_db, "migrate")
             assert result.returncode == 0, result.stdout + result.stderr
-            assert [await exists(table) for table in (catalog_table, audit_table, sessions_table)] == [True] * 3
+            assert [await exists(table) for table in tables] == [True] * 4
         finally:
             await db.close()
 
