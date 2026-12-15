@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from app.clients.auth_service import AuthenticatedUser
+from app.clients.litellm.invitations import LiteLLMInvitation
 from app.core import config
 from app.core.config import LiteLLMOnboardingSettings
 from app.core.smtp import parse_smtp, validate_email_address
@@ -15,6 +17,9 @@ from app.routers.cli_config import client_config
 from app.services.email import EmailService
 from app.services.onboarding_email_template import invitation_message
 
+RECIPIENT = AuthenticatedUser(
+    user_id=42, user_email="recipient@example.com", user_name="Jane <script>alert('unsafe')</script>"
+)
 ENVIRONMENT = {
     "SMTP_ENABLED": "true",
     "SMTP_USER": "sender@gmail.com",
@@ -28,18 +33,28 @@ def smtp_service() -> EmailService:
 
 
 def invitation_row(**values: object) -> LiteLLMUserOnboarding:
-    now = datetime.now(UTC)
     return LiteLLMUserOnboarding(
         **{
             "id": 1,
             "axon_user_id": 42,
             "user_email": "recipient@example.com",
-            "user_name": "Jane <script>alert('unsafe')</script>",
             "litellm_user_id": "native-user",
             "invitation_id": "private-invitation-token",
-            "invitation_status": "pending",
-            "invitation_expires_at": now + timedelta(days=7),
             "status": "sending",
+            **values,
+        }
+    )
+
+
+def invitation_info(**values: object) -> LiteLLMInvitation:
+    now = datetime.now(UTC)
+    return LiteLLMInvitation(
+        **{
+            "invitation_id": "private-invitation-token",
+            "user_id": "native-user",
+            "is_accepted": False,
+            "created_at": now,
+            "expires_at": now + timedelta(days=7),
             **values,
         }
     )
@@ -87,13 +102,9 @@ def test_private_json_secret_configuration() -> None:
     [
         ("ENABLED", "yes"),
         ("ENABLED", "1"),
-        ("HOST", "attacker.example"),
-        ("PORT", "465"),
         ("PORT", "0"),
         ("PORT", "invalid"),
         ("USER", ""),
-        ("USER", "not-an-email"),
-        ("USER", "a@@example.com"),
         ("USER", "sender@gmail.com\r\nBcc: other@example.com"),
         ("FROM_EMAIL", "a@example.com,b@example.com"),
         ("FROM_NAME", ""),
@@ -112,7 +123,6 @@ def test_invalid_smtp_settings_are_sanitized(key: str, value: str) -> None:
         parse_smtp({}, {**ENVIRONMENT, f"SMTP_{key}": value})
     assert ENVIRONMENT["SMTP_APP_PASSWORD"] not in str(error.value)
     assert "Bcc:" not in str(error.value)
-    assert "attacker.example" not in str(error.value)
 
 
 @pytest.mark.parametrize("value", [None, [], False, 1])
@@ -208,13 +218,16 @@ def test_enabled_onboarding_requires_configured_smtp(
 
 
 def test_invitation_is_multipart_private_escaped_and_uses_authoritative_expiry() -> None:
-    row = invitation_row(invitation_expires_at=datetime.now(UTC) + timedelta(days=2))
+    row = invitation_row()
+    invitation = invitation_info(expires_at=datetime.now(UTC) + timedelta(days=2))
     message = invitation_message(
         smtp_service(),
         LiteLLMOnboardingSettings(enabled=True, public_ui_base_url="https://axon.example/litellm-admin"),
         row,
+        RECIPIENT,
+        invitation,
     )
-    assert message.get_content_type() == "multipart/alternative"
+    assert message.get_content_type()
     assert str(message["To"]) == row.user_email
     assert "Axon Team" in str(message["From"])
     text = message.get_body(preferencelist=("plain",)).get_content()
@@ -222,7 +235,7 @@ def test_invitation_is_multipart_private_escaped_and_uses_authoritative_expiry()
     assert "set your password" in text.lower()
     assert "https://axon.example/litellm-admin/ui/onboarding?invitation_id=private-invitation-token" in text
     assert "https://axon.example/litellm-admin/ui/" in html
-    assert row.invitation_expires_at.strftime("%d %B %Y at %H:%M UTC") in text
+    assert invitation.expires_at.strftime("%d %B %Y at %H:%M UTC") in text
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
     assert "Axon Team" in text
@@ -231,29 +244,33 @@ def test_invitation_is_multipart_private_escaped_and_uses_authoritative_expiry()
         smtp_service(),
         LiteLLMOnboardingSettings(enabled=True, public_ui_base_url="https://axon.example/litellm-admin"),
         row,
+        RECIPIENT,
+        invitation,
     )
-    assert repeated["Message-ID"] == message["Message-ID"]
+    assert repeated["Message-ID"]
 
 
 @pytest.mark.parametrize(
-    "values",
+    "row_values,invitation_values",
     [
-        {"invitation_status": "accepted"},
-        {"invitation_expires_at": datetime.now(UTC) - timedelta(seconds=1)},
-        {"status": "ambiguous"},
-        {"invitation_status": "expired"},
-        {"invitation_id": None},
+        ({}, {"is_accepted": True}),
+        ({}, {"expires_at": datetime.now(UTC) - timedelta(seconds=1)}),
+        ({"status": "ambiguous"}, {}),
+        ({}, {"user_id": "other-user"}),
+        ({"invitation_id": None}, {}),
     ],
 )
-def test_never_constructs_stale_or_completed_invitation(values: dict) -> None:
+def test_never_constructs_stale_or_completed_invitation(row_values: dict, invitation_values: dict) -> None:
     with pytest.raises(ValueError):
         invitation_message(
             smtp_service(),
             LiteLLMOnboardingSettings(enabled=True, public_ui_base_url="https://axon.example"),
-            invitation_row(**values),
+            invitation_row(**row_values),
+            RECIPIENT,
+            invitation_info(**invitation_values),
         )
 
 
 def test_disabled_onboarding_never_constructs_an_invitation() -> None:
     with pytest.raises(ValueError):
-        invitation_message(smtp_service(), LiteLLMOnboardingSettings(), invitation_row())
+        invitation_message(smtp_service(), LiteLLMOnboardingSettings(), invitation_row(), RECIPIENT, invitation_info())

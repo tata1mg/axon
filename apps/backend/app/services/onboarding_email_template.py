@@ -6,6 +6,7 @@ from email.message import EmailMessage
 from html import escape
 
 from app.clients.auth_service import AuthenticatedUser
+from app.clients.litellm.invitations import LiteLLMInvitation
 from app.core.config import LiteLLMOnboardingSettings
 from app.models.litellm_onboarding import LiteLLMUserOnboarding
 from app.services.email import EmailService
@@ -13,14 +14,17 @@ from app.services.litellm_onboarding import public_view
 
 
 def invitation_message(
-    service: EmailService, settings: LiteLLMOnboardingSettings, row: LiteLLMUserOnboarding
+    service: EmailService,
+    settings: LiteLLMOnboardingSettings,
+    row: LiteLLMUserOnboarding,
+    user: AuthenticatedUser,
+    invitation: LiteLLMInvitation,
 ) -> EmailMessage:
-    user = AuthenticatedUser(user_id=row.axon_user_id, user_email=row.user_email, user_name=row.user_name)
-    view = public_view(settings, row, user)
+    view = public_view(settings, row, user, invitation)
     if view.status != "pending" or not view.invitation_url or not view.invitation_expires_at:
         raise ValueError("A synchronized, unaccepted, unexpired invitation is required")
     expires = view.invitation_expires_at.astimezone(UTC).strftime("%d %B %Y at %H:%M UTC")
-    greeting = f"Hello {row.user_name}," if row.user_name else "Hello,"
+    greeting = f"Hello {user.user_name[:256]}," if user.user_name else "Hello,"
     text = (
         f"{greeting}\n\n"
         "You're invited to the Axon / LiteLLM dashboard, where you can view your usage and keys.\n\n"

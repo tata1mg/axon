@@ -1,4 +1,4 @@
-"""Async facade over authenticated STARTTLS SMTP, with sanitized delivery errors.
+"""Async facade over authenticated TLS SMTP, with sanitized delivery errors.
 
 Retry scheduling belongs to the caller's durable queue, not an in-memory loop.
 Never enable smtplib debug output: it exposes authentication and message bodies.
@@ -111,10 +111,17 @@ class EmailService:
         connection: smtplib.SMTP | None = None
         transmitting = False
         try:
-            connection = smtplib.SMTP(self.settings.host, self.settings.port, timeout=self.settings.timeout_seconds)
-            connection.ehlo()
-            # No cleartext authentication or fallback if STARTTLS is unavailable.
-            connection.starttls(context=ssl.create_default_context())
+            context = ssl.create_default_context()
+            # Port 465 uses implicit TLS; every other port must support STARTTLS.
+            if self.settings.port == 465:
+                connection = smtplib.SMTP_SSL(
+                    self.settings.host, self.settings.port, timeout=self.settings.timeout_seconds, context=context
+                )
+            else:
+                connection = smtplib.SMTP(self.settings.host, self.settings.port, timeout=self.settings.timeout_seconds)
+                connection.ehlo()
+                # No cleartext authentication or fallback if STARTTLS is unavailable.
+                connection.starttls(context=context)
             connection.ehlo()
             connection.login(self.settings.user, self.settings.app_password)
             if message is not None:

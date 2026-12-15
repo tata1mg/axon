@@ -22,7 +22,7 @@ interface OnboardingView {
 }
 
 interface OnboardingSession {
-  refresh(ensure?: boolean): Promise<void>;
+  present(): void;
   show(): Promise<void>;
   stop(): void;
 }
@@ -62,8 +62,6 @@ function startSession(
   let menu: Promise<void> | undefined;
   let dialog: AbortController | undefined;
   let closeSensitiveView: (() => void) | undefined;
-  let enabled = true;
-  let fastPollUntil = Date.now() + 30_000;
 
   const request = async (
     action: "status" | "ensure" | "open",
@@ -107,8 +105,8 @@ function startSession(
       text = `LiteLLM setup link expired · ${view.processing ? "renewing…" : COMMAND}`;
     } else if (view.status === "attention_required") {
       text = `LiteLLM dashboard setup needs administrator review · ${COMMAND}`;
-    } else if (view.reason === "temporarily_unavailable") {
-      text = `LiteLLM dashboard setup temporarily unavailable · ${COMMAND}`;
+    } else if (view.status === "unavailable" || view.reason === "temporarily_unavailable") {
+      text = `LiteLLM dashboard setup status unavailable · ${COMMAND}`;
     }
     ctx.ui.setWidget(WIDGET_KEY, [ctx.ui.theme.fg("dim", text)]);
     // No URL in a toast, session entry, assistant message, or event payload.
@@ -127,7 +125,6 @@ function startSession(
   const read = async (ensure: boolean): Promise<void> => {
     const response = await request(ensure ? "ensure" : "status");
     if (!response.ok) {
-      if ([401, 403, 404].includes(response.status)) enabled = false;
       invalidate();
       return;
     }
@@ -139,7 +136,6 @@ function startSession(
     }
     if (view?.accountBinding !== next.accountBinding) invalidate();
     view = next;
-    enabled = next.enabled;
     if (!ensure && next.enabled && next.status === "not_started") {
       await read(true);
       return;
@@ -148,6 +144,10 @@ function startSession(
   };
 
   const refresh = (ensure = false): Promise<void> => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
     checking ??= read(ensure)
       .catch(() => {
         // Connectivity failures must not leave a previous account's setup URL usable.
@@ -155,16 +155,17 @@ function startSession(
       })
       .finally(() => {
         checking = undefined;
+        // Only an in-flight send gets background refreshes. Ordinary pending
+        // invitations are checked at startup or through an explicit user action.
+        if (!lifetime.signal.aborted && view?.enabled && view.processing) {
+          timer = setTimeout(() => {
+            timer = undefined;
+            void refresh();
+          }, 3_000);
+          timer.unref?.();
+        }
       });
     return checking;
-  };
-
-  const poll = async (): Promise<void> => {
-    await refresh();
-    if (lifetime.signal.aborted || !enabled) return;
-    const delay = view?.processing && Date.now() < fastPollUntil ? 3_000 : 30_000;
-    timer = setTimeout(() => void poll(), delay);
-    timer.unref?.();
   };
 
   const showLink = async (url: string, expiresAt: string | null): Promise<void> => {
@@ -218,23 +219,21 @@ function startSession(
     dialog = undefined;
     if (!choice || choice === "Dismiss" || lifetime.signal.aborted) return;
     if (choice === "Check status") {
-      fastPollUntil = Date.now() + 30_000;
       await refresh(true);
+      const unavailable = !view || view.status === "unavailable";
       ctx.ui.notify(
-        view?.status === "complete"
-          ? "LiteLLM dashboard setup is complete."
-          : "Dashboard setup status refreshed; background work may still be pending.",
-        "info",
+        unavailable
+          ? "LiteLLM dashboard setup status is unavailable. Try again when ready."
+          : view.status === "complete"
+            ? "LiteLLM dashboard setup is complete."
+            : "Dashboard setup status refreshed.",
+        unavailable ? "warning" : "info",
       );
       return;
     }
-    // Check account and expiry again after an unanswered menu or another terminal's login.
-    await refresh();
-    if (!view || view.accountBinding !== expectedBinding) {
-      ctx.ui.notify("Your Axon account changed. Open dashboard setup again.", "warning");
-      return;
-    }
     if (choice === "Open setup" || choice === "Open LiteLLM dashboard") {
+      // The relay's open handler checks the live account and invitation itself.
+      // Avoid a second status lookup immediately before that authoritative read.
       const response = await request("open", {
         accountBinding: expectedBinding,
         target: choice === "Open setup" ? "setup" : "dashboard",
@@ -245,7 +244,15 @@ function startSession(
           : "Could not open setup. Check status, or copy the link to another browser.",
         response.ok ? "info" : "warning",
       );
-    } else if (view.invitationUrl && view.expiresAt && Date.parse(view.expiresAt) > Date.now()) {
+      return;
+    }
+    // Copy/show actions need the same live validation after an unanswered menu.
+    await refresh();
+    if (!view || view.accountBinding !== expectedBinding) {
+      ctx.ui.notify("Your Axon account changed. Open dashboard setup again.", "warning");
+      return;
+    }
+    if (view.invitationUrl && view.expiresAt && Date.parse(view.expiresAt) > Date.now()) {
       if (choice === "Copy link") {
         await copyToClipboard(view.invitationUrl);
         ctx.ui.notify("Setup link copied. Treat it as private.", "info");
@@ -257,14 +264,9 @@ function startSession(
     }
   };
 
-  void refresh(true).then(() => {
-    if (!lifetime.signal.aborted && enabled) {
-      timer = setTimeout(() => void poll(), 3_000);
-      timer.unref?.();
-    }
-  });
+  void refresh(true);
   return {
-    refresh,
+    present,
     show() {
       menu ??= show()
         .catch(() => {
@@ -295,7 +297,8 @@ export default function axonLiteLLMOnboarding(pi: ExtensionAPI): void {
   };
   pi.on("session_start", (_event, ctx) => start(ctx));
   pi.on("agent_settled", () => {
-    void session?.refresh();
+    // A turn ending may make the UI idle, but must never trigger network I/O.
+    session?.present();
   });
   pi.events.on("axon:auth-changed", () => {
     if (context) start(context);

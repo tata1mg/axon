@@ -11,7 +11,7 @@ from tortoise.transactions import in_transaction
 
 from app.clients.auth_service import AuthenticatedUser
 from app.clients.litellm.identity import LiteLLMIdentityClient, LiteLLMIdentityError
-from app.clients.litellm.invitations import LiteLLMInvitationClient, LiteLLMOnboardingError
+from app.clients.litellm.invitations import LiteLLMInvitation, LiteLLMInvitationClient, LiteLLMOnboardingError
 from app.core.config import LiteLLMOnboardingSettings
 from app.models.litellm_onboarding import LiteLLMUserOnboarding
 from app.services.email import EmailDeliveryError, EmailService
@@ -21,7 +21,9 @@ logger = logging.getLogger(__name__)
 
 class OnboardingView(BaseModel):
     enabled: bool
-    status: Literal["disabled", "not_started", "preparing", "pending", "expired", "complete", "attention_required"]
+    status: Literal[
+        "disabled", "not_started", "preparing", "pending", "expired", "complete", "attention_required", "unavailable"
+    ]
     owner_id: str | None = None
     invitation_url: str | None = Field(default=None, repr=False)
     invitation_expires_at: datetime | None = None
@@ -37,6 +39,9 @@ def public_view(
     settings: LiteLLMOnboardingSettings,
     row: LiteLLMUserOnboarding | None,
     user: AuthenticatedUser,
+    invitation: LiteLLMInvitation | None = None,
+    *,
+    unavailable: bool = False,
 ) -> OnboardingView:
     if not settings.enabled:
         return OnboardingView(enabled=False, status="disabled")
@@ -54,26 +59,38 @@ def public_view(
         return view
     view.email_sent = row.email_sent_at is not None
     view.email_sent_at = row.email_sent_at
-    view.invitation_expires_at = row.invitation_expires_at
-    if row.invitation_status == "accepted":
-        view.status = "complete"
-    elif (
-        row.invitation_status == "pending"
-        and row.invitation_id
-        and row.invitation_expires_at
-        and row.invitation_expires_at > datetime.now(UTC)
-    ):
-        view.status = "pending"
-        # LiteLLM's native UI requires this exact query parameter for signup credentials.
-        view.invitation_url = (
-            settings.public_ui_base_url + "/ui/onboarding?" + urlencode({"invitation_id": row.invitation_id})
-        )
-    elif row.invitation_id:
-        view.status = "expired"
-    else:
-        view.status = "preparing"
     view.processing = row.status == "sending"
     view.retry_after_seconds = 3 if view.processing else None
+    if view.processing and invitation is None:
+        view.status = "preparing"
+        return view
+    if unavailable or (
+        (row.invitation_id is not None or invitation is not None)
+        and (
+            invitation is None
+            or invitation.invitation_id != row.invitation_id
+            or invitation.user_id != row.litellm_user_id
+        )
+    ):
+        # Never expose a cached link or expiry when LiteLLM cannot confirm it.
+        view.status = "unavailable"
+        view.reason = "temporarily_unavailable"
+        return view
+    if invitation is None:
+        view.status = "preparing"
+    elif invitation.is_accepted:
+        view.status = "complete"
+        view.invitation_expires_at = invitation.expires_at
+    elif invitation.expires_at <= datetime.now(UTC):
+        view.status = "expired"
+        view.invitation_expires_at = invitation.expires_at
+    else:
+        view.status = "pending"
+        view.invitation_expires_at = invitation.expires_at
+        # LiteLLM's native UI requires this exact query parameter for signup credentials.
+        view.invitation_url = (
+            settings.public_ui_base_url + "/ui/onboarding?" + urlencode({"invitation_id": invitation.invitation_id})
+        )
     if row.status == "failed":
         view.reason = "temporarily_unavailable"
     return view
@@ -95,14 +112,16 @@ class OnboardingStore:
                 row = await LiteLLMUserOnboarding.get(id=row.id)
         return row
 
-    async def begin(self, user: AuthenticatedUser) -> tuple[LiteLLMUserOnboarding, bool]:
+    async def begin(
+        self, user: AuthenticatedUser, invitation: LiteLLMInvitation | None = None
+    ) -> tuple[LiteLLMUserOnboarding, bool]:
         await self.get(user.user_id)
         email = user.user_email.strip().casefold()
         async with in_transaction() as database:
             await database.execute_query(
-                'INSERT INTO "META_HARNESS_litellm_invitation_emails" (axon_user_id, user_email, user_name) '
-                "VALUES ($1, $2, $3) ON CONFLICT (axon_user_id) DO NOTHING",
-                [user.user_id, email, user.user_name[:256] if user.user_name else None],
+                'INSERT INTO "META_HARNESS_litellm_invitation_emails" (axon_user_id, user_email) '
+                "VALUES ($1, $2) ON CONFLICT (axon_user_id) DO NOTHING",
+                [user.user_id, email],
             )
             row = (
                 await LiteLLMUserOnboarding.filter(axon_user_id=user.user_id)
@@ -110,15 +129,24 @@ class OnboardingStore:
                 .select_for_update()
                 .get()
             )
-            if (
-                row.user_email != email
-                or row.email_sent_at is not None
-                or row.invitation_status == "accepted"
-                or row.status in {"sending", "ambiguous"}
-            ):
+            if row.user_email != email or row.status in {"sending", "ambiguous"}:
                 return row, False
-            # Commit this marker before any external operation. No transaction is
-            # held open during LiteLLM or SMTP, and concurrent requests cannot send twice.
+            if row.invitation_id:
+                # The lookup happened before taking the lock. A concurrent renewal
+                # must not turn that earlier response into permission to send again.
+                if (
+                    invitation is None
+                    or invitation.invitation_id != row.invitation_id
+                    or invitation.user_id != row.litellm_user_id
+                    or invitation.is_accepted
+                ):
+                    return row, False
+                if row.status == "sent" and invitation.expires_at > datetime.now(UTC):
+                    return row, False
+            elif row.status == "sent":
+                return row, False
+            # Commit this marker before external work. Keep any previous receipt
+            # while renewing an expired invitation; SMTP failure doesn't undo it.
             row.status = "sending"
             row.last_error_code = None
             await row.save(using_db=database, update_fields=["status", "last_error_code", "updated_at"])
@@ -131,19 +159,19 @@ class OnboardingStore:
             user_email=row.user_email,
             litellm_user_id=row.litellm_user_id,
             invitation_id=row.invitation_id,
-            invitation_status="pending",
-            invitation_expires_at__gt=datetime.now(UTC),
         ).exists()
 
     async def finish(
         self, row: LiteLLMUserOnboarding, error_code: str | None = None, *, ambiguous: bool = False
     ) -> LiteLLMUserOnboarding:
-        await LiteLLMUserOnboarding.filter(id=row.id, status="sending", user_email=row.user_email).update(
-            status="ambiguous" if ambiguous else "failed" if error_code else "sent",
-            email_sent_at=None if error_code else datetime.now(UTC),
-            last_error_code=error_code,
-            updated_at=datetime.now(UTC),
-        )
+        values = {
+            "status": "ambiguous" if ambiguous else "failed" if error_code else "sent",
+            "last_error_code": error_code,
+            "updated_at": datetime.now(UTC),
+        }
+        if error_code is None:
+            values["email_sent_at"] = datetime.now(UTC)
+        await LiteLLMUserOnboarding.filter(id=row.id, status="sending", user_email=row.user_email).update(**values)
         return await LiteLLMUserOnboarding.get(id=row.id)
 
 
@@ -163,68 +191,107 @@ class OnboardingService:
         self.invitations = invitations
         self.email = email
 
-    async def status(self, user: AuthenticatedUser) -> LiteLLMUserOnboarding | None:
-        row = await self.store.get(user.user_id)
+    async def _invitation(
+        self, user: AuthenticatedUser, row: LiteLLMUserOnboarding | None
+    ) -> LiteLLMInvitation | None:
         if (
-            row is not None
-            and row.user_email == user.user_email.strip().casefold()
-            and row.status == "sent"
-            and row.invitation_status == "pending"
+            row is None
+            or row.user_email != user.user_email.strip().casefold()
+            or row.status in {"sending", "ambiguous"}
+            or not row.invitation_id
         ):
-            try:
-                invitation = await self.invitations.info(row.litellm_user_id, row.invitation_id)
-            except LiteLLMOnboardingError:
-                return row
-            if invitation.is_accepted:
-                row.invitation_status = "accepted"
-                await row.save(update_fields=["invitation_status", "updated_at"])
-        return row
-
-    async def ensure(self, user: AuthenticatedUser) -> LiteLLMUserOnboarding | None:
-        if not self.settings.enabled:
             return None
-        row, should_send = await self.store.begin(user)
+        if not row.litellm_user_id:
+            raise LiteLLMOnboardingError("invitation_binding_unavailable")
+        return await self.invitations.info(row.litellm_user_id, row.invitation_id)
+
+    async def status(self, user: AuthenticatedUser) -> OnboardingView:
+        if not self.settings.enabled:
+            return public_view(self.settings, None, user)
+        row = await self.store.get(user.user_id)
+        try:
+            invitation = await self._invitation(user, row)
+        except LiteLLMOnboardingError:
+            return public_view(self.settings, row, user, unavailable=True)
+        return public_view(self.settings, row, user, invitation)
+
+    async def ensure(self, user: AuthenticatedUser) -> OnboardingView:
+        if not self.settings.enabled:
+            return public_view(self.settings, None, user)
+        row = await self.store.get(user.user_id)
+        try:
+            invitation = await self._invitation(user, row)
+        except LiteLLMOnboardingError:
+            return public_view(self.settings, row, user, unavailable=True)
+        row, should_send = await self.store.begin(user, invitation)
         if not should_send:
-            return row
+            if row.status == "sending":
+                return public_view(self.settings, row, user)
+            if row.invitation_id and (
+                invitation is None
+                or invitation.invitation_id != row.invitation_id
+                or invitation.user_id != row.litellm_user_id
+            ):
+                # Another request finished provisioning or renewing while we read.
+                return await self.status(user)
+            return public_view(self.settings, row, user, invitation)
+        return await self._deliver(user, row, invitation)
+
+    async def _deliver(
+        self, user: AuthenticatedUser, row: LiteLLMUserOnboarding, invitation: LiteLLMInvitation | None
+    ) -> OnboardingView:
         try:
             async with asyncio.timeout(self.settings.request_timeout_seconds):
-                if not await self._prepare(user, row):
-                    return await self.store.finish(row, "invitation_already_accepted")
-                await self._send(row)
+                invitation = await self._prepare(user, row, invitation)
+                if invitation.is_accepted:
+                    row = await self.store.finish(row, "invitation_already_accepted")
+                    return public_view(self.settings, row, user, invitation)
+                await self._send(user, row, invitation)
         except LiteLLMIdentityError:
-            return await self.store.finish(row, "identity_sync_failed")
+            row = await self.store.finish(row, "identity_sync_failed")
+            return public_view(self.settings, row, user, unavailable=True)
         except (LiteLLMOnboardingError, EmailDeliveryError) as error:
-            return await self.store.finish(row, error.code, ambiguous=error.ambiguous)
+            row = await self.store.finish(row, error.code, ambiguous=error.ambiguous)
+            return public_view(
+                self.settings, row, user, invitation, unavailable=isinstance(error, LiteLLMOnboardingError)
+            )
         except (TimeoutError, asyncio.CancelledError) as error:
             row = await self.store.finish(row, "invitation_delivery_uncertain", ambiguous=True)
             if isinstance(error, asyncio.CancelledError):
                 raise
-            return row
+            return public_view(self.settings, row, user, unavailable=True)
         except Exception:  # noqa: BLE001 - upstream exceptions can contain private setup links
             logger.warning("onboarding.request_failed")
-            return await self.store.finish(row, "invitation_delivery_uncertain", ambiguous=True)
-        return await self.store.finish(row)
+            row = await self.store.finish(row, "invitation_delivery_uncertain", ambiguous=True)
+            return public_view(self.settings, row, user, unavailable=True)
+        row = await self.store.finish(row)
+        return public_view(self.settings, row, user, invitation)
 
-    async def _prepare(self, user: AuthenticatedUser, row: LiteLLMUserOnboarding) -> bool:
+    async def _prepare(
+        self, user: AuthenticatedUser, row: LiteLLMUserOnboarding, invitation: LiteLLMInvitation | None
+    ) -> LiteLLMInvitation:
         native = await self.identity.onboarding_user(user, row.litellm_user_id)
+        if row.invitation_id and (
+            invitation is None
+            or invitation.invitation_id != row.invitation_id
+            or invitation.user_id != native["user_id"]
+        ):
+            raise LiteLLMOnboardingError("invitation_binding_unavailable")
         row.litellm_user_id = native["user_id"]
         await row.save(update_fields=["litellm_user_id", "updated_at"])
-        invitation = None
-        if row.invitation_id:
-            invitation = await self.invitations.info(row.litellm_user_id, row.invitation_id)
         if invitation is None or (not invitation.is_accepted and invitation.expires_at <= datetime.now(UTC)):
             invitation = await self.invitations.create(row.litellm_user_id)
         row.invitation_id = invitation.invitation_id
-        row.invitation_expires_at = invitation.expires_at
-        row.invitation_status = "accepted" if invitation.is_accepted else "pending"
-        await row.save(update_fields=["invitation_id", "invitation_expires_at", "invitation_status", "updated_at"])
-        return not invitation.is_accepted
+        await row.save(update_fields=["invitation_id", "updated_at"])
+        return invitation
 
-    async def _send(self, row: LiteLLMUserOnboarding) -> None:
+    async def _send(
+        self, user: AuthenticatedUser, row: LiteLLMUserOnboarding, invitation: LiteLLMInvitation
+    ) -> None:
         # The template reuses public_view; import here to avoid a module cycle.
         from app.services.onboarding_email_template import invitation_message
 
-        message = invitation_message(self.email, self.settings, row)
+        message = invitation_message(self.email, self.settings, row, user, invitation)
         if not await self.store.current(row):
             raise EmailDeliveryError("smtp_identity_changed")
         await self.email.send(message)

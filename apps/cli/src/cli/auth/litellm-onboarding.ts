@@ -15,6 +15,7 @@ const STATUSES = new Set([
   "expired",
   "complete",
   "attention_required",
+  "unavailable",
 ]);
 
 interface OnboardingSession {

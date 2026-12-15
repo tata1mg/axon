@@ -12,7 +12,7 @@ from app.clients.litellm.invitations import LiteLLMInvitationClient
 from app.core.config import get_settings
 from app.core.smtp import validate_email_address
 from app.services.email import EmailService
-from app.services.litellm_onboarding import OnboardingService, OnboardingView, public_view
+from app.services.litellm_onboarding import OnboardingService, OnboardingView
 
 router = APIRouter(prefix="/api/v1/litellm/onboarding", tags=["litellm-onboarding"])
 
@@ -47,10 +47,9 @@ async def onboarding_status(
         return OnboardingView(enabled=False, status="disabled")
     user = _identity(auth)
     try:
-        row = await _service(request).status(user)
+        return await _service(request).status(user)
     except BaseORMException:
         raise HTTPException(503, "Dashboard setup is temporarily unavailable") from None
-    return public_view(settings, row, user)
 
 
 @router.post("/ensure", response_model=OnboardingView)
@@ -63,9 +62,8 @@ async def ensure_onboarding(
         return OnboardingView(enabled=False, status="disabled")
     user = _identity(auth)
     try:
-        row = await _service(request).ensure(user)
+        view = await _service(request).ensure(user)
     except BaseORMException:
         raise HTTPException(503, "Dashboard setup is temporarily unavailable") from None
-    view = public_view(settings, row, user)
     response.status_code = 202 if view.processing else 200
     return view

@@ -1,4 +1,4 @@
-"""Backend-only Gmail SMTP settings; environment values override private JSON settings."""
+"""Backend-only SMTP settings; environment values override private JSON settings."""
 
 import os
 from collections.abc import Mapping
@@ -34,11 +34,11 @@ class SMTPSettings:
     timeout_seconds: int = 15
 
 
-def _text(section: dict, environment: Mapping[str, str], key: str, default: str = "") -> str:
+def _text(section: dict, environment: Mapping[str, str], key: str, default: str = "", *, strip: bool = True) -> str:
     value = environment.get(f"SMTP_{key}", section.get(key, default))
     if not isinstance(value, str) or any(ord(character) < 32 or ord(character) == 127 for character in value):
         raise ValueError(f"SMTP_{key} must be a single-line string")
-    return value.strip()
+    return value.strip() if strip else value
 
 
 def _number(section: dict, environment: Mapping[str, str], key: str, default: int, maximum: int) -> int:
@@ -48,6 +48,24 @@ def _number(section: dict, environment: Mapping[str, str], key: str, default: in
     if type(value) is not int or not 1 <= value <= maximum:
         raise ValueError(f"SMTP_{key} must be an integer between 1 and {maximum}")
     return value
+
+
+def _credentials(section: dict, environment: Mapping[str, str], host: str) -> tuple[str, str, str]:
+    user = _text(section, environment, "USER")
+    if not user or any(not 33 <= ord(character) <= 126 for character in user):
+        raise ValueError("SMTP_USER must contain a non-empty ASCII username without whitespace")
+    sender = _text(section, environment, "FROM_EMAIL") or user
+    try:
+        validate_email_address(sender)
+    except ValueError:
+        raise ValueError("SMTP_FROM_EMAIL must contain a single valid email address") from None
+    password = _text(section, environment, "APP_PASSWORD", strip=False)
+    if host.casefold().rstrip(".") == "smtp.gmail.com":
+        # Google displays App Passwords in groups; other providers may use literal spaces.
+        password = password.replace(" ", "")
+    if not password or any(not 32 <= ord(character) <= 126 for character in password):
+        raise ValueError("SMTP_APP_PASSWORD is required and must contain printable ASCII characters")
+    return user, sender, password
 
 
 def parse_smtp(raw: dict, environment: Mapping[str, str] | None = None) -> SMTPSettings:
@@ -63,20 +81,10 @@ def parse_smtp(raw: dict, environment: Mapping[str, str] | None = None) -> SMTPS
     if not enabled:
         return SMTPSettings()
     host = _text(section, environment, "HOST", "smtp.gmail.com")
+    if not host or any(character.isspace() or character in "/\\@?#" for character in host):
+        raise ValueError("SMTP_HOST must be a hostname or IP address without a scheme, path, or whitespace")
     port = _number(section, environment, "PORT", 587, 65535)
-    if host != "smtp.gmail.com" or port != 587:
-        raise ValueError("Gmail SMTP requires SMTP_HOST=smtp.gmail.com and SMTP_PORT=587 with STARTTLS")
-    user = _text(section, environment, "USER")
-    sender = _text(section, environment, "FROM_EMAIL") or user
-    for key, value in (("USER", user), ("FROM_EMAIL", sender)):
-        try:
-            validate_email_address(value)
-        except ValueError:
-            raise ValueError(f"SMTP_{key} must contain a single valid email address") from None
-    # Google displays App Passwords in space-separated groups; spaces are not part of the secret.
-    password = _text(section, environment, "APP_PASSWORD").replace(" ", "")
-    if not password or any(not 33 <= ord(character) <= 126 for character in password):
-        raise ValueError("SMTP_APP_PASSWORD is required and must contain printable ASCII characters")
+    user, sender, password = _credentials(section, environment, host)
     name = _text(section, environment, "FROM_NAME", "Axon Team")
     if not name or len(name) > 128:
         raise ValueError("SMTP_FROM_NAME must contain between 1 and 128 characters")
