@@ -5,6 +5,9 @@ import axonAuthExtensionAsset from "../harnesses/pi/resources/extensions/axon-au
 import axonChangelogExtensionAsset from "../harnesses/pi/resources/extensions/axon-changelog.ts" with {
   type: "file",
 };
+import axonLiteLLMOnboardingExtensionAsset from "../harnesses/pi/resources/extensions/axon-litellm-onboarding.ts" with {
+  type: "file",
+};
 import axonUpdateNoticeExtensionAsset from "../harnesses/pi/resources/extensions/axon-update-notice.ts" with {
   type: "file",
 };
@@ -103,6 +106,12 @@ const AXON_AUTH_RESOURCE = Object.freeze({
   destination: "pi/extensions/axon-auth.ts",
 }) satisfies PiResourceManifestEntry;
 
+const AXON_LITELLM_ONBOARDING_RESOURCE = Object.freeze({
+  id: "axon-litellm-onboarding",
+  type: "extension",
+  destination: "pi/extensions/axon-litellm-onboarding.ts",
+}) satisfies PiResourceManifestEntry;
+
 const PI_ORG_TELEMETRY_RESOURCE = Object.freeze({
   id: "pi-org-telemetry",
   type: "extension",
@@ -167,7 +176,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "34",
+  revision: "35",
   pi: {
     packages: [
       {
@@ -203,6 +212,7 @@ export const AXON_MANIFEST = parseAxonManifest({
       AXON_CHANGELOG_RESOURCE,
       AXON_UPDATE_NOTICE_RESOURCE,
       AXON_AUTH_RESOURCE,
+      AXON_LITELLM_ONBOARDING_RESOURCE,
       MODEL_RECOMMENDER_RESOURCE,
       SESSION_NAMING_RESOURCE,
       SESSION_BACKUP_RESOURCE,
@@ -250,6 +260,10 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
   Object.freeze({
     ...AXON_AUTH_RESOURCE,
     sourcePath: axonAuthExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...AXON_LITELLM_ONBOARDING_RESOURCE,
+    sourcePath: axonLiteLLMOnboardingExtensionAsset as unknown as string,
   }),
   Object.freeze({
     ...PI_ORG_TELEMETRY_RESOURCE,
