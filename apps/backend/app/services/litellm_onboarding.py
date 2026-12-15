@@ -191,9 +191,7 @@ class OnboardingService:
         self.invitations = invitations
         self.email = email
 
-    async def _invitation(
-        self, user: AuthenticatedUser, row: LiteLLMUserOnboarding | None
-    ) -> LiteLLMInvitation | None:
+    async def _invitation(self, user: AuthenticatedUser, row: LiteLLMUserOnboarding | None) -> LiteLLMInvitation | None:
         if (
             row is None
             or row.user_email != user.user_email.strip().casefold()
@@ -285,9 +283,7 @@ class OnboardingService:
         await row.save(update_fields=["invitation_id", "updated_at"])
         return invitation
 
-    async def _send(
-        self, user: AuthenticatedUser, row: LiteLLMUserOnboarding, invitation: LiteLLMInvitation
-    ) -> None:
+    async def _send(self, user: AuthenticatedUser, row: LiteLLMUserOnboarding, invitation: LiteLLMInvitation) -> None:
         # The template reuses public_view; import here to avoid a module cycle.
         from app.services.onboarding_email_template import invitation_message
 
