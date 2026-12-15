@@ -18,6 +18,20 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.3.2",
+    markdown: `## 1.3.2
+
+### Changed
+- Updated Pi to 1.10.0 and the managed LiteLLM provider to 5.0.0.
+- Long sessions redraw and resize faster, including transcripts with box drawing or non-ASCII text.
+- Codemode scripts look up tools with \`api()\`, and the tools they can call, MCP servers included, are listed for the model up front. A slow MCP server holds up only the scripts that use it, not every script.
+
+### Fixed
+- Pi no longer hangs on exit, \`/reload\`, or turning off an MCP server whose process left its output open.
+- After a model switch, the system prompt names the new model instead of the previous one.
+- Exported and shared sessions count the same token and cost usage as \`/session\`.`,
+  },
+  {
     version: "1.3.1",
     markdown: `## 1.3.1
 
