@@ -1,0 +1,46 @@
+apps/backend/db/migrations/20261214190000_create_litellm_invitation_emails.sql
+  s_ce3e9db4f89660::t_836390e812b7f4 18-19,22-23
+apps/backend/app/services/email.py
+  s_ce3e9db4f89660::t_c30bf75b203532 1,114-124
+apps/backend/app/routers/litellm_onboarding.py
+  s_ce3e9db4f89660::t_4b067f6d771ba0 15,50,65
+apps/backend/app/services/litellm_onboarding.py
+  s_ce3e9db4f89660::t_531808b03fe3b6 14,24-26,42-44,62-67,69-73,75-87,89,92,115-117,122-124,132,134-149,167-174,194-196,198-201,203-206,208,210-226,228-237,245-249,251-252,254-257,262,265-268,270-272,274-279,285-286,288-290,294
+  s_ce3e9db4f89660::t_bfd4ed93334e6b 68,238-242
+apps/backend/app/core/smtp.py
+  s_ce3e9db4f89660::t_23ebb4e4f8f1ec 1,37,41,53-70,84-85,87
+apps/backend/app/services/onboarding_email_template.py
+  s_ce3e9db4f89660::t_12f6b3bf637edb 9,17-21,23,27
+apps/cli/src/cli/auth/litellm-onboarding.ts
+  s_ce3e9db4f89660::t_cda4b14edc8251 18
+apps/cli/src/harnesses/pi/resources/extensions/axon-litellm-onboarding.ts
+  s_ce3e9db4f89660::t_e0ece003df896a 25,108-109,147-150,158-166,223,225-230,235-236,247-255,267,269,300-301
+apps/backend/tests/test_smtp_config.py
+  s_ce3e9db4f89660::t_59a68d1892f150 10-11,20-22,49-62,221-222,227-228,230,238,247-248,250,254,256-260,263,268-270,276
+apps/backend/tests/test_onboarding_email.py
+  s_ce3e9db4f89660::t_4e02ab1df29b6c 5,11,16,23,28,31,34,38-44,59-60,67,69-70,78-80,83-97,114,157-159
+  s_ce3e9db4f89660::t_84f1502a1b5471 13,35-37
+apps/backend/tests/test_onboarding_email_database.py
+  s_ce3e9db4f89660::t_3a6147f3bb2d9d 4,14,19,27,36-42,49-50,59,62-63,68-79,95,97,99-100,104-130,141,145,160,164,167-174,182,184-187,190,195,206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "40c041b9b5927aeb3c6a74e60d475b26473a1c0a",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  },
+  "sessions": {
+    "s_ce3e9db4f89660": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "516059",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
