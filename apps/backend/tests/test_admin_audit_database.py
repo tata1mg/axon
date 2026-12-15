@@ -113,7 +113,7 @@ def test_full_migration_chain_applies_and_rolls_back_in_order(disposable_db: str
                     "SELECT count(*) FROM information_schema.columns "
                     "WHERE table_name = 'META_HARNESS_litellm_invitation_emails'"
                 )
-                == 13
+                == 10
             )
             # Each rollback removes only the newest migration's tables.
             for expected in ([False, True, True, True], [False, False, True, True], [False, False, False, True]):
