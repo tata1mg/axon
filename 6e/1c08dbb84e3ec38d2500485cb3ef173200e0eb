@@ -1,0 +1,24 @@
+apps/backend/app/services/litellm_onboarding.py
+  s_ce3e9db4f89660::t_81c239d4293b70 194,286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6e1c08dbb84e3ec38d2500485cb3ef173200e0eb",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  },
+  "sessions": {
+    "s_ce3e9db4f89660": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "516059",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
