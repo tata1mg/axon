@@ -1,0 +1,53 @@
+apps/cli/tests/pi-package-setup.test.ts
+  s_ce5ca88453a0b0::t_f2997bd3312896 210,212
+apps/cli/pi-version.json
+  s_70d19899e0c5f1::t_18f879d494338f 2
+apps/cli/package.json
+  s_70d19899e0c5f1::t_308ad166bb61a5 3
+  s_70d19899e0c5f1::t_18f879d494338f 51-52
+  s_ce5ca88453a0b0::t_f2997bd3312896 73
+apps/cli/src/harnesses/pi/telemetry/docs/limitations.md
+  s_70d19899e0c5f1::t_18f879d494338f 15
+apps/cli/src/product/manifest.ts
+  s_ce5ca88453a0b0::t_f2997bd3312896 170,184
+apps/cli/tests/litellm-client-provider.test.ts
+  s_ce5ca88453a0b0::t_f2997bd3312896 43
+apps/cli/README.md
+  s_70d19899e0c5f1::t_18f879d494338f 23,46
+  s_ce5ca88453a0b0::t_f2997bd3312896 582
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_70d19899e0c5f1::t_308ad166bb61a5 26
+  s_ce5ca88453a0b0::t_f2997bd3312896 25
+  s_70d19899e0c5f1::t_cac6e8b57c7236 21-24,27-33
+  s_ce5ca88453a0b0::t_fbea5c7fb5f6d5 20
+apps/cli/tests/axon-changelog.test.ts
+  s_70d19899e0c5f1::t_308ad166bb61a5 41,232,241,248,323,333
+apps/cli/src/harnesses/pi/telemetry/docs/telemetry-schema.md
+  s_70d19899e0c5f1::t_18f879d494338f 3
+bun.lock
+  s_ce5ca88453a0b0::t_d1e3ce0212e6e7 13,27-28,49,121,123,125,127,129,131,133,135,399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3451502afc126b3506e62e0d7ae6f8f830c7d12f",
+  "prompts": {},
+  "sessions": {
+    "s_70d19899e0c5f1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "39e13f2a-2738-424c-8a66-925ea4c532f5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    },
+    "s_ce5ca88453a0b0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f3642fbe-047d-45fa-986f-dc1f82f7807f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
