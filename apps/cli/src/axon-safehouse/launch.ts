@@ -10,6 +10,7 @@ import { readCertificates } from "../launcher/certificates.ts";
 import type { LaunchSpec } from "../launcher/contracts.ts";
 import type { AxonPaths } from "../product/paths.ts";
 import { privateDirectory } from "../sessions/files.ts";
+import { CHROMIUM_RUNTIME_RULES } from "./chromium.ts";
 import { axonSafehouseEnvironment, createAxonSafehouseHelperEnvironment } from "./environment.ts";
 import {
   canonicalPath,
@@ -24,6 +25,7 @@ import {
   validateFilesystemPreferences,
   validateFilesystemProject,
 } from "./filesystem.ts";
+import { createGitHubCredentialBridge, type GitHubCredentialBridge } from "./github.ts";
 import { type NetworkProxy, startNetworkProxy } from "./package-proxy.ts";
 import { installedPackagePaths, PACKAGE_WRITE_FILTERS, type PackageScanCache } from "./packages.ts";
 import { type AxonSafehouseAuthorization, axonSafehouseFailure } from "./policy.ts";
@@ -138,6 +140,7 @@ export interface AxonSafehouseResources {
   readonly temporary: string;
   readonly networkProxies: Map<string, Promise<NetworkProxy>>;
   readonly certificateEnvironment: NodeJS.ProcessEnv;
+  readonly github?: GitHubCredentialBridge;
   /** Package-root scans shared by this invocation's profiles; cleared on settings changes. */
   readonly packageScans: PackageScanCache;
   dispose(): void;
@@ -197,6 +200,7 @@ export async function createAxonSafehouseResources(
   await privateDirectory(runs);
   const runDirectory = await mkdtemp(join(runs, "session-"));
   const networkProxies = new Map<string, Promise<NetworkProxy>>();
+  const github = createGitHubCredentialBridge(runDirectory, await canonicalPath(homedir()));
   try {
     const temporary = join(runDirectory, "tmp");
     await privateDirectory(temporary);
@@ -214,10 +218,12 @@ export async function createAxonSafehouseResources(
       temporary,
       networkProxies,
       certificateEnvironment,
+      github,
       packageScans: new Map(),
       dispose() {
         if (disposed) return;
         disposed = true;
+        github.clear();
         for (const pending of networkProxies.values())
           void pending.then(
             (proxy) => proxy.dispose(),
@@ -228,6 +234,7 @@ export async function createAxonSafehouseResources(
       },
     };
   } catch (error) {
+    github.clear();
     rmSync(runDirectory, { force: true, recursive: true });
     throw error;
   }
@@ -383,6 +390,18 @@ export async function createAxonSafehouseLaunchSpec(
       }
       proxy = await pending;
     }
+    const github = resources.github ?? createGitHubCredentialBridge(runDirectory, home);
+    const githubAccess = !catalogOnly && (purpose === "session" || purpose === "operation");
+    const githubEnvironment = githubAccess
+      ? await github.prepare({
+          environment: specification.environment,
+          cwd: specification.cwd,
+          deniedPaths: [...protectedPaths, ...preferences.denyPaths],
+          explicitDeniedPaths: await Promise.all(
+            [...policy.protectedPaths, ...preferences.denyPaths].map((path) => canonicalPath(path)),
+          ),
+        })
+      : {};
     const rules = [
       ";; Axon security boundary: replace all Safehouse filesystem/network grants.",
       '(deny file-read* file-write* (subpath "/"))',
@@ -403,6 +422,12 @@ export async function createAxonSafehouseLaunchSpec(
       "(allow process-info-pidinfo)",
       "(deny lsopen)",
     ];
+    if (!catalogOnly && (purpose === "session" || purpose === "operation")) {
+      // MCP servers start after this policy is compiled; their Chrome descendants
+      // need these bounded IPC/GPU capabilities, never an unsandboxed exec grant.
+      // Filesystem restrictions, protected paths and denied Launch Services stay intact.
+      rules.push(...CHROMIUM_RUNTIME_RULES);
+    }
     if (purpose === "session" && !catalogOnly) {
       // Safehouse's clipboard integration is opt-in. Give Pi's UI native copy/paste
       // access without granting the clipboard to brokered shell tools or installers.
@@ -446,7 +471,18 @@ export async function createAxonSafehouseLaunchSpec(
     const runtimePackagePaths: string[] = [];
     // Git can resolve to a user-installed shim (for example ~/.git-ai/bin/git).
     // Grant the executable and its symlink, never its whole PATH directory.
-    for (const binary of ["node", "bun", "python3", "uv", "uvx", "git", "fd", "fdfind", "rg"]) {
+    for (const binary of [
+      "node",
+      "bun",
+      "python3",
+      "uv",
+      "uvx",
+      "git",
+      "gh",
+      "fd",
+      "fdfind",
+      "rg",
+    ]) {
       const executable = Bun.which(binary, {
         PATH: specification.environment["PATH"] ?? "/usr/bin:/bin",
       });
@@ -645,7 +681,13 @@ export async function createAxonSafehouseLaunchSpec(
     }
     for (const path of preferences.denyPaths)
       rules.push(pathRule("deny file-read* file-write*", await canonicalPath(path)));
-    const deniedReadPaths = [...protectedPaths, ...preferences.denyPaths];
+    // Installers, probes and catalog-only sessions never receive bridged GitHub credentials,
+    // even though other Axon-managed storage is normally readable by every purpose.
+    const deniedReadPaths = [
+      ...protectedPaths,
+      ...preferences.denyPaths,
+      ...(!githubAccess ? [await canonicalPath(github.directory)] : []),
+    ];
     const managedWriteDenials = provisioning
       ? managedCodePaths.filter((path) => !writePaths.some((target) => isWithin(path, target)))
       : managedCodePaths;
@@ -757,6 +799,7 @@ export async function createAxonSafehouseLaunchSpec(
           purpose === "session" || purpose === "operation",
         ),
         ...resources.certificateEnvironment,
+        ...githubEnvironment,
       };
       if (purpose === "session") {
         environment["PI_CODING_AGENT_DIR"] = paths.pi;

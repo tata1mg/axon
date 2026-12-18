@@ -1,6 +1,6 @@
 ---
 name: axon
-description: How Axon (the `axon` launcher for Pi) works - its CLI and slash commands, where it keeps config, sessions, logs and credentials, and how to troubleshoot it. Use when the user asks about axon, Axon Hub, MCP servers or skills setup, sign-in, updates, session backups, models or the LiteLLM gateway, YOLO/terminal permissions, or anything broken in this Axon/Pi environment.
+description: How Axon (the `axon` launcher for Pi) works - its CLI and slash commands, config, sessions, logs, credentials and troubleshooting. Use for Axon Hub, MCP/skills setup, sign-in, updates, backups, models/gateway, Safehouse sandbox permission errors, Python/gh auth failures, YOLO/terminal permissions, or anything broken in this Axon/Pi environment.
 ---
 
 # Axon
@@ -52,6 +52,7 @@ and session backups. Pi is the only harness. Treat this as the user's environmen
 | `/changelog`, `/axon-changelog` | Axon release notes. |
 | `/yolo` | Toggle saved autonomous terminal mode (only if the backend allows it). |
 | `/terminal-permissions` | Show terminal mode, blocked and approval-required commands. |
+| `/safehouse` | Review project filesystem permissions, additional paths, denials and blocked hosts. |
 | `/compaction-config` | Show compaction settings. |
 | `/litellm-refresh` | Rediscover gateway models (use on "No models available"). |
 | `/mcp` | Pi's MCP server list and toggles. |
@@ -102,6 +103,27 @@ Default locations with `AXON_HOME=~/.axon`. Confirm with `axon paths`.
 
 Provider API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) are deliberately stripped. All models go
 through the gateway; do not suggest adding personal keys.
+
+## Agent Safehouse
+
+Axon normally runs Pi and its tools inside **Safehouse**, a macOS Seatbelt sandbox
+(`PI_AXON_SAFEHOUSE=safehouse`). OS file permissions alone do not determine access:
+repository read/write access does not grant external symlink targets, protected credentials
+or dependency writes. Installed packages, virtualenvs and interpreter stores stay read-only;
+running their Python is allowed. YOLO changes command approvals, **not** this sandbox boundary.
+
+For `Operation not permitted` / `EACCES` / `EPERM`, explain the possible Safehouse boundary
+instead of immediately suggesting `chmod`, `sudo` or a reinstall. For `.venv/bin/python`,
+check the interpreter's resolved path and required runtime libraries, not just the repo's mode.
+Use the normal access-approval prompt or ask the user to review `/safehouse`; never bypass a denial.
+Networking is normally unrestricted; users can add a best-effort host blocklist in `/safehouse`.
+
+`gh` uses a private, session-only GitHub credential snapshot bridged by the launcher; the
+rest of macOS Keychain remains blocked. Host/account scoping and explicit token precedence
+are preserved. Never print or read the snapshot's credential contents. For missing/expired
+GitHub auth, ask the user to run `gh auth status` / `gh auth login` in their **normal terminal**,
+then restart Axon. GitHub auth/config changes made inside Safehouse affect only that snapshot.
+Explicit user/admin denials still apply; don't suggest insecure credential storage.
 
 ## Troubleshooting
 

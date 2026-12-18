@@ -125,6 +125,9 @@ export async function createAxonSafehouseSession(
     ? watchFilesystemPreferences(context.paths, (requiresRestart) => {
         if (requiresRestart) for (const stop of activeOperations) stop();
         profiles.clear();
+        // Rebuild credential snapshots too: a newly denied path must not remain available
+        // through a copy prepared under an older permission profile.
+        if (requiresRestart) resources.github?.clear();
         // A settings change rescans package roots, picking up links created since.
         resources.packageScans.clear();
       })
@@ -334,6 +337,15 @@ export async function createAxonSafehouseSession(
           command.cwd,
           specification.environment["PATH"],
           specification.environment["PI_CODING_AGENT_DIR"],
+          specification.environment["GH_CONFIG_DIR"],
+          specification.environment["XDG_CONFIG_HOME"],
+          Boolean(
+            specification.environment["GH_TOKEN"] || specification.environment["GITHUB_TOKEN"],
+          ),
+          Boolean(
+            specification.environment["GH_ENTERPRISE_TOKEN"] ||
+              specification.environment["GITHUB_ENTERPRISE_TOKEN"],
+          ),
           writePaths,
           revision,
         ]);

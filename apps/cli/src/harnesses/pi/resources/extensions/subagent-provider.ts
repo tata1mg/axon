@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import * as piSdk from "@earendil-works/pi-coding-agent";
 import {
   type ExtensionAPI,
@@ -432,7 +432,13 @@ async function loadChildGuards(
     sessionStarted = true;
     hasMcpConnector = pi
       .getCommands()
-      .some((command) => command.name === "mcp" && command.sourceInfo.path === "builtin:mcp");
+      .some(
+        (command) =>
+          command.name === "mcp" &&
+          (command.sourceInfo.path === "builtin:mcp" ||
+            command.sourceInfo.path ===
+              fileURLToPath(new URL("./safehouse-mcp.ts", import.meta.url))),
+      );
     if (hasMcpConnector) {
       for (const [name, config] of pendingServers) pi.registerMcpServer(name, config);
     }

@@ -10,9 +10,9 @@ import { axonSafehouseFailure } from "./policy.ts";
 // Vendored verbatim from the upstream GitHub release; update with `bun run safehouse:update`.
 import bundledSafehouseAsset from "./vendor/safehouse.sh" with { type: "file" };
 
-export const SAFEHOUSE_VERSION = "0.12.0";
+export const SAFEHOUSE_VERSION = "0.14.0";
 // GitHub release asset digest of vendor/safehouse.sh; `bun run safehouse:check` enforces it.
-export const SAFEHOUSE_SHA256 = "6298e4c8e8c0668bd2f79d8f8da7f605071c0b1f15328f263304783db6fe2829";
+export const SAFEHOUSE_SHA256 = "523df1f541b880c09a5464d01462f120516a593165528ded839f7dcfeee913c9";
 export const SAFEHOUSE_MAX_BYTES = 1024 * 1024;
 export const BUNDLED_SAFEHOUSE_PATH: string = bundledSafehouseAsset;
 

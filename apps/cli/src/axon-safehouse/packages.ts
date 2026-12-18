@@ -1,6 +1,6 @@
 import type { Dirent } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join, parse } from "node:path";
 
 import { canonicalPath, isWithin } from "./filesystem.ts";
 
@@ -49,6 +49,8 @@ const HOME_PACKAGE_PATHS = [
   ".local/pipx/venvs",
   ".local/share/pipx/venvs",
   ".local/share/uv/tools",
+  // uv virtualenv interpreters link here, independently of the python3 on PATH.
+  ".local/share/uv/python",
   ".local/share/claude",
   ".claude/local",
   ".claude/plugins",
@@ -149,6 +151,7 @@ async function projectPackagePaths(roots: readonly string[]): Promise<string[]> 
 async function linkedPackagePaths(
   paths: readonly string[],
   editableRoots: readonly string[],
+  home: string,
 ): Promise<string[]> {
   const targets = new Set<string>();
   const directories = [...paths];
@@ -161,6 +164,44 @@ async function linkedPackagePaths(
     } catch (error) {
       if (skippableScanError(error)) continue;
       throw error;
+    }
+    // Virtualenvs keep interpreter links one level below the dependency root.
+    // Follow only bin/python*, not arbitrary links or installed library trees.
+    const virtualenv = await lstat(join(directory, "pyvenv.cfg")).catch((error: unknown) => {
+      if (skippableScanError(error)) return undefined;
+      throw error;
+    });
+    if (virtualenv?.isFile()) {
+      const binaryDirectory = join(directory, "bin");
+      let binaries: Dirent[] = [];
+      try {
+        binaries = await readdir(binaryDirectory, { withFileTypes: true });
+      } catch (error) {
+        if (!skippableScanError(error)) throw error;
+      }
+      for (const binary of binaries) {
+        if (!binary.isSymbolicLink() || !/^python(?:[0-9]+(?:\.[0-9]+)*)?$/.test(binary.name))
+          continue;
+        try {
+          const target = await canonicalPath(join(binaryDirectory, binary.name));
+          if (
+            basename(dirname(target)) !== "bin" ||
+            !/^python(?:[0-9]+(?:\.[0-9]+)*)?$/.test(basename(target))
+          )
+            continue;
+          const runtime = dirname(dirname(target));
+          // Never turn a malformed interpreter link into a home/root/source grant.
+          if (
+            runtime === parse(runtime).root ||
+            isWithin(runtime, home) ||
+            editableRoots.some((root) => isWithin(runtime, root) || isWithin(root, runtime))
+          )
+            continue;
+          targets.add(runtime);
+        } catch (error) {
+          if (!skippableScanError(error)) throw error;
+        }
+      }
     }
     for (const entry of entries) {
       const path = join(directory, entry.name);
@@ -203,7 +244,10 @@ async function scanInstalledPackagePaths(
     }
   }
   const packages = [
-    ...new Set([...canonical, ...(await linkedPackagePaths(canonical, editableRoots))]),
+    ...new Set([
+      ...canonical,
+      ...(await linkedPackagePaths(canonical, editableRoots, await canonicalPath(home))),
+    ]),
   ];
   // A parent package store already protects its descendants; avoid repeating
   // those exclusions in every generated Seatbelt grant.

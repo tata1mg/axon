@@ -41,6 +41,7 @@ import {
 } from "./settings-defaults.ts";
 import { type PiSetupResult, preparePiSetup } from "./setup/index.ts";
 import { inspectPiPackages } from "./setup/packages/doctor.ts";
+import { piOptionTokens } from "./setup/packages/invocation.ts";
 import { createTelemetryOverrides } from "./telemetry-environment.ts";
 import { createTerminalPermissionsOverrides } from "./terminal-permissions-environment.ts";
 import { createTuiDefaultModelOverrides } from "./tui-default-model.ts";
@@ -81,6 +82,14 @@ export function createPiAdapter(): HarnessAdapter {
       // Ordinary sessions reference the immutable, verified runtime directory
       // that setup materialized. Administration is forwarded untouched.
       const resourceArguments = setup.materialization?.arguments ?? [];
+      const safehouseMcpEnabled =
+        setup.invocationKind !== "administrative" &&
+        context.axonSafehouse?.disabled !== true &&
+        resourceArguments.some((argument) => argument.endsWith("/safehouse-mcp.ts")) &&
+        !piOptionTokens(userArguments).includes("--no-mcp");
+      // Select one connector explicitly instead of making Pi omit its built-in
+      // after a /mcp collision, which produces a startup extension warning.
+      const mcpArguments = safehouseMcpEnabled ? ["--no-mcp"] : [];
       let relay: AuthenticatedRequestRelay | undefined;
       let litellmOverrides: EnvironmentOverrides = {
         PI_AXON_AUTH_RELAY_URL: undefined,
@@ -336,7 +345,7 @@ export function createPiAdapter(): HarnessAdapter {
           : [];
       return Object.freeze({
         executable: context.executable,
-        arguments: [...resourceArguments, ...themeArguments, ...userArguments],
+        arguments: [...resourceArguments, ...themeArguments, ...mcpArguments, ...userArguments],
         environment: createPiEnvironment(
           context.environment,
           context.paths,
@@ -345,6 +354,9 @@ export function createPiAdapter(): HarnessAdapter {
           webSearchOverrides,
           terminalPermissionsOverrides,
           featureOverrides,
+          // Distinguish the launcher's built-in selection flag from a user's
+          // --no-mcp. Always replace inherited state, including nested Axon runs.
+          { PI_AXON_SAFEHOUSE_MCP: safehouseMcpEnabled ? "enabled" : "disabled" },
           await createPiLoggingOverrides(context.paths, context.environment),
           createProgramResumeOverrides(context.environment, {
             interactive: setup.invocationKind === "interactive",

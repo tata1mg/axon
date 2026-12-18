@@ -32,6 +32,9 @@ import piOrgTelemetryExtensionAsset from "../harnesses/pi/resources/extensions/p
 import requestContextExtensionAsset from "../harnesses/pi/resources/extensions/request-context.mjs" with {
   type: "file",
 };
+import safehouseMcpExtensionAsset from "../harnesses/pi/resources/extensions/safehouse-mcp.ts" with {
+  type: "file",
+};
 import sessionBackupExtensionAsset from "../harnesses/pi/resources/extensions/session-backup.mjs" with {
   type: "file",
 };
@@ -66,6 +69,12 @@ import {
   type PiResourceManifestEntry,
   parseAxonManifest,
 } from "../harnesses/pi/setup/packages/manifest.ts";
+
+const SAFEHOUSE_MCP_RESOURCE = Object.freeze({
+  id: "safehouse-mcp",
+  type: "extension",
+  destination: "pi/extensions/safehouse-mcp.ts",
+}) satisfies PiResourceManifestEntry;
 
 const SESSION_BACKUP_RESOURCE = Object.freeze({
   id: "session-backup",
@@ -203,7 +212,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "34",
+  revision: "36",
   pi: {
     packages: [
       {
@@ -246,6 +255,7 @@ export const AXON_MANIFEST = parseAxonManifest({
       AXON_CHANGELOG_RESOURCE,
       AXON_UPDATE_NOTICE_RESOURCE,
       AXON_AUTH_RESOURCE,
+      SAFEHOUSE_MCP_RESOURCE,
       CUSTOM_AGENTS_RESOURCE,
       CUSTOM_WORKFLOWS_RESOURCE,
       CUSTOM_RUN_RESOURCE,
@@ -273,6 +283,10 @@ export interface EmbeddedPiResource extends PiResourceManifestEntry {
 }
 
 export const EMBEDDED_PI_RESOURCES = Object.freeze([
+  Object.freeze({
+    ...SAFEHOUSE_MCP_RESOURCE,
+    sourcePath: safehouseMcpExtensionAsset as unknown as string,
+  }),
   Object.freeze({
     ...MANAGED_CONFIG_RESOURCE,
     sourcePath: managedConfigExtensionAsset as unknown as string,

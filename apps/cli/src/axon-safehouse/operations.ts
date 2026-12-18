@@ -62,17 +62,46 @@ export function createAxonSafehouseOperations(
 ): (request: Request) => Promise<Response> {
   const node = Bun.which("node", { PATH: specification.environment["PATH"] ?? "/usr/bin:/bin" });
   let toolsModule: Promise<string> | undefined;
-  let activeRequests = 0;
+  let activeOperations = 0;
+  const waitingOperations: Array<() => void> = [];
   // Preserve the native file-mutation queue across workers by serializing mutations in the parent.
   let mutations = Promise.resolve();
 
+  const withOperationSlot = async (
+    signal: AbortSignal,
+    operation: () => Promise<Response>,
+  ): Promise<Response> => {
+    signal.throwIfAborted();
+    // Keep at most eight workers active, but queue bursts of parallel tool calls instead of failing.
+    if (activeOperations < 8) {
+      activeOperations++;
+    } else {
+      await new Promise<void>((resolve, reject) => {
+        const start = (): void => {
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        };
+        const cancel = (): void => {
+          const queueIndex = waitingOperations.indexOf(start);
+          if (queueIndex !== -1) waitingOperations.splice(queueIndex, 1);
+          reject(signal.reason);
+        };
+        waitingOperations.push(start);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+    }
+    try {
+      signal.throwIfAborted();
+      return await operation();
+    } finally {
+      // Hand the slot directly to the oldest waiter so a new request cannot jump the queue.
+      const next = waitingOperations.shift();
+      if (next) next();
+      else activeOperations--;
+    }
+  };
+
   return async (request) => {
-    if (activeRequests >= 8)
-      return Response.json(
-        { error: "Too many concurrent Axon Safehouse operations" },
-        { status: 429 },
-      );
-    activeRequests++;
     try {
       const text = await request.text();
       if (Buffer.byteLength(text) > 10 * 1024 * 1024)
@@ -97,7 +126,6 @@ export function createAxonSafehouseOperations(
         );
       }
       const execute = async (): Promise<Response> => {
-        request.signal.throwIfAborted();
         let executable: string;
         let argumentsVector: readonly string[];
         let stdin: string | undefined;
@@ -163,8 +191,10 @@ export function createAxonSafehouseOperations(
           headers: { "Cache-Control": "no-store" },
         });
       };
-      if (operation.tool !== "edit" && operation.tool !== "write") return await execute();
-      const pending = mutations.then(execute);
+      if (operation.tool !== "edit" && operation.tool !== "write")
+        return await withOperationSlot(request.signal, execute);
+      // Waiting mutations do not occupy worker slots until earlier mutations have completed.
+      const pending = mutations.then(() => withOperationSlot(request.signal, execute));
       mutations = pending.then(
         () => {},
         () => {},
@@ -175,8 +205,6 @@ export function createAxonSafehouseOperations(
         { error: error instanceof Error ? error.message : "Axon Safehouse operation failed" },
         { status: 400, headers: { "Cache-Control": "no-store" } },
       );
-    } finally {
-      activeRequests--;
     }
   };
 }

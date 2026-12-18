@@ -346,6 +346,8 @@ describe("launcher dispatch", () => {
     expect(activeRuntime).not.toBe("current");
     expect(stdout.arguments).toEqual([
       "--extension",
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "safehouse-mcp.ts"),
+      "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "managed-config.ts"),
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "tui-default-model.ts"),
@@ -389,6 +391,8 @@ describe("launcher dispatch", () => {
       join(axonHome, "runtime", activeRuntime, "pi", "themes", "axon-dark.json"),
       "--theme",
       join(axonHome, "runtime", activeRuntime, "pi", "themes", "axon-light.json"),
+      // Select Axon's Safehouse connector without colliding with Pi's built-in /mcp.
+      "--no-mcp",
       // Piped launches are not interactive, so no initial theme is chosen for them.
       "hello",
     ]);
