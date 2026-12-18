@@ -18,6 +18,24 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.4.0-beta.3",
+    markdown: `## 1.4.0-beta.3
+
+### Changed
+- Updated Agent Safehouse to 0.14.0.
+- Local Chrome DevTools MCP launches on macOS default to an isolated, headless browser inside Safehouse. Chromium's inner sandbox is disabled because macOS rejects nested sandboxes; Safehouse filesystem restrictions remain enforced, but browser defense-in-depth is reduced. Set \`AXON_MCP_BROWSER_SANDBOX=strict\` in the server's environment to opt out, or connect to a separately managed browser over CDP.
+
+### Fixed
+- Stdio MCP servers receive persistent per-project, per-server home and cache directories, plus managed temporary storage, avoiding permission errors from tools that write to the host home. Explicit server environment overrides remain authoritative.
+- Removed duplicate \`/mcp\` registration warnings during startup and workflow runs while preserving \`--no-mcp\` and Safehouse transport isolation.
+- GitHub CLI commands can use saved macOS Keychain credentials through private, per-invocation configuration snapshots without granting sandboxed tools direct Keychain access. Explicit filesystem denials remain enforced.
+- Python virtual environments, including uv-managed interpreters, resolve their linked runtimes inside Safehouse.
+- Bursts of file and shell tool calls queue behind the eight-worker limit instead of failing with concurrent-operation errors.
+- Failed Git metadata reads no longer block model requests; tracing continues without stale Git fields and retries metadata collection on the next refresh.
+- Model recommendations no longer fail when a model catalog reports an unknown or invalid context window.
+- Running the stable installer over a beta installation preserves the installed binary and prints explicit channel-switch commands instead of prompting through a piped shell.`,
+  },
+  {
     version: "1.4.0-beta.2",
     markdown: `## 1.4.0-beta.2
 
