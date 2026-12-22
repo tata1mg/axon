@@ -18,6 +18,15 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.4.0-beta.4",
+    markdown: `## 1.4.0-beta.4
+
+### Fixed
+- Switching between stable and beta no longer hides installed MCP servers. Server definitions, OAuth credentials, and Axon Hub install tracking are shared across channels; settings, packages, and runtimes remain channel-specific.
+- Existing beta MCP state is merged into the shared configuration with private backups, preserving existing shared entries when names conflict.
+- Stable and beta sessions share MCP OAuth refresh locks, preventing simultaneous refreshes from racing on the same credentials.`,
+  },
+  {
     version: "1.4.0-beta.3",
     markdown: `## 1.4.0-beta.3
 
