@@ -451,6 +451,36 @@ Stay within the delegated task and permitted tools. Do not assume the parent con
 ## Failure handling
 Report missing context or blocked access; never claim incomplete work succeeded.`;
 
+/** RPC clients may omit editor prefills or require a nonempty answer for text fields. */
+export async function chooseDefinitionValue(
+  ctx: ExtensionCommandContext,
+  title: string,
+  fallback: { label: string; value: string },
+  enter: () => Promise<string | undefined>,
+): Promise<string | undefined> {
+  if (ctx.mode !== "rpc") return enter();
+  const custom = "Enter text";
+  const choice = await ctx.ui.select(title, [fallback.label, custom]);
+  if (choice === fallback.label) return fallback.value;
+  if (choice === custom) return enter();
+  return undefined;
+}
+
+export function editDefinitionText(
+  ctx: ExtensionCommandContext,
+  title: string,
+  prefill?: string,
+): Promise<string | undefined> {
+  const enter = () => ctx.ui.editor(title, prefill);
+  if (!prefill) return enter();
+  return chooseDefinitionValue(
+    ctx,
+    `${title}\n\nCurrent or suggested text:\n${prefill}`,
+    { label: "Use text shown above", value: prefill },
+    enter,
+  );
+}
+
 async function collectAgent(
   initialName: string,
   ctx: ExtensionCommandContext,
@@ -472,7 +502,7 @@ async function collectAgent(
   }
   const description = (
     existing
-      ? await ctx.ui.editor("When should Pi use this agent?", existing.description)
+      ? await editDefinitionText(ctx, "When should Pi use this agent?", existing.description)
       : await ctx.ui.input("When should Pi use this agent?")
   )?.trim();
   if (description === undefined) return;
@@ -481,7 +511,11 @@ async function collectAgent(
     return;
   }
   const systemPrompt = (
-    await ctx.ui.editor("Agent system prompt", existing?.systemPrompt ?? AGENT_INSTRUCTION_TEMPLATE)
+    await editDefinitionText(
+      ctx,
+      "Agent system prompt",
+      existing?.systemPrompt ?? AGENT_INSTRUCTION_TEMPLATE,
+    )
   )?.trim();
   if (systemPrompt === undefined) return;
   if (!systemPrompt || Buffer.byteLength(systemPrompt, "utf8") > 64 * 1024) {

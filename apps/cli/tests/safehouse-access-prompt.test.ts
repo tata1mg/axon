@@ -179,7 +179,7 @@ test.each(["/", homedir()])(
     expect((await readFilesystemPreferences(paths, project)).readPaths).toEqual([]);
     const approved = await request(`ls: ${scope}: Operation not permitted`);
     if (!approved) throw new Error("expected a second access request");
-    const child = join(scope, `axon-missing-${crypto.randomUUID()}`);
+    const child = join(await realpath(scope), `axon-missing-${crypto.randomUUID()}`);
     expect(await request(`mkdir: ${child}: Permission denied`)).toBeUndefined();
     const approval = await review(approved, "allow-read");
     expect(approval.saved).toBe(true);

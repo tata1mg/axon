@@ -173,7 +173,8 @@ export async function createFilesystemAccessRequest(options: {
   const project = await resolveFilesystemProject(options.paths, options.project);
   const original = await readFilesystemPreferences(options.paths, project);
   const protectedPaths = await protectedFilesystemPaths(options.paths, policy);
-  const packagePaths = packagePathScan(project, original);
+  const home = await canonicalPath(homedir());
+  const packagePaths = packagePathScan(project, original, home);
   // Why no reviewable request was created; reported as a fixed code, never the path.
   let blockedReason: "protected" | "policy_disallows" | "already_allowed" | "unresolved" =
     "unresolved";
@@ -210,7 +211,7 @@ export async function createFilesystemAccessRequest(options: {
         }
       }
       // Never infer a whole-disk or home grant from a nonexistent descendant in a diagnostic.
-      if (path !== requestedPath && (dirname(path) === path || isWithin(path, homedir()))) {
+      if (path !== requestedPath && (dirname(path) === path || isWithin(path, home))) {
         allPathsReviewable = false;
         continue;
       }
@@ -293,10 +294,10 @@ function targetScopes(targets: readonly AccessTarget[]): string {
 function packagePathScan(
   project: string,
   original: FilesystemPreferences,
+  home: string,
 ): () => Promise<readonly string[]> {
   let scan: Promise<readonly string[]> | undefined;
   return () => {
-    const home = homedir();
     scan ??= installedPackagePaths(
       home,
       [project, ...original.readPaths, ...original.writePaths].filter(
@@ -348,7 +349,7 @@ async function requestModes(
   original: FilesystemPreferences,
   policy: AxonSafehousePolicy,
 ): Promise<Map<AccessTarget, AccessMode[]>> {
-  const packagePaths = packagePathScan(request.project, original);
+  const packagePaths = packagePathScan(request.project, original, await canonicalPath(homedir()));
   const denied = [...original.denyPaths, ...(await protectedFilesystemPaths(paths, policy))];
   const modes = new Map<AccessTarget, AccessMode[]>();
   for (const target of request.targets) {
@@ -413,7 +414,8 @@ async function describeAccessRequest(
   liveGrant: boolean,
 ): Promise<string> {
   const action = TOOL_ACTIONS[request.tool] ?? `use ${request.tool}`;
-  const broad = targets.filter((target) => isBroadFilesystemScope(target.path, homedir()));
+  const home = await canonicalPath(homedir());
+  const broad = targets.filter((target) => isBroadFilesystemScope(target.path, home));
   const footer = [
     ...(broad.length
       ? [

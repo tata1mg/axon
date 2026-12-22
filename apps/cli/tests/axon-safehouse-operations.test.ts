@@ -3,10 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  createFilesystemAccessRelay,
-  registerFilesystemAccessReviewer,
-} from "../src/axon-safehouse/access-relay.ts";
+import { registerFilesystemAccessReviewer } from "../src/axon-safehouse/access-relay.ts";
 import {
   type AccessDecision,
   runFilesystemAccessPrompt,
@@ -14,6 +11,7 @@ import {
 import type { AxonSafehousePolicy } from "../src/axon-safehouse/contracts.ts";
 import { readFilesystemPreferences } from "../src/axon-safehouse/filesystem.ts";
 import { createAxonSafehouseOperations } from "../src/axon-safehouse/operations.ts";
+import { startAuthenticatedRequestRelay } from "../src/cli/auth/request-relay.ts";
 import type { AxonSafehouseMenuUI } from "../src/cli/commands/axon-safehouse.ts";
 import { createAxonSafehouseShellOperations } from "../src/harnesses/pi/resources/extensions/axon.ts";
 import type { AxonSafehouseSession } from "../src/launcher/contracts.ts";
@@ -111,7 +109,12 @@ test.each([
   "asks before granting %s access via the /tmp alias (%s) and retries only after approval",
   async (kind, choice) => {
     const { authorize, command, execute, paths, project, scratch, calls } = await setup({ kind });
-    const relay = createFilesystemAccessRelay(paths, project, authorize);
+    const relay = startAuthenticatedRequestRelay(paths, {
+      cwd: project,
+      axonSafehouseUi: "rpc",
+      axonSafehouseOperation: execute,
+      axonSafehouseConfigurationPolicy: authorize,
+    });
     const prompting = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<typeof choice>();
     const ui = {
@@ -128,19 +131,13 @@ test.each([
     const unregister = registerFilesystemAccessReviewer(paths, (id, signal) =>
       runFilesystemAccessPrompt(paths, project, id, ui, { signal, authorize, liveGrant: true }),
     );
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: (request) =>
-        new URL(request.url).pathname.endsWith("/access")
-          ? relay.handle(request)
-          : execute(request),
-    });
-    process.env["PI_AXON_AUTH_RELAY_URL"] = server.url.href;
+    process.env["PI_AXON_AUTH_RELAY_URL"] = relay.origin;
+    process.env["PI_AXON_AUTH_RELAY_KEY"] = relay.capability;
     try {
       const operations = createAxonSafehouseShellOperations(undefined, async (id) => {
-        const response = await fetch(new URL("/_axon/axon-safehouse/access", server.url), {
+        const response = await fetch(new URL("/_axon/axon-safehouse/access", relay.origin), {
           method: "POST",
+          headers: { Authorization: `Bearer ${relay.capability}` },
           body: JSON.stringify({ accessRequest: id }),
         });
         expect(response.ok).toBe(true);
@@ -181,7 +178,6 @@ test.each([
       answer.resolve(choice);
       unregister();
       relay.dispose();
-      await server.stop(true);
     }
   },
 );

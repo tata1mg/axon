@@ -225,8 +225,13 @@ export function createPiAdapter(): HarnessAdapter {
             : {}),
           ...(context.authenticationDeferred ? { signedOut: { session: encryptedSession } } : {}),
           allowTelemetry: config?.telemetry?.enabled === true,
-          allowAxonSafehouseConfiguration:
-            !axonSafehouse.disabled && setup.invocationKind === "interactive",
+          ...(!axonSafehouse.disabled && !context.catalogOnly
+            ? setup.rpc
+              ? { axonSafehouseUi: "rpc" }
+              : setup.invocationKind === "interactive"
+                ? { axonSafehouseUi: "tui" }
+                : {}
+            : {}),
           axonSafehouseConfigurationPolicy: () => axonSafehouse.configurationPolicy(),
           ...(axonSafehouse.startupPolicy
             ? { axonSafehouseStartupPolicy: axonSafehouse.startupPolicy }

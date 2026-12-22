@@ -139,13 +139,15 @@ describe("Axon Safehouse configuration relay", () => {
       }
     };
 
-    expect(await status({ cwd: project, allowAxonSafehouseConfiguration: true })).toBe(404);
-    expect(
-      await status({
-        cwd: project,
-        allowAxonSafehouseConfiguration: true,
-        axonSafehouseConfigurationPolicy: async () => ({}) as AxonSafehousePolicy,
-      }),
-    ).toBe(200);
+    for (const axonSafehouseUi of ["tui", "rpc"] as const) {
+      expect(await status({ cwd: project, axonSafehouseUi })).toBe(404);
+      expect(
+        await status({
+          cwd: project,
+          axonSafehouseUi,
+          axonSafehouseConfigurationPolicy: async () => ({}) as AxonSafehousePolicy,
+        }),
+      ).toBe(200);
+    }
   });
 });

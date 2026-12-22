@@ -504,8 +504,9 @@ export function startAuthenticatedRequestRelay(
   options: {
     readonly allowPiConfigRefresh?: boolean;
     readonly allowTelemetry?: boolean;
-    readonly allowAxonSafehouseConfiguration?: boolean;
-    /** Required for /safehouse saves: validates against the invocation's compiled policy. */
+    /** TUI can open the terminal settings editor; RPC reviews are answered on the parent RPC pipe. */
+    readonly axonSafehouseUi?: "tui" | "rpc";
+    /** Required for filesystem approvals and settings saves; validates the compiled policy. */
     readonly axonSafehouseConfigurationPolicy?: () => Promise<AxonSafehousePolicy>;
     /** Display only: lets /safehouse show administrator grants without refetching. */
     readonly axonSafehouseStartupPolicy?: AxonSafehousePolicy;
@@ -525,14 +526,15 @@ export function startAuthenticatedRequestRelay(
   diagnostics.protectSecret(capability);
   const session = createRelaySession(paths, diagnostics.protectSecret);
   const backupRelay = createBackupRelay(paths);
-  // Without the invocation's policy check the editor fails closed instead of using a fresh policy.
+  // Both interactive surfaces need the access relay. Only TUI may open the terminal editor.
+  // Without the invocation's policy check neither surface may offer grants.
   const axonSafehouseConfiguration =
-    options.allowAxonSafehouseConfiguration && options.axonSafehouseConfigurationPolicy
+    options.axonSafehouseUi && options.axonSafehouseConfigurationPolicy
       ? createAxonSafehouseConfigurationRelay(
           paths,
           options.cwd ?? process.cwd(),
           options.axonSafehouseConfigurationPolicy,
-          options.prepareAxonSafehouseRestart,
+          options.axonSafehouseUi === "tui" ? options.prepareAxonSafehouseRestart : undefined,
           options.axonSafehouseStartupPolicy,
         )
       : undefined;
