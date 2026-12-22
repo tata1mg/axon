@@ -54,7 +54,13 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-async function setup(protectedPath = false) {
+async function setup({
+  kind = "write",
+  protectedPath = false,
+}: {
+  kind?: "read" | "write";
+  protectedPath?: boolean;
+} = {}) {
   const project = join(root, "project");
   const scratch = join(root, "private", "tmp");
   const alias = join(root, "tmp");
@@ -63,7 +69,11 @@ async function setup(protectedPath = false) {
   await symlink(scratch, alias);
   const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
   const authorize = async () => ({ ...policy, protectedPaths: protectedPath ? [scratch] : [] });
-  const diagnostic = `mktemp: mkstemp failed on ${join(alias, "file.XXXXXX")}: Operation not permitted`;
+  const command = kind === "read" ? "ls /tmp" : "mktemp -d /tmp/dir.XXXXXX";
+  const diagnostic =
+    kind === "read"
+      ? `ls: ${alias}: Operation not permitted`
+      : `mktemp: mkdtemp failed on ${join(alias, "dir.XXXXXX")}: Operation not permitted`;
   let calls = 0;
   const session: AxonSafehouseSession = {
     configurationPolicy: authorize,
@@ -74,8 +84,12 @@ async function setup(protectedPath = false) {
       calls++;
       if (spec.arguments[1] === "pwd")
         return { exitCode: 0, signalCode: null, stdout: project, stderr: "" };
-      if ((await readFilesystemPreferences(paths, project)).writePaths.includes(scratch))
-        return { exitCode: 0, signalCode: null, stdout: join(alias, "file.fixture"), stderr: "" };
+      const preferences = await readFilesystemPreferences(paths, project);
+      if (
+        preferences.writePaths.includes(scratch) ||
+        (kind === "read" && preferences.readPaths.includes(scratch))
+      )
+        return { exitCode: 0, signalCode: null, stdout: "dir.fixture", stderr: "" };
       return { exitCode: 1, signalCode: null, stdout: "", stderr: diagnostic };
     },
     dispose() {},
@@ -85,13 +99,18 @@ async function setup(protectedPath = false) {
     { executable: "pi", arguments: [], cwd: project, environment: {} },
     paths,
   );
-  return { authorize, diagnostic, execute, paths, project, scratch, calls: () => calls };
+  return { authorize, command, diagnostic, execute, paths, project, scratch, calls: () => calls };
 }
 
-test.each(["no", "allow-write"] as const)(
-  "waits for the in-chat decision (%s) and does not replay a shell command",
-  async (choice) => {
-    const { authorize, execute, paths, project, scratch, calls } = await setup();
+test.each([
+  ["read", "no"],
+  ["read", "allow-read"],
+  ["write", "no"],
+  ["write", "allow-write"],
+] as const)(
+  "asks before granting %s access via the /tmp alias (%s) and does not replay the shell command",
+  async (kind, choice) => {
+    const { authorize, command, execute, paths, project, scratch, calls } = await setup({ kind });
     const relay = createFilesystemAccessRelay(paths, project, authorize);
     const prompting = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<typeof choice>();
@@ -135,25 +154,25 @@ test.each(["no", "allow-write"] as const)(
           output += data.toString();
         },
       };
-      const running = operations
-        .exec("mktemp /tmp/file.XXXXXX", project, options)
-        .then((result) => {
-          completed = true;
-          return result;
-        });
+      const running = operations.exec(command, project, options).then((result) => {
+        completed = true;
+        return result;
+      });
       await Promise.race([prompting.promise, running]);
       expect(completed).toBe(false);
-      expect((await readFilesystemPreferences(paths, project)).writePaths).toEqual([]);
+      const before = await readFilesystemPreferences(paths, project);
+      expect(before.readPaths).toEqual([]);
+      expect(before.writePaths).toEqual([]);
       answer.resolve(choice);
       expect((await running).exitCode).toBe(1);
       expect(calls()).toBe(1);
       expect(output).toContain(
         choice === "no" ? "not granted" : "The failed operation was not replayed",
       );
-      expect((await readFilesystemPreferences(paths, project)).writePaths).toEqual(
-        choice === "no" ? [] : [scratch],
-      );
-      const nextCommand = choice === "no" ? "pwd" : "mktemp /tmp/file.XXXXXX";
+      const after = await readFilesystemPreferences(paths, project);
+      expect(after.readPaths).toEqual(choice === "allow-read" ? [scratch] : []);
+      expect(after.writePaths).toEqual(choice === "allow-write" ? [scratch] : []);
+      const nextCommand = choice === "no" ? "pwd" : command;
       expect((await operations.exec(nextCommand, project, options)).exitCode).toBe(0);
       expect(calls()).toBe(2);
     } finally {
@@ -166,14 +185,14 @@ test.each(["no", "allow-write"] as const)(
 );
 
 test("a protected path reports the denial without offering a grant", async () => {
-  const { diagnostic, execute, paths, project } = await setup(true);
+  const { command, diagnostic, execute, paths, project } = await setup({ protectedPath: true });
   const response = await execute(
     new Request("http://127.0.0.1/", {
       method: "POST",
       body: JSON.stringify({
         tool: "shell",
         cwd: project,
-        input: { command: "mktemp /tmp/file.XXXXXX" },
+        input: { command },
       }),
     }),
   );

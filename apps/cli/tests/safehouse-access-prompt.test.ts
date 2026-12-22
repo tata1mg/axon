@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
@@ -10,6 +10,8 @@ import {
 } from "../src/axon-safehouse/access-requests.ts";
 import type { AxonSafehousePolicy } from "../src/axon-safehouse/contracts.ts";
 import {
+  editFilesystemPreferences,
+  projectPathAccess,
   readFilesystemPreferences,
   saveFilesystemPreferences,
 } from "../src/axon-safehouse/filesystem.ts";
@@ -61,6 +63,13 @@ test.each([
     "/tmp/output.XXXXXX",
   ],
   ["ripgrep", "rg: /tmp/output: Operation not permitted (os error 1)", "/tmp/output"],
+  ["absolute executable", "/bin/ls: /: Operation not permitted", "/"],
+  ["GNU mkdir", "mkdir: cannot create directory ‘/mnt/output’: Permission denied", "/mnt/output"],
+  [
+    "Git config",
+    "warning: unable to access '/Users/user/.gitconfig': Permission denied",
+    "/Users/user/.gitconfig",
+  ],
   ["Node", "EPERM: operation not permitted, open '/tmp/output'", "/tmp/output"],
   ["Python", "PermissionError: [Errno 13] Permission denied: '/tmp/output'", "/tmp/output"],
 ])("finds the denied path in %s diagnostics", (_name, diagnostic, path) => {
@@ -126,6 +135,113 @@ test("asks once, in plain language, and keeps the path blocked on No", async () 
   expect(text).not.toContain("restarts");
   expect(text).not.toContain("Safehouse policy?");
   expect(offered).toEqual(["No, keep it blocked", "Allow read-only", "Allow read and write"]);
+});
+
+test.each(["/", homedir()])(
+  "reviews an explicit recursive grant for %s, not a blanket default",
+  async (scope) => {
+    const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+    const project = join(root, "project");
+    const otherProject = join(root, "other-project");
+    await mkdir(project);
+    await mkdir(otherProject);
+    const authorize = async () => policy;
+    const request = (diagnostic: string) =>
+      createFilesystemAccessRequest({
+        paths,
+        project,
+        cwd: project,
+        tool: "shell",
+        input: {},
+        diagnostic,
+        authorize,
+      });
+    const id = await request(`ls: ${scope}: Operation not permitted`);
+    if (!id) throw new Error("expected a reviewable access request");
+    const notes: string[] = [];
+    const review = async (requestId: string, choice: "no" | "allow-read" | "allow-write") =>
+      runFilesystemAccessPrompt(
+        paths,
+        project,
+        requestId,
+        {
+          intro() {},
+          note: (message: string) => notes.push(message),
+          outro() {},
+          select: async () => choice,
+        } as unknown as AxonSafehouseMenuUI,
+        { signal: new AbortController().signal, authorize, liveGrant: true },
+      );
+    expect(await review(id, "no")).toEqual({ saved: false });
+    expect(notes.join("\n")).toContain("Broad grant:");
+    expect((await readFilesystemPreferences(paths, project)).readPaths).toEqual([]);
+    const approved = await request(`ls: ${scope}: Operation not permitted`);
+    if (!approved) throw new Error("expected a second access request");
+    const child = join(scope, `axon-missing-${crypto.randomUUID()}`);
+    expect(await request(`mkdir: ${child}: Permission denied`)).toBeUndefined();
+    const approval = await review(approved, "allow-read");
+    expect(approval.saved).toBe(true);
+    const saved = await readFilesystemPreferences(paths, project);
+    expect(saved.readPaths).toEqual([await realpath(scope)]);
+    expect((await readFilesystemPreferences(paths, otherProject)).readPaths).toEqual([]);
+    expect(projectPathAccess(project, saved, project).write).toBe(true);
+    expect(projectPathAccess(project, saved, child)).toEqual({ read: true, write: false });
+    if (scope === "/") {
+      const write = await request("mkdir: /: Permission denied");
+      if (!write) throw new Error("expected a read-to-write upgrade request");
+      expect((await review(write, "allow-write")).saved).toBe(true);
+      expect((await readFilesystemPreferences(paths, project)).writePaths).toEqual(["/"]);
+    }
+  },
+);
+
+test("a narrower write approval does not upgrade its read-only parent", async () => {
+  const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+  const project = join(root, "project");
+  const external = join(root, "external");
+  const file = join(external, "notes.txt");
+  await mkdir(project);
+  await mkdir(external);
+  await writeFile(file, "test");
+  const original = await readFilesystemPreferences(paths, project);
+  const draft = await editFilesystemPreferences(
+    paths,
+    project,
+    original,
+    "allow-read",
+    external,
+    policy,
+  );
+  await saveFilesystemPreferences(paths, project, draft, original, policy);
+  const authorize = async () => policy;
+  const id = await createFilesystemAccessRequest({
+    paths,
+    project,
+    cwd: project,
+    tool: "write",
+    input: { path: file },
+    diagnostic: `EPERM: operation not permitted, open '${file}'`,
+    authorize,
+  });
+  if (!id) throw new Error("expected a reviewable access request");
+  const granted = await runFilesystemAccessPrompt(
+    paths,
+    project,
+    id,
+    {
+      intro() {},
+      note() {},
+      outro() {},
+      select: async () => "allow-write",
+    } as unknown as AxonSafehouseMenuUI,
+    { signal: new AbortController().signal, authorize, liveGrant: true },
+  );
+  expect(granted.saved).toBe(true);
+  const saved = await readFilesystemPreferences(paths, project);
+  expect(saved.readPaths).toEqual([external]);
+  expect(saved.writePaths).toEqual([file]);
+  expect(projectPathAccess(project, saved, file).write).toBe(true);
+  expect(projectPathAccess(project, saved, join(external, "sibling")).write).toBe(false);
 });
 
 test("never prompts for a scope the project can already write (bare `ls ..` entries)", async () => {

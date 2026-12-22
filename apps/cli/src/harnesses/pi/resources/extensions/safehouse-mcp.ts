@@ -17,9 +17,8 @@ type McpCredentials = NonNullable<
   NonNullable<Parameters<typeof createMcpExtension>[0]>["credentials"]
 >;
 
-// Configuration subset of GIT_USER_PATHS and MCP_USER_PATHS in axon-safehouse/filesystem.ts.
-// These links preserve existing authentication lookups, not filesystem grants:
-// Seatbelt still checks the real target and enforces backend/user denials.
+// These links preserve authentication lookups, not filesystem grants. Seatbelt checks
+// the real target; external host configuration still needs a project grant.
 const SHARED_HOME_PATHS = [
   ".ssh",
   ".gitconfig",

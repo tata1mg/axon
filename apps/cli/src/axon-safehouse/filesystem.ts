@@ -23,21 +23,6 @@ const PROTECTED_HOME_PATHS = [
   "Library/Keychains",
 ];
 
-// Git uses normal user configuration, credential helpers and SSH authentication.
-// Explicit backend/user filesystem denials still override these grants.
-export const GIT_USER_PATHS = [
-  ".ssh",
-  ".gitconfig",
-  ".gitconfig.lock",
-  ".git-credentials",
-  ".git-credentials.lock",
-  ".config/git",
-  ".config/gh",
-  ".netrc",
-] as const;
-
-// MCP configuration, OAuth credentials and their locks are normal user-owned state.
-export const MCP_USER_PATHS = [".config/mcp"] as const;
 export const MCP_STATE_FILES = ["mcp.json", "mcp-auth.json"] as const;
 
 export const PI_STATE_FILES = [
@@ -118,6 +103,50 @@ export function isWithin(root: string, path: string): boolean {
   return difference !== ".." && !difference.startsWith(`..${sep}`) && !isAbsolute(difference);
 }
 
+export function isBroadFilesystemScope(path: string, home: string): boolean {
+  return (
+    dirname(path) === parse(path).root ||
+    isWithin(path, home) ||
+    path === "/private/var" ||
+    path === "/private/tmp" ||
+    path === "/private/etc" ||
+    path === "/System/Volumes/Data"
+  );
+}
+
+/** A more specific grant wins; a deny or a read-only project cannot be overridden. */
+export function projectPathAccess(
+  project: string,
+  preferences: FilesystemPreferences,
+  path: string,
+): { read: boolean; write: boolean } {
+  const longest = (roots: readonly string[]) =>
+    roots.reduce(
+      (length, root) => (isWithin(root, path) ? Math.max(length, root.length) : length),
+      0,
+    );
+  if (preferences.denyPaths.some((denied) => isWithin(denied, path)))
+    return { read: false, write: false };
+  const inProject = isWithin(project, path);
+  const readOnly = longest(preferences.readPaths);
+  const writable = longest([
+    ...preferences.writePaths,
+    ...(preferences.projectMode === "read-write" ? [project] : []),
+  ]);
+  return {
+    read: inProject || readOnly > 0 || writable > 0,
+    write: writable > readOnly && !(inProject && preferences.projectMode === "read-only"),
+  };
+}
+
+export function filesystemControlDirectories(paths: AxonPaths): {
+  settings: string;
+  profiles: string;
+} {
+  const root = join(paths.home, "axon-safehouse");
+  return { settings: join(root, "filesystem"), profiles: join(root, "profiles") };
+}
+
 /** Resolve symlinks, including existing ancestors of not-yet-created deny targets. */
 export async function canonicalPath(path: string, cwd = process.cwd()): Promise<string> {
   if (
@@ -150,7 +179,7 @@ export async function filesystemPreferencesPath(paths: AxonPaths, cwd: string): 
 
 function preferencesPathForCheckout(paths: AxonPaths, checkout: string): string {
   const key = projectConfigurationKey(checkout);
-  return join(paths.home, "axon-safehouse", "filesystem", `${key}.json`);
+  return join(filesystemControlDirectories(paths).settings, `${key}.json`);
 }
 
 async function readSavedFilesystemPreferences(destination: string): Promise<FilesystemPreferences> {
@@ -211,7 +240,8 @@ export async function protectedFilesystemPaths(
   });
   return Promise.all(
     [
-      // Axon's managed home is writable; the shared DeputyDev login stays protected.
+      // Permission decisions and compiled policies are parent-owned, even under a / grant.
+      ...Object.values(filesystemControlDirectories(paths)),
       paths.sharedAuthDirectory,
       ...PROTECTED_HOME_PATHS.map((path) => join(homedir(), path)),
       ...backendPaths,
@@ -346,7 +376,7 @@ export async function validateFilesystemPreferences(
 async function validatePreferencesForProject(
   paths: AxonPaths,
   project: string,
-  { home, axonHome }: ProjectBoundary,
+  { axonHome }: ProjectBoundary,
   value: FilesystemPreferences,
   policy?: AxonSafehousePolicy,
 ): Promise<FilesystemPreferences> {
@@ -390,15 +420,8 @@ async function validatePreferencesForProject(
           );
         continue;
       }
-      if (
-        path === parse(path).root ||
-        isWithin(path, home) ||
-        isWithin(path, axonHome) ||
-        isWithin(axonHome, path)
-      )
-        throw axonSafehouseFailure(
-          "Filesystem grants cannot include home roots or Axon-managed storage",
-        );
+      if (isWithin(axonHome, path))
+        throw axonSafehouseFailure("Filesystem grants cannot target Axon-managed storage");
       if (protectedPaths.some((protectedPath) => isWithin(protectedPath, path)))
         throw axonSafehouseFailure(`This path is protected: ${path}`);
       let info: Awaited<ReturnType<typeof lstat>>;
@@ -501,10 +524,6 @@ export async function saveFilesystemPreferences(
         );
       if (options?.liveGrant) {
         const project = await resolveFilesystemProject(paths, cwd);
-        const writableRoots = [
-          ...(current.projectMode === "read-write" ? [project] : []),
-          ...current.writePaths,
-        ];
         // Live approvals may only expand access. Revocations require replacing Pi,
         // whose compiled profile could otherwise retain the removed permissions.
         if (
@@ -517,8 +536,7 @@ export async function saveFilesystemPreferences(
           ) ||
           validated.readPaths.some(
             (path) =>
-              !current.readPaths.includes(path) &&
-              writableRoots.some((root) => isWithin(root, path) || isWithin(path, root)),
+              !current.readPaths.includes(path) && projectPathAccess(project, current, path).write,
           )
         )
           throw axonSafehouseFailure("Revoking filesystem access requires the /safehouse editor");
