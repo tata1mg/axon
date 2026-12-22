@@ -116,4 +116,16 @@ describe("AXON_IGNORE_OFFLINE", () => {
     ]);
     expect(environment["PI_OFFLINE"]).toBeUndefined();
   });
+
+  test.each([
+    { prefix: ["--no-safehouse", "pi"] },
+    { prefix: ["--no-safehouse"] },
+    { prefix: ["pi", "--no-safehouse"] },
+  ])("applies to Safehouse opt-out launches with %j", ({ prefix }) => {
+    const environment: NodeJS.ProcessEnv = { AXON_IGNORE_OFFLINE: "1", PI_OFFLINE: "1" };
+    expect(
+      prepareLaunchArguments([...prefix, "--offline", "--", "--offline"], environment),
+    ).toEqual([...prefix, "--", "--offline"]);
+    expect(environment["PI_OFFLINE"]).toBeUndefined();
+  });
 });

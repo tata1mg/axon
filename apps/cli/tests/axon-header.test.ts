@@ -11,7 +11,9 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import { PI_INSTALL_VERSION } from "../src/harnesses/pi/installation.ts";
-import axonExtension from "../src/harnesses/pi/resources/extensions/axon.ts";
+import axonExtension, {
+  reviewAxonSafehouseAccessRequest,
+} from "../src/harnesses/pi/resources/extensions/axon.ts";
 
 type HeaderFactory = NonNullable<Parameters<ExtensionContext["ui"]["setHeader"]>[0]>;
 type Header = ReturnType<HeaderFactory> & { setExpanded(value: boolean): void };
@@ -21,6 +23,7 @@ const environmentKeys = [
   "PI_AXON_AUTH_RELAY_URL",
   "PI_AXON_AUTH_RELAY_KEY",
   "PI_AXON_RELAY_LOG_FILE",
+  "PI_AXON_SAFEHOUSE",
   "PI_CODING_AGENT_SESSION_DIR",
 ] as const;
 let savedEnvironment: Record<string, string | undefined>;
@@ -62,6 +65,7 @@ function setup(mode: ExtensionContext["mode"] = "tui", cwd?: string) {
   const emitTerminal = (data: unknown) => listeners.get("axon:terminal-status")?.(data);
   const setHeader = mock((_factory: Parameters<ExtensionContext["ui"]["setHeader"]>[0]) => {});
   const setStatus = mock((_key: string, _text: string | undefined) => {});
+  const registerCommand = mock((_name: string) => {});
   axonExtension({
     events: {
       on(channel: string, handler: (data: unknown) => void) {
@@ -75,7 +79,7 @@ function setup(mode: ExtensionContext["mode"] = "tui", cwd?: string) {
     },
     registerProvider() {},
     registerEntryRenderer() {},
-    registerCommand() {},
+    registerCommand,
   } as unknown as ExtensionAPI);
   handlers.get("session_start")?.({}, {
     mode,
@@ -83,8 +87,16 @@ function setup(mode: ExtensionContext["mode"] = "tui", cwd?: string) {
     hasUI: mode === "tui" || mode === "rpc",
     ui: { setHeader, setStatus },
   } as unknown as ExtensionContext);
-  return { handlers, setHeader, setStatus, emitBackup, emitTerminal };
+  return { handlers, setHeader, setStatus, emitBackup, emitTerminal, registerCommand };
 }
+
+test("registers /axon-hub and /safehouse exactly once", () => {
+  const { registerCommand } = setup();
+  const commands = registerCommand.mock.calls.map(([name]) => name);
+  for (const name of ["axon-hub", "safehouse"]) {
+    expect(commands.filter((command) => command === name)).toHaveLength(1);
+  }
+});
 
 const plainTheme = (fg: (color: string, text: string) => string = (_color, text) => text): Theme =>
   ({ fg, bold: (text: string) => text }) as unknown as Theme;
@@ -141,7 +153,9 @@ describe("Axon prompt context", () => {
         handlers.get("before_agent_start")?.(event, {} as ExtensionContext);
         const guidance = options.sections["axon"] ?? "";
         expect(guidance).toContain("Axon Pi, not Pi directly");
-        expect(guidance).toContain("PI_CODING_AGENT_DIR (normally ~/.axon/pi)");
+        expect(guidance).toContain(
+          "PI_CODING_AGENT_DIR (Axon's shared user-level configuration directory)",
+        );
         expect(guidance).toContain("not ~/.pi/agent");
         expect(guidance).toContain("MCP servers in mcp.json");
         expect(guidance).toContain("skills in skills/");
@@ -158,6 +172,61 @@ describe("Axon prompt context", () => {
         expect(options.sections["axon"]).toBe(guidance);
       }
     });
+  }
+
+  test("adds Safehouse review guidance only when Safehouse enforces the session", () => {
+    const previous = process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+    const guidance = (value: string | undefined) => {
+      // Register first: the brokered file tools need a fuller Pi API than this harness provides.
+      delete process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+      const { handlers } = setup("tui");
+      if (value !== undefined) process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] = value;
+      const options = { sections: {} as Record<string, string> };
+      handlers.get("before_agent_start")?.(
+        { messageType: "user", systemPrompt: "", systemPromptOptions: options },
+        {} as ExtensionContext,
+      );
+      return options.sections["axon"] ?? "";
+    };
+    try {
+      expect(guidance("1")).toContain("When Safehouse blocks filesystem access");
+      expect(guidance("1")).toContain("Do not retry the same path");
+      // --no-safehouse and backend-disabled launches never set it.
+      expect(guidance(undefined)).not.toContain("Safehouse");
+      expect(guidance(undefined)).toContain("Project-local configuration still uses .pi/.");
+    } finally {
+      if (previous === undefined) delete process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+      else process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] = previous;
+    }
+  });
+});
+
+test("a missing review listener does not leave the tool waiting", async () => {
+  const pi = { events: { emit() {} } } as unknown as ExtensionAPI;
+  const ctx = { hasUI: true } as ExtensionContext;
+  expect(await reviewAxonSafehouseAccessRequest(pi, crypto.randomUUID(), ctx)).toEqual({
+    saved: false,
+  });
+});
+
+test("an unreviewable extension denial keeps the original error and guides the next step", async () => {
+  const { handlers } = setup("print");
+  const previous = process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+  process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] = "1";
+  try {
+    const content = [{ type: "text", text: "Operation not permitted" }];
+    const ctx = { mode: "print", hasUI: false } as ExtensionContext;
+    const result = await handlers.get("tool_result")?.({ content, isError: true }, ctx);
+    expect(result).toEqual({
+      content: [
+        ...content,
+        { type: "text", text: expect.stringContaining("No access was granted") },
+      ],
+    });
+    expect(await handlers.get("tool_result")?.({ content, isError: false }, ctx)).toBeUndefined();
+  } finally {
+    if (previous === undefined) delete process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+    else process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] = previous;
   }
 });
 
@@ -373,7 +442,7 @@ describe("Axon startup tips", () => {
     const output = text(component);
     expect(output.match(/\[Tips\]/g)).toHaveLength(1);
     expect(output).toContain(
-      " [Tips]\n   Use /yolo to toggle approval-free terminal commands.\n   Only when your policy allows it.",
+      "[Tips]\n   Use /yolo to toggle approval-free terminal commands.\n   Only when your policy allows it.",
     );
     expect(output.indexOf("[Tips]")).toBeGreaterThan(output.indexOf("/hotkeys"));
     expect(output.indexOf("[Tips]")).toBeGreaterThan(output.indexOf("──╯"));
@@ -606,6 +675,38 @@ describe("Axon startup header", () => {
     }
   });
 
+  test("shows Safehouse enabled, a red off warning when unsandboxed, and nothing outside Axon", () => {
+    for (const [marker, version, expected] of [
+      ["safehouse", "0.2.7", marked("success", "enabled")],
+      [undefined, "0.2.7", marked("error", "off (not sandboxed)")],
+      ["unexpected", "0.2.7", marked("error", "off (not sandboxed)")],
+      [undefined, undefined, undefined],
+    ] as const) {
+      if (marker === undefined) delete process.env["PI_AXON_SAFEHOUSE"];
+      else process.env["PI_AXON_SAFEHOUSE"] = marker;
+      if (version === undefined) delete process.env["PI_AXON_CLI_VERSION"];
+      else process.env["PI_AXON_CLI_VERSION"] = version;
+      const component = header(markedTheme(), "saved", undefined, "standard");
+      const rendered = component.render(120).join("\n");
+      if (expected === undefined) expect(rendered).not.toContain("Axon Safehouse");
+      else expect(rendered).toContain(expected);
+    }
+  });
+
+  test("keeps the Safehouse off warning visible and within width when space is tight", () => {
+    process.env["PI_AXON_CLI_VERSION"] = `1.0.0-${"a".repeat(65)}`;
+    const component = header(undefined, "checking", "/srv/app", "yolo");
+    for (const expanded of [false, true]) {
+      component.setExpanded(expanded);
+      for (const width of WIDTHS) {
+        for (const line of component.render(width))
+          expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      }
+    }
+    for (const width of [48, 60, 80])
+      expect(collapsed(text(component, width))).toContain("Axon Safehouse: off (not sandboxed)");
+  });
+
   test("ignores untrusted terminal states and clears status on session shutdown", () => {
     const { setHeader, emitTerminal, handlers } = setup();
     emitTerminal("standard");
@@ -816,6 +917,24 @@ describe("Axon startup header", () => {
       ["axon-terminal", "Terminal: standard"],
       ["axon-terminal", "Terminal: YOLO"],
     ]);
+  });
+
+  test("publishes the Safehouse state as an RPC status entry once, including when off", () => {
+    for (const [marker, version, expected] of [
+      ["safehouse", "0.2.7", "Axon Safehouse: enabled"],
+      [undefined, "0.2.7", "Axon Safehouse: off (not sandboxed)"],
+      [undefined, undefined, undefined],
+    ] as const) {
+      if (marker === undefined) delete process.env["PI_AXON_SAFEHOUSE"];
+      else process.env["PI_AXON_SAFEHOUSE"] = marker;
+      if (version === undefined) delete process.env["PI_AXON_CLI_VERSION"];
+      else process.env["PI_AXON_CLI_VERSION"] = version;
+      const { setStatus, emitTerminal } = setup("rpc");
+      emitTerminal("standard");
+      emitTerminal("yolo");
+      const safehouseCalls = setStatus.mock.calls.filter(([key]) => key === "axon-safehouse");
+      expect(safehouseCalls).toEqual(expected === undefined ? [] : [["axon-safehouse", expected]]);
+    }
   });
 
   for (const mode of ["tui", "json", "print"] as const) {

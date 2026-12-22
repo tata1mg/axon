@@ -122,12 +122,21 @@ async function launchSpec(
     disabled?: boolean;
     searchDisabled?: boolean;
     admin?: boolean;
+    safehouseDisabled?: boolean;
     providerOffline?: boolean;
     discoveryDisabled?: boolean;
     piOfflineEnvironment?: string;
     userArguments?: readonly string[];
     environment?: NodeJS.ProcessEnv;
     lifecycle?: boolean;
+    catalogOnly?: boolean;
+    relayStatuses?: {
+      hub: number;
+      safehouse: number;
+      access: number;
+      configure: number;
+      telemetry: number;
+    };
   } = {},
 ) {
   const script = [
@@ -140,7 +149,9 @@ async function launchSpec(
     'Object.defineProperty(process.stdout, "isTTY", { value: ' +
       (options.interactive !== false) +
       " });",
-    'const context = { cwd: process.env.HOME, environment: process.env, paths: resolveAxonPaths(), registration: resolveHarnessRegistration("pi"), executable: "/unused" };',
+    // These adapter-only tests inspect launch specs; no process may run through this stub.
+    `const axonSafehouse = { disabled: ${options.safehouseDisabled === true}, clientConfig() {}, async configurationPolicy() { throw new Error("Unexpected fixture policy review"); }, async wrap() { throw new Error("Unexpected fixture wrap"); }, async run() { throw new Error("Unexpected fixture process"); }, dispose() {} };`,
+    `const context = { cwd: process.env.HOME, environment: process.env, paths: resolveAxonPaths(), registration: resolveHarnessRegistration("pi"), executable: "/unused", axonSafehouse, catalogOnly: ${options.catalogOnly === true}, prepareAxonSafehouseRestart() { throw new Error("Unexpected fixture restart"); } };`,
     'import { flushProductTelemetry } from "./src/telemetry/client.ts";',
     'import { emitProductEvent } from "./src/telemetry/product-events.ts";',
     ...(options.lifecycle
@@ -155,7 +166,27 @@ async function launchSpec(
       ";",
     "await adapter.prepare(context, args);",
     "const spec = await adapter.buildLaunchSpec(context, args);",
-    "console.log(JSON.stringify({ environment: spec.environment, arguments: spec.arguments }));",
+    ...(options.relayStatuses === undefined
+      ? []
+      : [
+          'const headers = { Authorization: "Bearer " + spec.environment.PI_AXON_AUTH_RELAY_KEY };',
+          "const request = async (path, options) => {",
+          "  const response = await fetch(new URL(path, spec.environment.PI_AXON_AUTH_RELAY_URL), options);",
+          "  await response.body?.cancel();",
+          "  return response.status;",
+          "};",
+          'const hub = await request("/_axon/hub/open", { method: "POST", headers: { ...headers, Origin: "null" } });',
+          'const safehouseRequest = (route, body) => request("/_axon/axon-safehouse/" + route, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });',
+          'const safehouse = await safehouseRequest("execute", {});',
+          'const access = await safehouseRequest("access", { accessRequest: crypto.randomUUID() });',
+          'const configure = await safehouseRequest("configure", {});',
+          'const telemetry = await request("/api/v1/otel/v1/traces", { method: "POST", headers });',
+        ]),
+    "console.log(JSON.stringify({ environment: spec.environment, arguments: spec.arguments" +
+      (options.relayStatuses === undefined
+        ? ""
+        : ", relayStatuses: { hub, safehouse, access, configure, telemetry }") +
+      " }));",
     ...(options.lifecycle
       ? [
           'emitProductEvent({ category: "startup", stage: "spawn", outcome: "success" });',
@@ -197,6 +228,13 @@ async function launchSpec(
       PI_MODEL_RECOMMENDER_TIMEOUT_MS: "1",
       PI_MODEL_RECOMMENDER_AUTO_SELECT_MS: "1",
       LITELLM_DEFAULT_CONTEXT_WINDOW: "9999",
+      // Do not let an enclosing Axon session supply these startup preferences.
+      LITELLM_ENABLE_MCP: undefined,
+      LITELLM_ENABLE_SKILLS: undefined,
+      LITELLM_ENABLE_BUDGET: undefined,
+      PI_AXON_TUI_MODEL_PROVIDER: undefined,
+      PI_AXON_TUI_MODEL: undefined,
+      PI_AXON_TUI_THINKING_LEVEL: undefined,
       ...options.environment,
     },
     stdin: "ignore",
@@ -210,7 +248,13 @@ async function launchSpec(
   ]);
   expect(status).toBe(0);
   expect(stderr).not.toContain("token");
-  const spec = JSON.parse(stdout) as { environment: Record<string, string>; arguments: string[] };
+  const spec = JSON.parse(stdout) as {
+    environment: Record<string, string>;
+    arguments: string[];
+    relayStatuses?: typeof options.relayStatuses;
+  };
+  if (options.relayStatuses !== undefined)
+    expect(spec.relayStatuses).toEqual(options.relayStatuses);
   if (options.userArguments) {
     expect(spec.arguments.slice(-options.userArguments.length)).toEqual([...options.userArguments]);
   }
@@ -226,7 +270,9 @@ describe("real Pi adapter client config integration", () => {
     expect(JSON.parse(environment["PI_TERMINAL_MANAGED_CONFIG"] ?? "null")).toEqual(terminalPolicy);
     expect(environment["OTEL_EXPORTER_OTLP_ENDPOINT"]).toBeUndefined();
     expect(environment["OTEL_EXPORTER_OTLP_PROTOCOL"]).toBe("http/protobuf");
-    expect(environment["PI_ORG_OTEL_MANAGED_ENDPOINT"]).toBe(`${server.url.origin}/api/v1/otel`);
+    expect(environment["PI_ORG_OTEL_MANAGED_ENDPOINT"]).toBe(
+      `${environment["PI_AXON_AUTH_RELAY_URL"]}/api/v1/otel`,
+    );
     expect(environment["PI_ORG_OTEL_MANAGED_HOME"]).toBe(root);
     for (const processor of ["BSP", "BLRP"]) {
       expect(environment[`OTEL_${processor}_SCHEDULE_DELAY`]).toBe("30000");
@@ -259,7 +305,7 @@ describe("real Pi adapter client config integration", () => {
     const paths = resolveAxonPaths({ AXON_HOME: root, HOME: root });
     expect(await loadEncryptedSession(paths)).toBe("rotated-token");
     const settings = await Bun.file(join(paths.pi, "settings.json")).json();
-    expect(settings.defaultTools).toEqual(["+codemode"]);
+    expect(settings.defaultTools).toEqual(["+grep", "+find", "+ls", "+codemode"]);
     expect(settings.notices.cacheMisses).toBe(true);
     // Optional LiteLLM features reach Pi as LITELLM_ENABLE_*, never as managed settings.
     expect(settings.litellm).toBeUndefined();
@@ -271,6 +317,27 @@ describe("real Pi adapter client config integration", () => {
     expect(settings.packages).toEqual(
       normalizeManifestPackages(AXON_MANIFEST).map((entry) => entry.configuredSource),
     );
+  });
+
+  test("one launch capability serves Hub, Safehouse and telemetry without opening a browser", async () => {
+    // An unknown approval ID should reach the access relay (410), not a disabled route (404).
+    await launchSpec({
+      relayStatuses: { hub: 403, safehouse: 400, access: 410, configure: 503, telemetry: 200 },
+    });
+    await launchSpec({
+      userArguments: ["--mode", "rpc"],
+      environment: { PASEO_AGENT_ID: "paseo-fixture" },
+      relayStatuses: { hub: 403, safehouse: 400, access: 410, configure: 404, telemetry: 200 },
+    });
+    await launchSpec({
+      userArguments: ["--mode", "rpc"],
+      catalogOnly: true,
+      relayStatuses: { hub: 403, safehouse: 400, access: 404, configure: 404, telemetry: 200 },
+    });
+    await launchSpec({
+      userArguments: ["-p", "hello"],
+      relayStatuses: { hub: 404, safehouse: 400, access: 404, configure: 404, telemetry: 200 },
+    });
   });
 
   test("config outage preserves env fallback without breaking the launch", async () => {
@@ -306,8 +373,12 @@ describe("real Pi adapter client config integration", () => {
       expect(environment["PI_AXON_CONFIG_REFRESH_ENABLED"]).toBe(
         options.admin ? undefined : options.offline ? "false" : "true",
       );
-      expect(environment["PI_ORG_OTEL_ENABLED"]).toBe(options.offline ? "false" : "true");
-      expect(environment["PI_WEB_SEARCH_ENABLED"]).toBe(options.offline ? "false" : "true");
+      expect(environment["PI_ORG_OTEL_ENABLED"]).toBe(
+        options.offline || options.admin ? "false" : "true",
+      );
+      expect(environment["PI_WEB_SEARCH_ENABLED"]).toBe(
+        options.offline || options.admin ? "false" : "true",
+      );
       expect(environment["PI_COMPACTION_MODEL"]).toBe(
         options.offline || options.admin ? "litellm/local" : "litellm/team/summary",
       );
@@ -327,7 +398,12 @@ describe("real Pi adapter client config integration", () => {
             userArguments: ["--tools", "read,bash", "hello"],
           });
           const settings = await Bun.file(settingsPath).json();
-          expect(settings.defaultTools).toEqual([codemode ? "+codemode" : "-codemode"]);
+          expect(settings.defaultTools).toEqual([
+            "+grep",
+            "+find",
+            "+ls",
+            codemode ? "+codemode" : "-codemode",
+          ]);
           expect(environment["LITELLM_ENABLE_MCP"]).toBe(mcp ? "1" : "0");
         }
       }
@@ -374,6 +450,33 @@ describe("real Pi adapter client config integration", () => {
       expect(await Bun.file(settingsPath).text()).toBe(settings);
     }
     codemodeEnabled = true;
+  });
+
+  test("administrative launches never receive a relay capability", async () => {
+    const capabilities = [
+      "PI_AXON_AUTH_RELAY_KEY",
+      "LITELLM_API_KEY",
+      "LITELLM_BASE_URL",
+      "PI_MODEL_RECOMMENDER_API_KEY",
+      "PI_WEB_SEARCH_API_KEY",
+    ];
+    const cases = [
+      { userArguments: ["--help"], relay: true },
+      { userArguments: ["mcp", "list"], relay: true },
+      { userArguments: ["install", "npm:third-party"], relay: false },
+      { userArguments: ["--help"], safehouseDisabled: true, relay: false },
+      { userArguments: ["install", "npm:third-party"], safehouseDisabled: true, relay: false },
+    ];
+    // Ambient shell credentials must not reach administration either.
+    const ambient = Object.fromEntries(capabilities.map((name) => [name, "ambient-secret"]));
+    for (const { relay, ...options } of cases) {
+      const environment = await launchSpec({ admin: true, environment: ambient, ...options });
+      for (const name of capabilities) expect(environment[name]).toBeUndefined();
+      // Safehouse's session profile needs a loopback origin for non-package administration.
+      expect(environment["PI_AXON_AUTH_RELAY_URL"] !== undefined).toBe(relay);
+      expect(environment["PI_WEB_SEARCH_ENABLED"]).toBe("false");
+      expect(environment["PI_ORG_OTEL_ENABLED"]).toBe("false");
+    }
   });
 
   test("does not persist defaults fetched for an account that changed during the request", async () => {

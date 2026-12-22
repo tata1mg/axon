@@ -1,3 +1,6 @@
+import { createAxonSafehouseOperations } from "../../axon-safehouse/operations.ts";
+import { axonSafehouseFailure } from "../../axon-safehouse/policy.ts";
+import { skipWithoutAxonSafehouse } from "../../axon-safehouse/tooling.ts";
 import { BUILD_INFO } from "../../build-info.ts";
 import { logDroppedRotation } from "../../cli/auth/auth-log.ts";
 import {
@@ -38,6 +41,7 @@ import {
 } from "./settings-defaults.ts";
 import { type PiSetupResult, preparePiSetup } from "./setup/index.ts";
 import { inspectPiPackages } from "./setup/packages/doctor.ts";
+import { piOptionTokens } from "./setup/packages/invocation.ts";
 import { createTelemetryOverrides } from "./telemetry-environment.ts";
 import { createTerminalPermissionsOverrides } from "./terminal-permissions-environment.ts";
 import { createTuiDefaultModelOverrides } from "./tui-default-model.ts";
@@ -78,6 +82,14 @@ export function createPiAdapter(): HarnessAdapter {
       // Ordinary sessions reference the immutable, verified runtime directory
       // that setup materialized. Administration is forwarded untouched.
       const resourceArguments = setup.materialization?.arguments ?? [];
+      const safehouseMcpEnabled =
+        setup.invocationKind !== "administrative" &&
+        context.axonSafehouse?.disabled !== true &&
+        resourceArguments.some((argument) => argument.endsWith("/safehouse-mcp.ts")) &&
+        !piOptionTokens(userArguments).includes("--no-mcp");
+      // Select one connector explicitly instead of making Pi omit its built-in
+      // after a /mcp collision, which produces a startup extension warning.
+      const mcpArguments = safehouseMcpEnabled ? ["--no-mcp"] : [];
       let relay: AuthenticatedRequestRelay | undefined;
       let litellmOverrides: EnvironmentOverrides = {
         PI_AXON_AUTH_RELAY_URL: undefined,
@@ -113,15 +125,19 @@ export function createPiAdapter(): HarnessAdapter {
           );
         }
         let config: ClientConfig | undefined;
-        // All startup preferences share this one bounded fetch, regardless of local switches.
-        if (encryptedSession && !setup.offline) {
-          const result = await fetchClientConfig(encryptedSession, {
-            // Startup precedes the TUI, so this is the one place stderr diagnostics are safe.
-            onInvalidSection: (section) =>
-              console.error(
-                `${PRODUCT_IDENTITY.command}: ignored invalid client config section: ${section}`,
-              ),
-          });
+        // The mandatory Axon Safehouse fetch already contains these preferences. Reuse it only
+        // for the same verified credential; identity changes require fresh authorization.
+        if (encryptedSession && !setup.offline && !context.authenticationDeferred) {
+          const authorizedConfig = context.axonSafehouse?.clientConfig(encryptedSession);
+          const result = authorizedConfig
+            ? { config: authorizedConfig, sessionRefreshToken: undefined }
+            : await fetchClientConfig(encryptedSession, {
+                // Startup precedes the TUI, so stderr diagnostics are safe here.
+                onInvalidSection: (section) =>
+                  console.error(
+                    `${PRODUCT_IDENTITY.command}: ignored invalid client config section: ${section}`,
+                  ),
+              });
           // Persist rotation before passing the credential to the child. Config is
           // optional, so a failed local rotation must not prevent Pi launch.
           config = result.config;
@@ -183,11 +199,53 @@ export function createPiAdapter(): HarnessAdapter {
             }
           }
         }
+        const axonSafehouse = context.axonSafehouse;
+        if (!axonSafehouse) throw axonSafehouseFailure("Axon Safehouse is required");
+        // One parent relay owns Hub, Safehouse operations, and authenticated backend traffic.
+        relay = startAuthenticatedRequestRelay(context.paths, {
+          ...(axonSafehouse.disabled
+            ? {}
+            : {
+                axonSafehouseOperation: createAxonSafehouseOperations(
+                  axonSafehouse,
+                  {
+                    executable: context.executable,
+                    arguments: [],
+                    // Workers must see the same provisioned fd/rg helpers as Pi.
+                    environment: createPiEnvironment(context.environment, context.paths),
+                    cwd: context.cwd,
+                  },
+                  context.paths,
+                ),
+              }),
+          allowPiConfigRefresh: !setup.offline,
+          // RPC clients run on this machine, so /axon-hub can open the local browser.
+          ...(setup.invocationKind === "interactive" || setup.rpc
+            ? { piHub: createPiHub(context.paths, { offline: setup.offline }) }
+            : {}),
+          ...(context.authenticationDeferred ? { signedOut: { session: encryptedSession } } : {}),
+          allowTelemetry: config?.telemetry?.enabled === true,
+          ...(!axonSafehouse.disabled && !context.catalogOnly
+            ? setup.rpc
+              ? { axonSafehouseUi: "rpc" }
+              : setup.invocationKind === "interactive"
+                ? { axonSafehouseUi: "tui" }
+                : {}
+            : {}),
+          axonSafehouseConfigurationPolicy: () => axonSafehouse.configurationPolicy(),
+          ...(axonSafehouse.startupPolicy
+            ? { axonSafehouseStartupPolicy: axonSafehouse.startupPolicy }
+            : {}),
+          ...(context.prepareAxonSafehouseRestart
+            ? { prepareAxonSafehouseRestart: context.prepareAxonSafehouseRestart }
+            : {}),
+          cwd: context.cwd,
+        });
         telemetryOverrides = createTelemetryOverrides(
           context.environment,
           config?.telemetry,
           setup.offline,
-          { home: context.paths.home },
+          { home: context.paths.home, serviceOrigin: relay.origin },
         );
         await initializeProductTelemetry(context.paths, undefined, {
           decision: { offline: setup.offline, policy: config?.telemetry },
@@ -206,21 +264,12 @@ export function createPiAdapter(): HarnessAdapter {
           ),
         };
         const effectiveProviderEnvironment = { ...context.environment, ...featureOverrides };
-        // Pi receives only a per-launch loopback capability. The relay reads the
-        // live session for each request and owns refresh persistence and recovery.
-        relay = startAuthenticatedRequestRelay(context.paths, {
-          allowPiConfigRefresh: !setup.offline,
-          // RPC clients run on this machine, so /axon-hub opens the same local browser.
-          ...(setup.invocationKind === "interactive" || setup.rpc
-            ? { piHub: createPiHub(context.paths, { offline: setup.offline }) }
-            : {}),
-          ...(context.authenticationDeferred ? { signedOut: { session: encryptedSession } } : {}),
-        });
         // Startup discovery seeds fresh models, but Pi restores its cached catalog over
         // them. Old per-launch relay URLs would then hide otherwise available models.
         // Keep the cache intact whenever the provider will not discover replacements.
         if (
           encryptedSession &&
+          !context.authenticationDeferred &&
           !setup.offline &&
           effectiveProviderEnvironment["PI_OFFLINE"] === undefined &&
           effectiveProviderEnvironment["LITELLM_OFFLINE"] !== "1" &&
@@ -259,6 +308,7 @@ export function createPiAdapter(): HarnessAdapter {
           // Display label only: Pi persists error text in session history.
           PI_AXON_RELAY_LOG_FILE: relay.diagnosticsLogLabel,
           PI_AXON_CONFIG_REFRESH_ENABLED: String(!setup.offline),
+          PI_AXON_SAFEHOUSE_OPERATIONS: axonSafehouse.disabled ? undefined : "1",
         };
       } else {
         // Administration is exempt even if spawning it produces startup observations.
@@ -267,13 +317,40 @@ export function createPiAdapter(): HarnessAdapter {
           decision: { offline: setup.offline },
         });
       }
+      // Administrative invocations never receive a relay capability: package install
+      // scripts and other third-party code must not reach LiteLLM or backend APIs.
+      if (relay === undefined) {
+        litellmOverrides = {
+          ...litellmOverrides,
+          LITELLM_API_KEY: undefined,
+          LITELLM_BASE_URL: undefined,
+          PI_MODEL_RECOMMENDER_API_KEY: undefined,
+          PI_MODEL_RECOMMENDER_URL: undefined,
+          PI_WEB_SEARCH_API_KEY: undefined,
+          PI_WEB_SEARCH_URL: undefined,
+          PI_WEB_SEARCH_ENABLED: "false",
+          PI_ORG_OTEL_ENABLED: "false",
+          PI_ORG_OTEL_MANAGED_ENDPOINT: undefined,
+          PI_ORG_OTEL_MANAGED_HOME: undefined,
+        };
+        // Non-package administration (mcp, config, list, --help) uses the session
+        // profile and needs a relay origin. Explicit package commands run as setup
+        // with normal user permissions and no relay or application credentials.
+        const packageAdministration = ["install", "remove", "uninstall", "update"].includes(
+          userArguments[0] ?? "",
+        );
+        if (context.axonSafehouse?.disabled !== true && !packageAdministration) {
+          relay = startAuthenticatedRequestRelay(context.paths, { cwd: context.cwd });
+          litellmOverrides = { ...litellmOverrides, PI_AXON_AUTH_RELAY_URL: relay.origin };
+        }
+      }
       const themeArguments =
         setup.invocationKind === "interactive"
           ? await axonThemeArguments(context.paths, context.cwd, userArguments)
           : [];
       return Object.freeze({
         executable: context.executable,
-        arguments: [...resourceArguments, ...themeArguments, ...userArguments],
+        arguments: [...resourceArguments, ...themeArguments, ...mcpArguments, ...userArguments],
         environment: createPiEnvironment(
           context.environment,
           context.paths,
@@ -282,6 +359,15 @@ export function createPiAdapter(): HarnessAdapter {
           webSearchOverrides,
           terminalPermissionsOverrides,
           featureOverrides,
+          // Distinguish the launcher's built-in selection flag from a user's
+          // --no-mcp. Always replace inherited state, including nested Axon runs.
+          {
+            PI_AXON_SAFEHOUSE_MCP: safehouseMcpEnabled ? "enabled" : "disabled",
+            // Pi's native MCP commands also keep OAuth refresh locks in the agent dir.
+            ...(userArguments[0] === "mcp"
+              ? { PI_CODING_AGENT_DIR: context.paths.piMcpDirectory }
+              : {}),
+          },
           await createPiLoggingOverrides(context.paths, context.environment),
           createProgramResumeOverrides(context.environment, {
             interactive: setup.invocationKind === "interactive",
@@ -305,8 +391,10 @@ export function createPiAdapter(): HarnessAdapter {
       });
     },
     doctor: async (context) => [
-      ...(await inspectPiRuntime(context)),
-      ...(await inspectPiPackages(context)),
+      ...(await skipWithoutAxonSafehouse("pi: managed runtime check", () =>
+        inspectPiRuntime(context),
+      )),
+      ...(await skipWithoutAxonSafehouse("pi: package check", () => inspectPiPackages(context))),
     ],
   };
 

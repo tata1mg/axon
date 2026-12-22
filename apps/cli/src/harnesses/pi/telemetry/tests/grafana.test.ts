@@ -16,6 +16,7 @@ interface Target {
 }
 
 interface Panel {
+  id: number;
   type: string;
   title: string;
   maxDataPoints?: number;
@@ -77,9 +78,14 @@ function unmasked(expr: string): string {
 const emailMatcher = 'user_email=~"$user"';
 const workflowMatcher = 'axon_workflow_name=~"$workflow"';
 const launchHostMatcher = 'axon_launch_host=~"$launch_host"';
-// Axon product metric names; the `axon_workflow_name` and `axon_launch_host` labels are on every
-// query and are not.
-const productMetric = /\baxon_(?!workflow_name\b|launch_host\b)\w+/;
+// Resource labels are not Axon product metric names.
+const productMetric = /\baxon_(?!workflow_name\b|launch_host\b|safehouse\b)\w+/;
+
+test("every Grafana dashboard row and panel has a unique ID", () => {
+  const panels = raw.panels.flatMap((panel) => [panel, ...(panel.panels ?? [])]);
+  const ids = panels.map((panel) => panel.id);
+  assert.equal(new Set(ids).size, ids.length);
+});
 
 test("Grafana user selector lists non-empty emails and supports multi-select and All", () => {
   const user = dashboard.templating.list.find((variable) => variable.name === "user");

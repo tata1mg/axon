@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 
 import { BUILD_INFO, type BuildInfo } from "../build-info.ts";
 import { isCiEnvironment } from "../harnesses/pi/setup/packages/invocation.ts";
+import { prepareSharedMcp } from "../harnesses/pi/shared-mcp.ts";
 import { LauncherError } from "../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../launcher/exit-status.ts";
 import { FileLockTimeoutError, withFileLock } from "../launcher/file-lock.ts";
@@ -245,6 +246,10 @@ async function performUpdate(context: UpdateContext): Promise<UpdateOutcome> {
   const target = supportedTarget(context);
   await assertManagedInstallation(context);
   const version = await checkForUpdate(context);
+  // Prepare aliases before switching binaries, including switches to older releases that
+  // do not know about shared MCP state yet. Never leave beta-only installs behind.
+  if (context.channel !== undefined)
+    await prepareSharedMcp(context.paths, { createBetaAliases: context.channel === "beta" });
   if (!version) {
     if (context.channel !== undefined)
       await saveReleaseChannel(context.paths.home, context.channel);

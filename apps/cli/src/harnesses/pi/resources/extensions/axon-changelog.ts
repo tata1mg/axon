@@ -18,6 +18,23 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.4.0",
+    markdown: `## 1.4.0
+
+### New Features
+- **Agent Safehouse:** Pi and its tools run inside a macOS sandbox. Nothing is blocked by default; use \`/safehouse\` to block paths, make them read-only, or block hosts for a project. If a read-only rule stops a write, Axon asks in chat and retries once you approve.
+- **Custom subagents:** Save and reuse your own agents with \`/custom-agent\`, or run one from a script with \`axon pi run agent <name>\`.
+- **Custom workflows:** Chain agents into sequential and parallel steps with \`/custom-workflow\`, or run one from a script with \`axon pi run workflow <name>\`.
+
+### Changed
+- Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0, with faster redraws in long sessions and smoother editing of long prompts.
+- MCP servers and their sign-ins are shared between the stable and beta channels.
+
+### Fixed
+- Pi no longer hangs on exit, \`/reload\`, or turning off an MCP server.
+- \`/model\` lists only the LiteLLM models your key can call.`,
+  },
+  {
     version: "1.3.1",
     markdown: `## 1.3.1
 
@@ -178,6 +195,7 @@ export function newReleaseNotes(lastSeen: string, current: string): string {
     ({ version }) =>
       compareVersions(version, lastSeen) > 0 && compareVersions(version, current) <= 0,
   )
+    .sort((left, right) => compareVersions(right.version, left.version))
     .map(({ markdown }) => markdown)
     .join("\n\n");
 }

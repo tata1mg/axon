@@ -260,8 +260,8 @@ BIN_DIR=$MANAGED_HOME/bin
 BINARY=$BIN_DIR/$PROGRAM
 PREVIOUS_BINARY=$BIN_DIR/$PROGRAM.prev
 
-# Reuse the CLI only for confirmation when returning to stable. Beta installs
-# download beta directly, even when an older installed CLI still requires an invite.
+# Leave channel switches to an explicit CLI command, never a prompt in curl | sh.
+# Beta installs download beta directly, even when an older installed CLI still requires an invite.
 if [ "$CHANNEL" = stable ] && [ -x "$BINARY" ] && "$BINARY" update --help 2>/dev/null | grep -q -- '--channel'; then
   INSTALLED_VERSION=$("$BINARY" --version 2>/dev/null || true)
   RETURN_TO_STABLE=0
@@ -273,14 +273,18 @@ if [ "$CHANNEL" = stable ] && [ -x "$BINARY" ] && "$BINARY" update --help 2>/dev
     *-*) RETURN_TO_STABLE=1 ;;
   esac
   if [ "$RETURN_TO_STABLE" -eq 1 ]; then
-    # The installer usually receives piped stdin. Give the CLI the terminal for
-    # its downgrade confirmation, rather than consuming the installer stream.
-    if [ -r /dev/tty ] && [ -w /dev/tty ]; then
-      "$BINARY" update --channel stable < /dev/tty || die "could not return to stable; your current installation was preserved"
-    else
-      die "returning to stable requires confirmation; run axon update --channel stable, or add --yes to that command"
-    fi
-    exit 0
+    # Piped installers cannot reliably accept confirmation, even through /dev/tty.
+    # Print commands for the actual binary so this also works when it is not on PATH.
+    UPDATE_SHELL=${SHELL:-sh}
+    UPDATE_COMMAND=$(quote_path "$BINARY" "${UPDATE_SHELL##*/}")
+    warn "this installer targets stable; returning to stable may downgrade Axon"
+    say "Your current installation was preserved. Use the update command instead."
+    say "To update beta, run:"
+    printf '  %s update --channel beta\n' "$UPDATE_COMMAND"
+    say "To return to stable with confirmation, run:"
+    printf '  %s update --channel stable\n' "$UPDATE_COMMAND"
+    say "For non-interactive use, add --yes to the stable-channel command."
+    exit 1
   fi
 fi
 

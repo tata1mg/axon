@@ -113,7 +113,9 @@ export function classifyToolError(
   if (exitCode !== undefined && exitCode !== 0) return "non_zero_exit";
   if (/response hit the output token limit/i.test(text)) return "truncated_call";
   if (TERMINAL_BLOCK_MESSAGES.test(text)) return "blocked";
-  if (/^Tool \S+ not found$/m.test(text)) return "tool_not_found";
+  // Codemode answers a direct call of a tool only its scripts reach with its own text (Pi 1.11).
+  if (/^Tool \S+ (?:not found$|is not available as a direct tool call\b)/m.test(text))
+    return "tool_not_found";
   if (/Command timed out after|\btimed? ?out\b|\bETIMEDOUT\b|deadline exceeded/i.test(text))
     return "timeout";
   if (/^(?:Operation aborted|Command aborted|Terminal execution cancelled)$/im.test(text))

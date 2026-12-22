@@ -17,7 +17,8 @@ import { normalizeWorkflowName, WORKFLOW_ENV } from "../../workflow.ts";
  * one Langfuse trace id; without it LiteLLM logs each request as its own trace. Git is read once
  * per session (repo, directory) and in the background when a prompt starts and ends (branch,
  * commit). Git wrappers can add latency, so only a session's first request waits for Git;
- * later requests use the newest finished read.
+ * later requests use the newest finished read. Git metadata is optional: failed reads publish
+ * launch and tracing context without Git fields, then retry on the next refresh.
  *
  * Requests that bypass Pi's header hook (web search, Axon compaction) read the context from
  * REQUEST_CONTEXT_CHANNEL. Keep that contract in sync with web-search.ts and compaction.ts.
@@ -266,8 +267,8 @@ export function buildRequestContext(
 export default function requestContext(pi: ExtensionAPI): void {
   let session: Promise<Session> | undefined;
   let piMode = "print";
-  let sessionContext: Promise<PromiseSettledResult<RequestContext>> | undefined;
-  let latest: PromiseSettledResult<RequestContext> | undefined;
+  let sessionContext: Promise<RequestContext> | undefined;
+  let latest: RequestContext | undefined;
   let started = 0;
   let published = 0;
   let callKind: CallKind = "main";
@@ -374,49 +375,35 @@ export default function requestContext(pi: ExtensionAPI): void {
   };
 
   /** Reads can finish out of order; an older read never replaces a newer one. */
-  const refresh = (cwd: string): Promise<PromiseSettledResult<RequestContext>> => {
+  const refresh = async (cwd: string): Promise<RequestContext> => {
     const generation = ++started;
     session ??= readSession(pi, cwd, piMode);
     const sessionRead = session;
-    const read = sessionRead.then(async (resolved) =>
-      buildRequestContext(
-        resolved,
-        resolved.repoDir === undefined ? {} : await readRevision(pi, cwd),
-        process.env,
-        traceHeaders,
-      ),
-    );
-    // This is the background-I/O boundary: retain failures as explicit results, then rethrow
-    // at the request boundary below. Never turn an unexpected failure into missing/stale tags.
-    return read.then(
-      (context) => {
-        const result = { status: "fulfilled", value: context } as const;
-        if (generation > published) {
-          published = generation;
-          latest = result;
-          pi.events.emit(REQUEST_CONTEXT_CHANNEL, context);
-        }
-        return result;
-      },
-      (reason: unknown) => {
-        if (session === sessionRead) session = undefined;
-        const result = { status: "rejected", reason } as const;
-        if (generation > published) {
-          published = generation;
-          latest = result;
-        }
-        return result;
-      },
-    );
+    let resolved: Session;
+    let revision: Revision;
+    try {
+      resolved = await sessionRead;
+      revision = resolved.repoDir === undefined ? {} : await readRevision(pi, cwd);
+    } catch {
+      // Git enriches observability; timeouts, permissions and broken checkouts must not fail
+      // model requests. Clear all Git fields rather than publishing partial or stale metadata.
+      if (session === sessionRead) session = undefined;
+      resolved = { piMode };
+      revision = {};
+    }
+    const context = buildRequestContext(resolved, revision, process.env, traceHeaders);
+    if (generation > published) {
+      published = generation;
+      latest = context;
+      // Publish the fallback too, so web search and compaction stop using stale Git fields.
+      pi.events.emit(REQUEST_CONTEXT_CHANNEL, context);
+    }
+    return context;
   };
   const getContext = async (): Promise<RequestContext> => {
     if (latest === undefined) await sessionContext;
-    const result = latest;
-    if (result === undefined) throw new Error("Request context has not been initialized");
-    if (result.status === "rejected") {
-      throw new Error("Could not read Git request context", { cause: result.reason });
-    }
-    return result.value;
+    if (latest === undefined) throw new Error("Request context has not been initialized");
+    return latest;
   };
   const resetCallKind = (): void => {
     callKind = "main";

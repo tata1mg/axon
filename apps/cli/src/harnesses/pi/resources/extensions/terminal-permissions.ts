@@ -14,12 +14,13 @@ import {
   toggleYoloPreference,
   watchYoloPreference,
 } from "../../terminal-permissions/preferences.ts";
+import { createAxonSafehouseShellOperations, reviewAxonSafehouseAccessRequest } from "./axon.ts";
 
 /**
  * Standard auto-runs supported commands unless the model or policy requests review.
  * YOLO skips review, including for wrappers and complex shell syntax. Backend
  * yoloMode only grants eligibility; /yolo toggles a saved preference shared by local sessions.
- * Literal-prefix blocklists are best-effort, not an OS sandbox: scripts, wrappers,
+ * Literal-prefix blocklists are best-effort, not OS isolation: scripts, wrappers,
  * and other extensions can perform arbitrary work.
  *
  * PI_TERMINAL_REQUIRE_APPROVAL_COMMANDS='["rm","sudo"]'
@@ -233,7 +234,7 @@ function decide(
     return { action: "block", reason: "blocked_command" };
   }
   // YOLO deliberately allows unknown syntax and wrappers, even when blocked
-  // work could be hidden behind them. This check is best-effort, not a sandbox.
+  // work could be hidden behind them. This check is best-effort, not OS isolation.
   if (yoloMode) return { action: "allow", reason: "yolo_mode" };
   if (shell !== "bash" || commands === undefined) {
     return config.blockedCommands.length > 0
@@ -255,6 +256,51 @@ function decide(
   if (requiresApproval) return { action: "approve", reason: "model_requested_approval" };
   if (customShell) return { action: "approve", reason: "shell_configuration" };
   return { action: "allow", reason: "standard_mode" };
+}
+
+function quoteArgument(argument: string): string {
+  // Single quotes keep every character literal; an embedded quote closes the string, is
+  // double-quoted, and reopens it, which the guard's grammar reads as one word.
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(argument)
+    ? argument
+    : `'${argument.replaceAll("'", `'"'"'`)}'`;
+}
+
+export interface CommandPolicyDecision {
+  readonly action: Decision["action"];
+  readonly reason: string;
+  readonly approvalTimeoutMs: number;
+}
+
+/**
+ * Policy for an argv command a saved workflow step runs without a shell. It is quoted for
+ * the Bash grammar the terminal tools use, so the same block and approval lists apply.
+ */
+export function evaluateCommandPolicy(argv: readonly string[]): CommandPolicyDecision {
+  let config: TerminalConfig;
+  try {
+    config = readConfig();
+  } catch {
+    return {
+      action: "block",
+      reason: "Terminal execution blocked: invalid permission configuration",
+      approvalTimeoutMs: 60_000,
+    };
+  }
+  const yoloMode = config.yoloAvailable && readYoloPreference(terminalPreferencesPath());
+  const decision = decide(
+    argv.map(quoteArgument).join(" "),
+    "bash",
+    config,
+    yoloMode,
+    false,
+    false,
+  );
+  return {
+    action: decision.action,
+    reason: DECISION_REASONS[decision.reason],
+    approvalTimeoutMs: config.approvalTimeoutMs,
+  };
 }
 
 /** Extend the native schema without replacing native rendering or execution semantics. */
@@ -292,9 +338,13 @@ function registerShellTools(pi: ExtensionAPI): void {
         const shellPath = configuredPath?.startsWith("~/")
           ? join(homedir(), configuredPath.slice(2))
           : configuredPath;
+        const operations = createAxonSafehouseShellOperations(shellPath, (id) =>
+          reviewAxonSafehouseAccessRequest(pi, id, ctx, signal),
+        );
         const executionTool =
           shell === "bash"
             ? createBashToolDefinition(ctx.cwd, {
+                ...(operations ? { operations } : {}),
                 ...(shellPath ? { shellPath } : {}),
                 ...(settings.shellCommandPrefix
                   ? { commandPrefix: settings.shellCommandPrefix }
@@ -578,7 +628,14 @@ export default function terminalPermissions(pi: ExtensionAPI): void {
     const reason = await authorize(event.command, "bash", event.cwd, ctx, "user_bash");
     // Throwing blocks user-bash instead of falling through to Pi's native execution.
     if (reason !== undefined) throw new Error(reason);
-    return undefined;
+    const configuredPath = pi.getSettings().shellPath;
+    const shellPath = configuredPath?.startsWith("~/")
+      ? join(homedir(), configuredPath.slice(2))
+      : configuredPath;
+    const operations = createAxonSafehouseShellOperations(shellPath, (id) =>
+      reviewAxonSafehouseAccessRequest(pi, id, ctx),
+    );
+    return operations ? { operations } : undefined;
   });
 
   pi.on("session_shutdown", () => {
@@ -642,7 +699,7 @@ export default function terminalPermissions(pi: ExtensionAPI): void {
       });
       ctx.ui.notify(
         savedEnabled
-          ? "YOLO on for all local sessions, including future sessions: terminal commands run without approval where policy permits. Blocklists are best-effort, not a sandbox. Run /yolo to turn off."
+          ? "YOLO on for all local sessions, including future sessions: terminal commands run without approval where policy permits. Blocklists are best-effort, not OS isolation. Run /yolo to turn off."
           : "YOLO off for all local sessions: Standard mode restored for subsequent commands.",
         savedEnabled ? "warning" : "info",
       );
