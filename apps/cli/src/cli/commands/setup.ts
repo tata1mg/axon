@@ -2,6 +2,7 @@ import { withAxonSafehouseSession } from "../../axon-safehouse/session.ts";
 import { synchronizePiPackages } from "../../harnesses/pi/setup/packages/sync.ts";
 import { materializePiResources } from "../../harnesses/pi/setup/resources.ts";
 import { preparePiTools } from "../../harnesses/pi/setup/tools.ts";
+import { prepareSharedMcp } from "../../harnesses/pi/shared-mcp.ts";
 import { loadHarnessAdapter, resolveHarnessRegistration } from "../../harnesses/registry.ts";
 import type { IntegrationSetupOptions } from "../../integrations/json-config.ts";
 import type {
@@ -96,6 +97,7 @@ async function runAxonSafehouseSetup(
     registration,
   });
 
+  await prepareSharedMcp(context.paths);
   const resources = await materializePiResources(context.paths, EMBEDDED_PI_RESOURCES);
   const packages = await synchronizePiPackages({
     allowInstall: true,

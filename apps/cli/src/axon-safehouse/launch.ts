@@ -802,7 +802,10 @@ export async function createAxonSafehouseLaunchSpec(
         ...githubEnvironment,
       };
       if (purpose === "session") {
-        environment["PI_CODING_AGENT_DIR"] = paths.pi;
+        // Native MCP administration shares definitions, credentials, and refresh locks.
+        // Other invocations retain channel-specific settings and packages.
+        environment["PI_CODING_AGENT_DIR"] =
+          specification.arguments[0] === "mcp" ? paths.piMcpDirectory : paths.pi;
       }
       if (purpose !== "session") {
         // Setup cannot inherit ambient provider credentials or the main session's relay capability.

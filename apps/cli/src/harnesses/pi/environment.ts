@@ -84,6 +84,7 @@ function createPiDirectoryOverrides(paths: AxonPaths): EnvironmentOverrides {
   return Object.freeze({
     PI_CODING_AGENT_DIR: paths.pi,
     PI_CODING_AGENT_SESSION_DIR: paths.piSessions,
+    PI_AXON_MCP_DIR: paths.piMcpDirectory,
   });
 }
 

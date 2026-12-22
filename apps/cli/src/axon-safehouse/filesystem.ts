@@ -358,6 +358,11 @@ async function validatePreferencesForProject(
         join(paths.pi, filename),
         join(paths.pi, `${filename}.lock`),
       ]),
+      // Include canonical targets even before the beta aliases have been created.
+      ...MCP_STATE_FILES.flatMap((filename) => [
+        join(paths.piMcpDirectory, filename),
+        join(paths.piMcpDirectory, `${filename}.lock`),
+      ]),
     ].map((path) => canonicalPath(path)),
   );
   const assigned = new Set<string>();

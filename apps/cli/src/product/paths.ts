@@ -18,6 +18,7 @@ export interface AxonPaths {
   readonly runtime: string;
   readonly runtimeCurrent: string;
   readonly pi: string;
+  readonly piMcpDirectory: string;
   readonly piSessions: string;
   readonly piPackageState: string;
   readonly piPackageLock: string;
@@ -49,7 +50,8 @@ export function resolveAxonPaths(
     BUILD_INFO.kind === "binary" ? releaseStateHome(home, BUILD_INFO.version) : home;
   const runtime = join(stateHome, "runtime");
   const pi = join(stateHome, "pi");
-  // Conversations are shared across release channels; only settings, packages and runtimes are isolated.
+  // MCPs and conversations are shared; settings, packages and runtimes remain channel-specific.
+  const piMcpDirectory = join(home, "pi");
   const piSessions = join(home, "pi", "sessions");
   const locks = join(home, "locks");
   const staged = join(home, "staged");
@@ -68,13 +70,14 @@ export function resolveAxonPaths(
     runtime,
     runtimeCurrent: join(runtime, "current"),
     pi,
+    piMcpDirectory,
     piSessions,
     piPackageState: join(stateHome, "pi-packages.json"),
     piPackageLock: join(locks, "pi-packages.lock"),
     piInstallLock: join(locks, "pi-install.lock"),
     piRuntime: join(stateHome, "pi-runtime"),
     piExecutableState: join(stateHome, "pi-executable.json"),
-    hubCatalogInstalls: join(stateHome, "hub-catalog-installs.json"),
+    hubCatalogInstalls: join(home, "hub-catalog-installs.json"),
     materializationLock: join(locks, "materialization.lock"),
     staged,
     stagedBinary: join(staged, PRODUCT_IDENTITY.command),

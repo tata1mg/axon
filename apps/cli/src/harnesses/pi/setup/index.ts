@@ -4,6 +4,7 @@ import { LauncherError } from "../../../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../../../launcher/exit-status.ts";
 import { PRODUCT_IDENTITY } from "../../../product/identity.ts";
 import { AXON_MANIFEST, EMBEDDED_PI_RESOURCES } from "../../../product/manifest.ts";
+import { prepareSharedMcp } from "../shared-mcp.ts";
 import {
   classifyPiInvocation,
   currentPiInvocationEnvironment,
@@ -73,6 +74,9 @@ export async function preparePiSetup(
   );
   const offline = isPiOffline(context.environment, userArguments);
   const rpc = isPiRpcMode(userArguments);
+
+  // Include `axon pi mcp ...`: every reader and writer must use the same MCP files.
+  await prepareSharedMcp(context.paths);
 
   if (invocationKind === "administrative") {
     return { invocationKind, offline, rpc };

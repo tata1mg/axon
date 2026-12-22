@@ -356,7 +356,13 @@ export function createPiAdapter(): HarnessAdapter {
           featureOverrides,
           // Distinguish the launcher's built-in selection flag from a user's
           // --no-mcp. Always replace inherited state, including nested Axon runs.
-          { PI_AXON_SAFEHOUSE_MCP: safehouseMcpEnabled ? "enabled" : "disabled" },
+          {
+            PI_AXON_SAFEHOUSE_MCP: safehouseMcpEnabled ? "enabled" : "disabled",
+            // Pi's native MCP commands also keep OAuth refresh locks in the agent dir.
+            ...(userArguments[0] === "mcp"
+              ? { PI_CODING_AGENT_DIR: context.paths.piMcpDirectory }
+              : {}),
+          },
           await createPiLoggingOverrides(context.paths, context.environment),
           createProgramResumeOverrides(context.environment, {
             interactive: setup.invocationKind === "interactive",

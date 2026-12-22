@@ -13,6 +13,9 @@ import {
 
 type McpEntry = Parameters<McpTransportFactory>[0];
 type StdioConfig = Exclude<McpEntry["config"], { url: string }>;
+type McpCredentials = NonNullable<
+  NonNullable<Parameters<typeof createMcpExtension>[0]>["credentials"]
+>;
 
 // Configuration subset of GIT_USER_PATHS and MCP_USER_PATHS in axon-safehouse/filesystem.ts.
 // These links preserve existing authentication lookups, not filesystem grants:
@@ -221,16 +224,22 @@ export default async function safehouseMcp(pi: ExtensionAPI): Promise<void> {
   // Use the matching unbundled factory as well so its StdioTransport instanceof
   // checks retain stderr diagnostics and process-tree shutdown behavior.
   const extensionDirectory = join(getPackageDir(), "dist", "extensions", "mcp");
-  const [integration, runtime] = (await Promise.all([
+  const [integration, runtime, oauth, storage] = (await Promise.all([
     import(pathToFileURL(join(extensionDirectory, "index.js")).href),
     import(pathToFileURL(join(extensionDirectory, "runtime.js")).href),
+    import(pathToFileURL(join(extensionDirectory, "oauth.js")).href),
+    import(pathToFileURL(join(getPackageDir(), "dist", "core", "auth-storage.js")).href),
   ])) as [
     { createMcpExtension: typeof createMcpExtension },
     { createDefaultTransport: McpTransportFactory },
+    { McpOAuthCredentialStore: new (backend: unknown, lockDir: string) => McpCredentials },
+    { FileAuthStorageBackend: new (path: string) => unknown },
   ];
   if (
     typeof integration.createMcpExtension !== "function" ||
-    typeof runtime.createDefaultTransport !== "function"
+    typeof runtime.createDefaultTransport !== "function" ||
+    typeof oauth.McpOAuthCredentialStore !== "function" ||
+    typeof storage.FileAuthStorageBackend !== "function"
   ) {
     throw new Error("Managed MCP runtime is unavailable. Run axon setup pi, then /reload.");
   }
@@ -250,7 +259,14 @@ export default async function safehouseMcp(pi: ExtensionAPI): Promise<void> {
       else process.stderr.write(`${message}\n`);
     };
   });
+  const mcpDirectory = process.env["PI_AXON_MCP_DIR"] || getAgentDir();
   await integration.createMcpExtension({
+    // Sharing only the auth file is insufficient: refresh locks must also be shared,
+    // otherwise stable and beta can rotate the same refresh token simultaneously.
+    credentials: new oauth.McpOAuthCredentialStore(
+      new storage.FileAuthStorageBackend(join(mcpDirectory, "mcp-auth.json")),
+      mcpDirectory,
+    ),
     createTransport(entry, cwd, authProvider) {
       if (!("url" in entry.config)) {
         const kind = browserKind(entry.config);
