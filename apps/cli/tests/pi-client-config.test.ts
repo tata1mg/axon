@@ -129,7 +129,14 @@ async function launchSpec(
     userArguments?: readonly string[];
     environment?: NodeJS.ProcessEnv;
     lifecycle?: boolean;
-    relayStatuses?: { hub: number; safehouse: number; telemetry: number };
+    catalogOnly?: boolean;
+    relayStatuses?: {
+      hub: number;
+      safehouse: number;
+      access: number;
+      configure: number;
+      telemetry: number;
+    };
   } = {},
 ) {
   const script = [
@@ -143,8 +150,8 @@ async function launchSpec(
       (options.interactive !== false) +
       " });",
     // These adapter-only tests inspect launch specs; no process may run through this stub.
-    `const axonSafehouse = { disabled: ${options.safehouseDisabled === true}, clientConfig() {}, async wrap() { throw new Error("Unexpected fixture wrap"); }, async run() { throw new Error("Unexpected fixture process"); }, dispose() {} };`,
-    'const context = { cwd: process.env.HOME, environment: process.env, paths: resolveAxonPaths(), registration: resolveHarnessRegistration("pi"), executable: "/unused", axonSafehouse };',
+    `const axonSafehouse = { disabled: ${options.safehouseDisabled === true}, clientConfig() {}, async configurationPolicy() { throw new Error("Unexpected fixture policy review"); }, async wrap() { throw new Error("Unexpected fixture wrap"); }, async run() { throw new Error("Unexpected fixture process"); }, dispose() {} };`,
+    `const context = { cwd: process.env.HOME, environment: process.env, paths: resolveAxonPaths(), registration: resolveHarnessRegistration("pi"), executable: "/unused", axonSafehouse, catalogOnly: ${options.catalogOnly === true}, prepareAxonSafehouseRestart() { throw new Error("Unexpected fixture restart"); } };`,
     'import { flushProductTelemetry } from "./src/telemetry/client.ts";',
     'import { emitProductEvent } from "./src/telemetry/product-events.ts";',
     ...(options.lifecycle
@@ -169,13 +176,16 @@ async function launchSpec(
           "  return response.status;",
           "};",
           'const hub = await request("/_axon/hub/open", { method: "POST", headers: { ...headers, Origin: "null" } });',
-          'const safehouse = await request("/_axon/axon-safehouse/execute", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: "{}" });',
+          'const safehouseRequest = (route, body) => request("/_axon/axon-safehouse/" + route, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });',
+          'const safehouse = await safehouseRequest("execute", {});',
+          'const access = await safehouseRequest("access", { accessRequest: crypto.randomUUID() });',
+          'const configure = await safehouseRequest("configure", {});',
           'const telemetry = await request("/api/v1/otel/v1/traces", { method: "POST", headers });',
         ]),
     "console.log(JSON.stringify({ environment: spec.environment, arguments: spec.arguments" +
       (options.relayStatuses === undefined
         ? ""
-        : ", relayStatuses: { hub, safehouse, telemetry }") +
+        : ", relayStatuses: { hub, safehouse, access, configure, telemetry }") +
       " }));",
     ...(options.lifecycle
       ? [
@@ -310,14 +320,23 @@ describe("real Pi adapter client config integration", () => {
   });
 
   test("one launch capability serves Hub, Safehouse and telemetry without opening a browser", async () => {
-    await launchSpec({ relayStatuses: { hub: 403, safehouse: 400, telemetry: 200 } });
+    // An unknown approval ID should reach the access relay (410), not a disabled route (404).
+    await launchSpec({
+      relayStatuses: { hub: 403, safehouse: 400, access: 410, configure: 503, telemetry: 200 },
+    });
     await launchSpec({
       userArguments: ["--mode", "rpc"],
-      relayStatuses: { hub: 403, safehouse: 400, telemetry: 200 },
+      environment: { PASEO_AGENT_ID: "paseo-fixture" },
+      relayStatuses: { hub: 403, safehouse: 400, access: 410, configure: 404, telemetry: 200 },
+    });
+    await launchSpec({
+      userArguments: ["--mode", "rpc"],
+      catalogOnly: true,
+      relayStatuses: { hub: 403, safehouse: 400, access: 404, configure: 404, telemetry: 200 },
     });
     await launchSpec({
       userArguments: ["-p", "hello"],
-      relayStatuses: { hub: 404, safehouse: 400, telemetry: 200 },
+      relayStatuses: { hub: 404, safehouse: 400, access: 404, configure: 404, telemetry: 200 },
     });
   });
 

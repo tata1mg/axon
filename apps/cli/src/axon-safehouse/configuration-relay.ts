@@ -50,7 +50,7 @@ export async function validateAxonSafehouseResumeSession(
   }
 }
 
-/** Pi may request the editor, but only the human at Axon's terminal can choose and save grants. */
+/** Pi can request a review; only the parent TUI or RPC client can supply a decision. */
 export function createAxonSafehouseConfigurationRelay(
   paths: AxonPaths,
   cwd: string,

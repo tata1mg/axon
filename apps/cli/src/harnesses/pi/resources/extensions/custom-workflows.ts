@@ -11,7 +11,9 @@ import {
   agentDraft,
   assertAgentUnchanged,
   availableAgents,
+  chooseDefinitionValue,
   definitionReferences,
+  editDefinitionText,
   isAgentName,
   isFileSystemError,
   listDefinitions,
@@ -1386,7 +1388,7 @@ async function editJson(
   title: string,
   prefill: string,
 ): Promise<unknown> {
-  const text = await ctx.ui.editor(title, prefill);
+  const text = await editDefinitionText(ctx, title, prefill);
   if (text === undefined) return undefined;
   try {
     return JSON.parse(text);
@@ -1451,9 +1453,12 @@ async function collectStep(
         '["npm", "test"]',
       );
       if (command === undefined) return undefined;
-      const timeout = await ctx.ui.input(
+      const seconds = String(DEFAULT_COMMAND_TIMEOUT_MS / 1000);
+      const timeout = await chooseDefinitionValue(
+        ctx,
         "Timeout in seconds",
-        String(DEFAULT_COMMAND_TIMEOUT_MS / 1000),
+        { label: `Use default (${seconds} seconds)`, value: seconds },
+        () => ctx.ui.input("Timeout in seconds", seconds),
       );
       if (timeout === undefined) return undefined;
       const failure = await onFailure();
@@ -1543,7 +1548,12 @@ async function collectStep(
       const selected = await ctx.ui.select("Saved workflow to run as this step", names);
       if (selected === undefined) return undefined;
       const task = (
-        await ctx.ui.editor("Task for the nested workflow (leave empty to pass the run task)")
+        await chooseDefinitionValue(
+          ctx,
+          "Task for the nested workflow",
+          { label: "Pass the run task", value: "" },
+          () => ctx.ui.editor("Task for the nested workflow (leave empty to pass the run task)"),
+        )
       )?.trim();
       if (task === undefined) return undefined;
       return {
@@ -1588,7 +1598,8 @@ async function collectCondition(
     await ctx.ui.input(`Earlier step id (${[...used].join(", ") || "none yet"}) or input:<name>`)
   )?.trim();
   if (!source) return undefined;
-  const path = (await ctx.ui.input("Field path (optional)"))?.trim();
+  const path = await optionalInput(ctx, "Field path", "Use the whole value");
+  if (path === undefined) return undefined;
   const test = await ctx.ui.select("Condition", [
     "Equals a JSON value",
     "Has a value",
@@ -1611,6 +1622,14 @@ async function collectCondition(
   return { ...base, exists: test === "Has a value" };
 }
 
+async function optionalInput(ctx: ExtensionCommandContext, title: string, skipLabel: string) {
+  return (
+    await chooseDefinitionValue(ctx, title, { label: skipLabel, value: "" }, () =>
+      ctx.ui.input(`${title} (optional)`),
+    )
+  )?.trim();
+}
+
 async function collectInputs(
   ctx: ExtensionCommandContext,
 ): Promise<Record<string, InputDeclaration> | undefined> {
@@ -1629,7 +1648,8 @@ async function collectInputs(
     }
     const type = await ctx.ui.select("Input type", ["string", "number", "boolean", "json"]);
     if (type === undefined) return undefined;
-    const description = (await ctx.ui.input("Description (optional)"))?.trim();
+    const description = await optionalInput(ctx, "Description", "Skip description");
+    if (description === undefined) return undefined;
     const required = await ctx.ui.select("Is it required?", ["Required", "Optional"]);
     if (required === undefined) return undefined;
     inputs[name] = {
@@ -1738,10 +1758,19 @@ async function collectInputValues(
         : typeof declaration.default === "string"
           ? declaration.default
           : JSON.stringify(declaration.default);
-    const raw = await ctx.ui.input(
-      `${name} (${declaration.type}${declaration.required ? ", required" : ", optional"})${declaration.description ? ` — ${declaration.description}` : ""}`,
-      prefill,
-    );
+    const title = `${name} (${declaration.type}${declaration.required ? ", required" : ", optional"})${declaration.description ? ` — ${declaration.description}` : ""}`;
+    const enter = () => ctx.ui.input(title, ctx.mode === "rpc" ? undefined : prefill);
+    const raw =
+      declaration.default !== undefined
+        ? await chooseDefinitionValue(
+            ctx,
+            title,
+            { label: `Use default: ${JSON.stringify(declaration.default)}`, value: "" },
+            enter,
+          )
+        : declaration.required
+          ? await enter()
+          : await chooseDefinitionValue(ctx, title, { label: "Skip input", value: "" }, enter);
     if (raw === undefined) return undefined;
     if (!raw.trim()) continue;
     if (declaration.type === "string") values[name] = raw;
@@ -1913,7 +1942,8 @@ async function manageWorkflow(
     );
   }
   const description = (
-    await ctx.ui.editor(
+    await editDefinitionText(
+      ctx,
       "What does this workflow do? Describe its goal and expected result.",
       workflow?.description,
     )

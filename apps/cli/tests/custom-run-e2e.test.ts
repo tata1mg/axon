@@ -1,10 +1,29 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import type {
+  JsonAgentSessionEvent,
+  RpcCommand,
+  RpcExtensionUIRequest,
+  RpcExtensionUIResponse,
+  RpcResponse,
+} from "@earendil-works/pi-coding-agent";
 import {
   CUSTOM_RUN_PI_ARGUMENTS,
   customRunWorkerArguments,
@@ -31,6 +50,8 @@ let agentDirectory: string;
 let project: string;
 let server: Server;
 let launch: { worker: string; arguments: readonly string[] };
+let resourceArguments: readonly string[];
+let node: string;
 let sdk: string;
 const calls: Call[] = [];
 const roleRequests = new Map<string, number>();
@@ -46,10 +67,23 @@ function decide(
 ): { tool?: string; args?: unknown; text?: string } {
   const system = text(messages.find((message) => message.role === "system")?.content);
   const role = /ROLE:([a-z-]+)/.exec(system)?.[1] ?? "root";
+  const lastUser = messages.findLastIndex((message) => message.role === "user");
   const results = messages
+    .slice(lastUser + 1)
     .filter((message) => message.role === "tool")
     .map((message) => text(message.content));
   const names = tools.map((tool) => tool.function.name);
+  if (role === "root" && results.length === 0) {
+    const content = messages[lastUser]?.content;
+    const user = Array.isArray(content)
+      ? content.map((part) => part.text ?? "").join("\n")
+      : text(content);
+    if (user === "Inspect approval function" && names.includes("workflow_catalog"))
+      return { tool: "workflow_catalog", args: { name: "axonApproval" } };
+    const tool = /using (?:the )?(custom_workflow|subagents_run)\b/.exec(user)?.[1];
+    if (tool && names.includes(tool))
+      return { tool, args: JSON.parse(user.slice(user.lastIndexOf("\n") + 1)) };
+  }
   const finish = (value: string) => {
     const schema = tools.find((tool) => tool.function.name === "workflow_result")?.function
       .parameters;
@@ -195,7 +229,9 @@ beforeAll(async () => {
       join(agentDirectory, `custom-workflows/${name}.json`),
       JSON.stringify({ name, description: `${name} workflow.`, ...value }),
     );
-  const node = Bun.which("node")!;
+  const nodePath = Bun.which("node");
+  if (!nodePath) throw new Error("Node is required for the Pi worker and RPC fixtures");
+  node = nodePath;
   await workflow("host-flow", {
     schemaVersion: 2,
     inputs: { greeting: { type: "string", required: true } },
@@ -276,10 +312,10 @@ beforeAll(async () => {
     await mkdir(dirname(join(runtime, resource.destination)), { recursive: true });
     await copyFile(resource.sourcePath, join(runtime, resource.destination));
   }
-  launch = customRunWorkerArguments([
-    ...createPiResourceArguments(runtime, resources),
-    ...CUSTOM_RUN_PI_ARGUMENTS,
-  ])!;
+  resourceArguments = createPiResourceArguments(runtime, resources);
+  const worker = customRunWorkerArguments([...resourceArguments, ...CUSTOM_RUN_PI_ARGUMENTS]);
+  if (!worker) throw new Error("Custom-run worker arguments are missing");
+  launch = worker;
   sdk = await realpath(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")));
 });
 
@@ -289,7 +325,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-async function invoke(request: Record<string, unknown>) {
+function fixtureEnvironment(): Record<string, string> {
   const environment: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env))
     if (value !== undefined) environment[key] = value;
@@ -310,9 +346,13 @@ async function invoke(request: Record<string, unknown>) {
     LITELLM_ENABLE_MCP: "0",
     LITELLM_API_KEY: "secret-relay-key",
   });
-  const child = Bun.spawn([Bun.which("node")!, launch.worker, sdk, ...launch.arguments], {
+  return environment;
+}
+
+async function invoke(request: Record<string, unknown>) {
+  const child = Bun.spawn([node, launch.worker, sdk, ...launch.arguments], {
     cwd: project,
-    env: environment,
+    env: fixtureEnvironment(),
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -342,6 +382,233 @@ async function invoke(request: Record<string, unknown>) {
     .map((line) => JSON.parse(line));
   return { status, stderr, lines, envelope: lines.at(-1) };
 }
+
+type RpcFrame = JsonAgentSessionEvent | RpcExtensionUIRequest | RpcResponse;
+type RpcAnswer = readonly [title: string, value: string | boolean | null];
+
+function startPaseoRpc() {
+  const child = spawn(node, [join(dirname(sdk), "cli.js"), "--mode", "rpc", ...resourceArguments], {
+    cwd: project,
+    env: { ...fixtureEnvironment(), PASEO_AGENT_ID: "axon-rpc-fixture" },
+    stdio: ["pipe", "pipe", "pipe"],
+    timeout: 25_000,
+    killSignal: "SIGKILL",
+  });
+  const closed = once(child, "close");
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const send = (frame: RpcCommand | RpcExtensionUIResponse) =>
+    child.stdin.write(`${JSON.stringify(frame)}\n`);
+  const received: RpcFrame[] = [];
+  async function until(match: (frame: RpcFrame) => boolean, answers: RpcAnswer[] = []) {
+    for (;;) {
+      const line = await lines.next();
+      if (line.done)
+        throw new Error(
+          `RPC closed before the expected event. ${stderr}\nLast frames: ${received
+            .slice(-8)
+            .map((frame) => frame.type)
+            .join(", ")}`,
+        );
+      const frame = JSON.parse(line.value) as RpcFrame;
+      received.push(frame);
+      if (
+        frame.type === "extension_ui_request" &&
+        (frame.method === "select" ||
+          frame.method === "input" ||
+          frame.method === "editor" ||
+          frame.method === "confirm")
+      ) {
+        const next = answers.shift();
+        if (!next) throw new Error(`Unexpected RPC dialog: ${JSON.stringify(frame)}`);
+        const [title, value] = next;
+        expect(frame.title).toContain(title);
+        const base = { type: "extension_ui_response", id: frame.id } as const;
+        // Paseo does not forward editor prefills to the user; it returns text, Yes/No, or dismissal.
+        if (value === null) send({ ...base, cancelled: true });
+        else if (frame.method === "confirm") {
+          expect(typeof value).toBe("boolean");
+          send({ ...base, confirmed: value === true });
+        } else {
+          if (frame.method === "select") expect(frame.options).toContain(value as string);
+          send({ ...base, value: String(value) });
+        }
+      }
+      if (match(frame)) {
+        expect(answers).toEqual([]);
+        return frame;
+      }
+    }
+  }
+  return {
+    received,
+    until,
+    async request(command: RpcCommand, answers: RpcAnswer[] = []) {
+      const id = crypto.randomUUID();
+      send({ ...command, id });
+      const frame = await until((event) => event.type === "response" && event.id === id, answers);
+      if (frame.type !== "response" || !frame.success)
+        throw new Error(`RPC command failed: ${JSON.stringify(frame)}`);
+      return frame;
+    },
+    async close() {
+      child.kill("SIGKILL");
+      await closed;
+    },
+  };
+}
+
+test("Paseo RPC can save and run custom definitions, including option, approval and question dialogs", async () => {
+  calls.length = 0;
+  const rpc = startPaseoRpc();
+  try {
+    const prompt = (message: string, answers: RpcAnswer[] = []) =>
+      rpc.request({ type: "prompt", message, streamingBehavior: "followUp" }, answers);
+    expect(await rpc.request({ type: "get_commands" })).toMatchObject({
+      data: {
+        commands: expect.arrayContaining(
+          [
+            { name: "custom-agent", source: "extension", description: expect.any(String) },
+            { name: "custom-workflow", source: "extension", description: expect.any(String) },
+            { name: "workflow", source: "extension", description: expect.any(String) },
+          ].map((command) => expect.objectContaining(command)),
+        ),
+      },
+    });
+    await prompt("/custom-agent", [
+      ["Custom agents", "Create agent"],
+      ["Agent name", "rpc-reviewer"],
+      ["When should Pi use this agent?", "RPC reviewer"],
+      ["Agent system prompt", "Enter text"],
+      ["Agent system prompt", "ROLE:rpc-reviewer"],
+      ["Agent model", "fixture/specialist-model"],
+      ["Agent tool access", "Read-only: read, grep, find, ls"],
+      ["Thinking level", "low"],
+      ["Nested delegation", "No nested delegation"],
+      ["Create rpc-reviewer?", true],
+    ]);
+    const agentPath = join(agentDirectory, "agents/rpc-reviewer.md");
+    const saved = await readFile(agentPath, "utf8");
+    expect(saved).toContain('thinking: "low"');
+    expect(saved).toContain('tools: "read, grep, find, ls"');
+    await prompt("/custom-agent edit rpc-reviewer", [
+      ["RPC reviewer", "Use text shown above"],
+      ["ROLE:rpc-reviewer", "Use text shown above"],
+      ["Agent model", "fixture/specialist-model"],
+      ["Agent tool access", "Read-only: read, grep, find, ls"],
+      ["Thinking level", "low"],
+      ["Nested delegation", "No nested delegation"],
+      ["Update rpc-reviewer?", null],
+    ]);
+    expect(await readFile(agentPath, "utf8")).toBe(saved);
+
+    await prompt("/custom-workflow create rpc-flow", [
+      ["What does this workflow do?", "Review after user consent"],
+      ["Workflow inputs:", "Add a named input"],
+      ["Input name", "ticket"],
+      ["Input type", "string"],
+      ["Description", "Skip description"],
+      ["Is it required?", "Optional"],
+      ["Workflow inputs:", "Continue to stages"],
+      ["Workflow stages:", "Add sequential step"],
+      ["Step type", "Approval gate"],
+      ["What should you approve", "Carry on?"],
+      ["If you reject", "Stop the workflow"],
+      ["Workflow stages:", "Add sequential step"],
+      ["When does this stage run?", "Always"],
+      ["Step type", "Question for the user"],
+      ["What should the workflow ask", "Pick a report format"],
+      ["Answer type", "One of several choices"],
+      ["Choices", "brief, detailed"],
+      ["Workflow stages:", "Add sequential step"],
+      ["When does this stage run?", "Always"],
+      ["Step type", "Agent step"],
+      ["Available custom agents", "rpc-reviewer — RPC reviewer"],
+      ["What should rpc-reviewer do?", "Review the fixture."],
+      ["Workflow stages:", "Finish workflow"],
+      ["Create rpc-flow?", true],
+    ]);
+    await prompt("/custom-workflow inspect rpc-flow");
+    expect(rpc.received).toContainEqual(
+      expect.objectContaining({
+        type: "extension_ui_request",
+        method: "notify",
+        message: expect.stringContaining("Carry on?"),
+      }),
+    );
+    await prompt("/custom-workflow run rpc-flow Declined", [
+      ["ticket (string, optional)", "Skip input"],
+      ["Run rpc-flow?", false],
+    ]);
+    expect(calls).toEqual([]);
+    const workflowPath = join(agentDirectory, "custom-workflows/rpc-flow.json");
+    const workflow = JSON.parse(await readFile(workflowPath, "utf8"));
+    workflow.inputs.ticket.default = "RPC-123";
+    await writeFile(workflowPath, JSON.stringify(workflow));
+    await prompt("/custom-workflow run rpc-flow Test RPC", [
+      ["ticket (string, optional)", 'Use default: "RPC-123"'],
+      ["Run rpc-flow?", true],
+    ]);
+    const result = await rpc.until(
+      (frame) =>
+        frame.type === "message_end" &&
+        frame.message.role === "custom" &&
+        String(frame.message.content).includes("Workflow rpc-flow completed:"),
+      [
+        ["Approve rpc-flow step approval?", true],
+        ["Pick a report format", "brief"],
+      ],
+    );
+    if (result.type !== "message_end" || result.message.role !== "custom")
+      throw new Error("Expected workflow completion");
+    expect(String(result.message.content)).toContain("rpc-reviewer-done");
+    expect(String(result.message.content)).toMatch(/"question":\s*"brief"/);
+    expect(calls.find((call) => call.role === "rpc-reviewer")).toMatchObject({
+      model: "specialist-model",
+      prompt: expect.stringContaining("RPC-123"),
+      // The saved profile can only narrow the parent session's reachable tools.
+      tools: ["read", "workflow_result"],
+    });
+    await rpc.until((frame) => frame.type === "agent_settled");
+    await prompt("/workflow", [["Workflows", "Close"]]);
+    expect(rpc.received).toContainEqual(
+      expect.objectContaining({
+        method: "select",
+        options: expect.arrayContaining([
+          expect.stringContaining("rpc-flow  completed"),
+          "Model aliases",
+        ]),
+      }),
+    );
+
+    await prompt("/custom-agent run rpc-reviewer Standalone review", [["Run rpc-reviewer?", true]]);
+    const standalone = await rpc.until(
+      (frame) =>
+        frame.type === "message_end" &&
+        frame.message.role === "custom" &&
+        String(frame.message.content).startsWith("Subagent rpc-reviewer (") &&
+        String(frame.message.content).includes(" completed."),
+    );
+    expect(standalone).toMatchObject({
+      message: { details: { state: "completed", label: "rpc-reviewer" } },
+    });
+    expect(calls.filter((call) => call.role === "rpc-reviewer").at(-1)?.prompt).toContain(
+      "Standalone review",
+    );
+    await rpc.until((frame) => frame.type === "agent_settled");
+    await prompt("Inspect approval function");
+    const catalog = await rpc.until(
+      (frame) => frame.type === "tool_execution_end" && frame.toolName === "workflow_catalog",
+    );
+    expect(catalog).toMatchObject({
+      isError: false,
+      result: { details: { name: "axonApproval", input: { required: ["step", "prompt"] } } },
+    });
+  } finally {
+    await rpc.close();
+  }
+}, 30000);
 
 test("single agents accept narrowing overrides, context files and an output schema", async () => {
   calls.length = 0;
