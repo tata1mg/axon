@@ -48,9 +48,9 @@ export interface LaunchSpec {
 
 export interface AxonSafehouseCommandOptions {
   /**
-   * Provisioning is reserved for launcher-owned prerequisite installers and runs
-   * with normal user permissions. Never select it from an agent/relay request.
-   * Probes and agent operations retain Safehouse protection when enabled.
+   * Probes and provisioning are reserved for launcher-owned startup/diagnostic
+   * helpers and run with normal user permissions. Never select either purpose
+   * from an agent/relay request: agent operations retain Safehouse protection.
    */
   readonly purpose: "probe" | "provision" | "operation";
   readonly signal?: AbortSignal;

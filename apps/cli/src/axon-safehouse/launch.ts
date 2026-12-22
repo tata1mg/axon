@@ -598,9 +598,7 @@ export async function createAxonSafehouseLaunchSpec(
       ...ancestorRules(project),
       projectAccess
         ? pathRule(
-            !brokeredSession &&
-              purpose !== "administration" &&
-              preferences.projectMode === "read-write"
+            purpose !== "administration" && preferences.projectMode === "read-write"
               ? "allow file-read* file-write*"
               : "allow file-read*",
             project,
@@ -690,7 +688,9 @@ export async function createAxonSafehouseLaunchSpec(
       rules.push(
         ...ancestorRules(path),
         pathRule(
-          !brokeredSession && purpose !== "administration" && !readOnlyMetadata.includes(path)
+          (!brokeredSession || isWithin(project, path)) &&
+            purpose !== "administration" &&
+            !readOnlyMetadata.includes(path)
             ? "allow file-read* file-write*"
             : "allow file-read*",
           path,
@@ -700,27 +700,32 @@ export async function createAxonSafehouseLaunchSpec(
     for (const path of protectedPaths) {
       rules.push(pathRule("deny file-read* file-write*", await canonicalPath(path)));
     }
-    // Installed dependencies outside Axon's managed home remain read-only.
+    // Project dependencies are editable just like project source. Only external
+    // package stores need write protection; do not recursively scan the working
+    // tree during startup merely to find .venv or node_modules to make read-only.
     const dependencyPaths = [
       ...runtimePackagePaths,
       ...(await installedPackagePaths(
         home,
-        // An explicitly approved home/root must not trigger a recursive scan of the
-        // whole machine before startup. Conventional package stores and component
-        // filters still protect installed code, including dependency trees created later.
-        repositories.filter((path) => !isBroadFilesystemScope(path, home)),
+        // Scan only external grants. Never walk the working tree or an approved
+        // home/root at startup; external package stores remain protected by filters.
+        repositories.filter(
+          (path) => !isWithin(project, path) && !isBroadFilesystemScope(path, home),
+        ),
         resources.packageScans,
       )),
-    ].filter((path) => !isWithin(axonHome, path));
+    ].filter((path) => !isWithin(axonHome, path) && !(projectAccess && isWithin(project, path)));
     // Protection is not an automatic read grant to installed packages or their parents.
     // Match existing trees by canonical path and future trees by path component.
     const packageWriteDenials = dependencyPaths.filter(
       (path) => !provisioning || !writePaths.some((target) => isWithin(path, target)),
     );
-    // Do not let generic package-name filters make any part of Axon storage read-only.
-    // npx/uvx MCP servers can also use the private session cache.
+    // Package-name filters must not make the project or Axon storage read-only.
+    // This includes dependency trees created after the session starts. Explicit
+    // user/admin denies and read-only project preferences still take precedence.
     const packageFilterExclusions = [
       axonHome,
+      ...(projectAccess ? [project] : []),
       ...writePaths,
       ...(purpose === "session" || purpose === "operation" ? [temporary] : []),
     ];
@@ -789,7 +794,9 @@ export async function createAxonSafehouseLaunchSpec(
     // Workflow leases and journals are session-owned even with a parent grant.
     // Explicit read-only paths, blocks and code protections still win.
     const brokeredWriteFilters = brokeredSession
-      ? [project, ...preferences.writePaths, ...metadata].map((path) => writeScopeFilter(path))
+      ? [...preferences.writePaths, ...metadata]
+          .filter((path) => !isWithin(project, path))
+          .map((path) => writeScopeFilter(path, [project]))
       : [];
     const readOnlyProjectFilters =
       projectAccess && preferences.projectMode === "read-only" ? [writeScopeFilter(project)] : [];
