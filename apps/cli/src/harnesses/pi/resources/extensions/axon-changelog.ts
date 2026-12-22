@@ -29,6 +29,7 @@ export const AXON_RELEASES = [
 - Codemode scripts look up tools with \`api()\`, and the tools they can call, MCP servers included, are listed for the model up front. A slow MCP server holds up only the scripts that use it, not every script.
 
 ### Fixed
+- Safehouse no longer stops Homebrew's Node.js from starting with "OpenSSL configuration error: Operation not permitted".
 - Pi no longer hangs on exit, \`/reload\`, or turning off an MCP server whose process left its output open.
 - After a model switch, the system prompt names the new model instead of the previous one.
 - Exported and shared sessions count the same token and cost usage as \`/session\`.

@@ -1,7 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import { rmSync } from "node:fs";
 // writeFile stays: sandbox profiles and CA bundles need exclusive create ("wx") and mode 0o400.
-import { lstat, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { rootCertificates } from "node:tls";
@@ -70,6 +70,7 @@ const SYSTEM_READ_PATHS = [
   "/private/etc/shells",
   "/dev",
 ];
+const HOMEBREW_PREFIXES = ["/opt/homebrew", "/usr/local"];
 const SYSTEM_DIRECTORY_ALIASES = ["/tmp", "/etc", "/var"];
 const PROJECT_RESOURCE_PATHS = [".agents", ".claude"];
 const DEVICE_WRITE_PATHS = [
@@ -112,6 +113,28 @@ async function policyGrantPaths(entries: readonly string[], home: string): Promi
 async function readGrant(path: string): Promise<string[]> {
   const canonical = await canonicalPath(path);
   return [...ancestorRules(canonical), pathRule("allow file-read*", canonical)];
+}
+
+/**
+ * Homebrew's Node loads its OpenSSL's openssl.cnf at startup. OpenSSL ignores a missing file but
+ * treats a denied one as fatal, so Node exits before running anything. Only the config files are
+ * returned: the same directories can hold private keys.
+ */
+export async function homebrewOpenSslConfigs(
+  prefixes: readonly string[] = HOMEBREW_PREFIXES,
+): Promise<string[]> {
+  const configs: string[] = [];
+  for (const prefix of prefixes) {
+    const etc = join(prefix, "etc");
+    for (const name of await readdir(etc).catch(() => [])) {
+      if (!/^openssl(?:@\d+(?:\.\d+)*)?$/.test(name)) continue;
+      const config = join(etc, name, "openssl.cnf");
+      const status = await lstat(config).catch(() => undefined);
+      // A link could point at any file, so never turn one into a grant.
+      if (status?.isFile() && (await canonicalPath(config)) === config) configs.push(config);
+    }
+  }
+  return configs;
 }
 
 async function gitMetadata(project: string, mayRead: (path: string) => boolean): Promise<string[]> {
@@ -495,6 +518,8 @@ export async function createAxonSafehouseLaunchSpec(
     const systemReadRoots = await Promise.all(SYSTEM_READ_PATHS.map((path) => canonicalPath(path)));
     for (const path of systemReadRoots)
       rules.push(...ancestorRules(path), pathRule("allow file-read*", path));
+    for (const path of await homebrewOpenSslConfigs())
+      rules.push(...ancestorRules(path), `(allow file-read* (literal ${quoted(path)}))`);
     for (const path of options.runtimeReadPaths ?? []) {
       const file = await canonicalPath(path, specification.cwd);
       // Extension directories keep their existing project grants; never grant an

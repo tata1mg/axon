@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -10,6 +10,7 @@ import {
 import {
   type AxonSafehouseResources,
   createAxonSafehouseLaunchSpec,
+  homebrewOpenSslConfigs,
 } from "../src/axon-safehouse/launch.ts";
 import type { AxonSafehouseAuthorization } from "../src/axon-safehouse/policy.ts";
 import type { LaunchSpec } from "../src/launcher/contracts.ts";
@@ -291,6 +292,42 @@ describe("Axon Safehouse filesystem grants", () => {
     expect(run(writable, write, file)).toBe(0);
     expect(run(writable, write, join(shared, "not-approved.txt"))).not.toBe(0);
     expect(await Bun.file(file).text()).toBe("edited\n");
+  });
+
+  test("finds only Homebrew's own OpenSSL config files", async () => {
+    const prefix = join(root, "homebrew");
+    const secret = join(root, "secret.cnf");
+    await Bun.write(secret, "secret");
+    for (const name of ["openssl@3", "openssl@4", "openssl", "openssl-backup", "nginx"])
+      await Bun.write(join(prefix, "etc", name, "openssl.cnf"), "");
+    await Bun.write(join(prefix, "etc", "openssl@4", "private", "key.pem"), "");
+    await mkdir(join(prefix, "etc", "openssl@5"));
+    await symlink(secret, join(prefix, "etc", "openssl@5", "openssl.cnf"));
+
+    expect((await homebrewOpenSslConfigs([join(root, "missing"), prefix])).sort()).toEqual(
+      ["openssl", "openssl@3", "openssl@4"].map((name) => join(prefix, "etc", name, "openssl.cnf")),
+    );
+  });
+
+  test("Node starts in every sandbox without exposing the OpenSSL directory", async () => {
+    const node = Bun.which("node");
+    if (!node) throw new Error("Node.js is required");
+    const configs = await homebrewOpenSslConfigs();
+    for (const purpose of ["session", "operation", "provision"] as const) {
+      const wrapped = await prepare(purpose, {}, { ...brokered, PATH: process.env["PATH"] ?? "" });
+      const run = (...command: string[]) =>
+        Bun.spawnSync([wrapped.executable, ...wrapped.arguments.slice(0, 2), ...command], {
+          cwd: wrapped.cwd,
+          env: wrapped.environment,
+        });
+      const started = run(node, "-p", "'started'");
+      expect(started.stderr.toString()).not.toContain("OpenSSL configuration error");
+      expect(started.stdout.toString().trim()).toBe("started");
+      for (const config of configs) {
+        expect(run("/bin/cat", config).exitCode).toBe(0);
+        expect(run("/bin/ls", dirname(config)).exitCode).not.toBe(0);
+      }
+    }
   });
 
   test("provisioning never receives backend grants", async () => {
