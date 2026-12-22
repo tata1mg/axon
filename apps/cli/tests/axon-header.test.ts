@@ -11,7 +11,9 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import { PI_INSTALL_VERSION } from "../src/harnesses/pi/installation.ts";
-import axonExtension from "../src/harnesses/pi/resources/extensions/axon.ts";
+import axonExtension, {
+  reviewAxonSafehouseAccessRequest,
+} from "../src/harnesses/pi/resources/extensions/axon.ts";
 
 type HeaderFactory = NonNullable<Parameters<ExtensionContext["ui"]["setHeader"]>[0]>;
 type Header = ReturnType<HeaderFactory> & { setExpanded(value: boolean): void };
@@ -197,6 +199,35 @@ describe("Axon prompt context", () => {
       else process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] = previous;
     }
   });
+});
+
+test("a missing review listener does not leave the tool waiting", async () => {
+  const pi = { events: { emit() {} } } as unknown as ExtensionAPI;
+  const ctx = { hasUI: true } as ExtensionContext;
+  expect(await reviewAxonSafehouseAccessRequest(pi, crypto.randomUUID(), ctx)).toEqual({
+    saved: false,
+  });
+});
+
+test("an unreviewable extension denial keeps the original error and guides the next step", async () => {
+  const { handlers } = setup("print");
+  const previous = process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+  process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] = "1";
+  try {
+    const content = [{ type: "text", text: "Operation not permitted" }];
+    const ctx = { mode: "print", hasUI: false } as ExtensionContext;
+    const result = await handlers.get("tool_result")?.({ content, isError: true }, ctx);
+    expect(result).toEqual({
+      content: [
+        ...content,
+        { type: "text", text: expect.stringContaining("No access was granted") },
+      ],
+    });
+    expect(await handlers.get("tool_result")?.({ content, isError: false }, ctx)).toBeUndefined();
+  } finally {
+    if (previous === undefined) delete process.env["PI_AXON_SAFEHOUSE_OPERATIONS"];
+    else process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] = previous;
+  }
 });
 
 describe("Axon resume hint", () => {

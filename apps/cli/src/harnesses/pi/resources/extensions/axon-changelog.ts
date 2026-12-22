@@ -18,6 +18,15 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.4.0-beta.5",
+    markdown: `## 1.4.0-beta.5
+
+### Fixed
+- Safehouse now catches more filesystem denials, including macOS \`/tmp\` writes, and asks for approval in chat when the requested path can be granted.
+- Approving one request no longer drops other queued permission reviews. Approved grants apply without restarting the chat, and Axon does not automatically rerun shell commands or file writes.
+- When access is denied or approval is unavailable, the path stays blocked and the chat continues with permitted work. Protected paths and explicit denials still cannot be overridden.`,
+  },
+  {
     version: "1.4.0-beta.4",
     markdown: `## 1.4.0-beta.4
 

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { managedPiDirectory, resolveConfiguredPiVersion } from "../harnesses/pi/installation.ts";
 import type { AxonSafehouseSession, LaunchSpec } from "../launcher/contracts.ts";
 import type { AxonPaths } from "../product/paths.ts";
-import { createFilesystemAccessRequest } from "./access-requests.ts";
+import { createFilesystemAccessRequest, isFilesystemAccessDenied } from "./access-requests.ts";
 import { axonSafehouseFailure } from "./policy.ts";
 
 const operationSchema = z.strictObject({
@@ -28,10 +28,16 @@ const shellSchema = z.strictObject({
   timeout: z.number().positive().max(2_147_483.647).optional(),
 });
 
+const REVIEW_UNAVAILABLE =
+  "[Safehouse access review: unavailable. No access was granted. The path may be protected, " +
+  "blocked by the OS, or unresolved. Continue with permitted work; do not route around the denial. " +
+  "Use /safehouse to review project permissions.]";
+
 // This fixed program runs only inside sandbox-exec. No request can select a module or host argv.
 // Use Pi's pinned native implementations so edits, images and structured results retain their semantics.
 const FILE_TOOL_RUNNER = `
 import { readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 const request = JSON.parse(readFileSync(0, "utf8"));
 const tools = await import(process.argv[1]);
 const factories = {
@@ -49,7 +55,18 @@ try {
   });
   process.stdout.write(JSON.stringify(result));
 } catch (error) {
-  process.stderr.write(error instanceof Error ? error.message : "Axon Safehouse operation failed");
+  let message = error instanceof Error ? error.message : "Axon Safehouse operation failed";
+  // Pi's directory checks can flatten access errors into "Path not found". Check the
+  // same path inside the same sandbox, keeping the native message for a missing path.
+  const missing = "Path not found: ";
+  if (["ls", "grep"].includes(request.tool) && message.startsWith(missing)) {
+    try {
+      await stat(message.slice(missing.length));
+    } catch (cause) {
+      if (cause?.code === "EACCES" || cause?.code === "EPERM") message = cause.message;
+    }
+  }
+  process.stderr.write(message);
   process.exitCode = 1;
 }
 `;
@@ -107,19 +124,25 @@ export function createAxonSafehouseOperations(
       if (Buffer.byteLength(text) > 10 * 1024 * 1024)
         return Response.json({ error: "Axon Safehouse operation is too large" }, { status: 413 });
       const operation = operationSchema.parse(JSON.parse(text));
+      const reviewDenial = (tool: string, input: Record<string, unknown>, diagnostic: string) =>
+        createFilesystemAccessRequest({
+          paths,
+          project: specification.cwd,
+          cwd: operation.cwd,
+          tool,
+          input,
+          diagnostic,
+          authorize: () => axonSafehouse.configurationPolicy(),
+        }).catch(() => undefined);
       if (operation.tool === "denial") {
         // Other extensions can report a failed tool, but cannot execute host code or grant access.
         const denial = denialSchema.parse(operation.input);
         request.signal.throwIfAborted();
-        const accessRequest = await createFilesystemAccessRequest({
-          paths,
-          project: specification.cwd,
-          cwd: operation.cwd,
-          tool: denial.tool,
-          input: denial.path ? { path: denial.path } : {},
-          diagnostic: denial.diagnostic,
-          authorize: () => axonSafehouse.configurationPolicy(),
-        });
+        const accessRequest = await reviewDenial(
+          denial.tool,
+          { path: denial.path },
+          denial.diagnostic,
+        );
         return Response.json(
           { ...(accessRequest ? { accessRequest } : {}) },
           { headers: { "Cache-Control": "no-store" } },
@@ -165,24 +188,27 @@ export function createAxonSafehouseOperations(
             ...(timeoutMs === undefined ? {} : { timeoutMs }),
           },
         );
-        const accessRequest = await createFilesystemAccessRequest({
-          paths,
-          project: specification.cwd,
-          cwd: operation.cwd,
-          tool: operation.tool,
-          input: operation.input,
-          diagnostic: result.stderr,
-          authorize: () => axonSafehouse.configurationPolicy(),
-        }).catch(() => undefined);
+        const denied = isFilesystemAccessDenied(result.stderr);
+        const accessRequest =
+          denied && (operation.tool === "shell" || result.exitCode !== 0)
+            ? await reviewDenial(operation.tool, operation.input, result.stderr)
+            : undefined;
+        const reviewNote = denied && !accessRequest ? `\n${REVIEW_UNAVAILABLE}` : "";
         if (operation.tool === "shell")
           return Response.json(
-            { ...result, ...(accessRequest ? { accessRequest } : {}) },
+            {
+              ...result,
+              stderr: result.stderr + reviewNote,
+              ...(accessRequest ? { accessRequest } : {}),
+            },
             { headers: { "Cache-Control": "no-store" } },
           );
         if (result.exitCode !== 0)
           return Response.json(
             {
-              error: result.stderr.slice(0, 8192) || "Axon Safehouse file operation failed",
+              error:
+                (result.stderr.slice(0, 8192) || "Axon Safehouse file operation failed") +
+                reviewNote,
               ...(accessRequest ? { accessRequest } : {}),
             },
             { status: accessRequest ? 403 : 400, headers: { "Cache-Control": "no-store" } },

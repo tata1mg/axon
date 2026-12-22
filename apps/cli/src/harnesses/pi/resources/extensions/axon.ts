@@ -779,6 +779,11 @@ export interface AxonSafehouseAccessReview {
 }
 
 const NOT_REVIEWED: AxonSafehouseAccessReview = Object.freeze({ saved: false });
+const ACCESS_NOT_GRANTED =
+  "[Safehouse access review: not granted. Keep these paths blocked and continue with permitted work; do not retry them.]";
+const ACCESS_REVIEW_UNAVAILABLE =
+  "[Safehouse access review: unavailable. No access was granted. Continue with permitted work; " +
+  "do not route around the denial. Use /safehouse to review project permissions.]";
 
 function accessReview(value: { saved?: unknown; summary?: unknown }): AxonSafehouseAccessReview {
   if (value.saved !== true) return NOT_REVIEWED;
@@ -803,7 +808,18 @@ export function reviewAxonSafehouseAccessRequest(
     };
     const cancel = () => finish(NOT_REVIEWED);
     signal?.addEventListener("abort", cancel, { once: true });
-    pi.events.emit("axon:safehouse-access-request", { id, ctx, signal, finish });
+    let queued = false;
+    pi.events.emit("axon:safehouse-access-request", {
+      id,
+      ctx,
+      signal,
+      finish,
+      queued: () => {
+        queued = true;
+      },
+    });
+    // A missing UI extension/listener must not leave an active tool waiting forever.
+    if (!queued) cancel();
   });
 }
 
@@ -933,7 +949,7 @@ async function requestAxonSafehouseOperation(
       ? `[Safehouse access review: ${decision.summary ?? "allowed (saved for this project)"}. ` +
         "The failed operation was not replayed: retry it now to use the new access, after checking any partial effects. " +
         "Paths listed as still blocked stay blocked; do not retry them.]"
-      : "[Safehouse access review: not granted. Keep these paths blocked and continue with permitted work; do not retry them.]";
+      : ACCESS_NOT_GRANTED;
     if (tool === "denial")
       return {
         ...result,
@@ -1023,8 +1039,8 @@ export default function axonExtension(pi: ExtensionAPI): void {
       "mcp.json yourself, then /reload and retry." +
       // Only brokered (Safehouse-enforced) sessions can block access or show a review.
       (process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] === "1"
-        ? " When Safehouse blocks filesystem access, the tool waits for the user's in-chat permission review. " +
-          "After approval, continue the same task using the granted access. After denial, continue only with permitted work. " +
+        ? " When Safehouse blocks filesystem access, reviewable paths prompt the user in chat when an interactive UI is available. " +
+          "After approval, continue the same task using the granted access. If approval is denied or unavailable, continue only with permitted work. " +
           "Do not retry the same path through another tool or command to bypass the restriction."
         : "");
   });
@@ -1041,26 +1057,31 @@ export default function axonExtension(pi: ExtensionAPI): void {
       ctx: ExtensionContext;
       signal?: AbortSignal;
       finish: (review: AxonSafehouseAccessReview) => void;
+      queued: () => void;
     };
     if (!request || typeof request.id !== "string" || typeof request.finish !== "function") return;
+    request.queued?.();
     accessReviews = accessReviews.then(async () => {
       let review = NOT_REVIEWED;
       try {
         if (!axonSafehouseEditorOpen && !request.signal?.aborted) {
-          pi.events.emit(AXON_SAFEHOUSE_EDITOR_CHANNEL, true);
-          review = await openFilesystemAccessReview(request.id, request.ctx, request.signal);
+          try {
+            pi.events.emit(AXON_SAFEHOUSE_EDITOR_CHANNEL, true);
+            review = await openFilesystemAccessReview(request.id, request.ctx, request.signal);
+          } finally {
+            pi.events.emit(AXON_SAFEHOUSE_EDITOR_CHANNEL, false);
+          }
         }
       } catch {
         // A failed review is a denial, not a reason to abort the active task.
       } finally {
-        pi.events.emit(AXON_SAFEHOUSE_EDITOR_CHANNEL, false);
-        await axonSafehouseDisplay?.refresh();
         request.finish(review);
       }
+      if (review.saved) void axonSafehouseDisplay?.refresh().catch(() => {});
     });
   });
   pi.on("tool_result", async (event, ctx) => {
-    if (ctx.hasUI && event.isError && process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] === "1") {
+    if (event.isError && process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] === "1") {
       const diagnostic = event.content
         .filter((content) => content.type === "text")
         .map((content) => content.text)
@@ -1071,33 +1092,39 @@ export default function axonExtension(pi: ExtensionAPI): void {
         /\b(?:EACCES|EPERM|permission denied|operation not permitted)\b/i.test(diagnostic)
       ) {
         // Also cover tools supplied by other extensions, without inspecting successful results.
-        const review = (await requestAxonSafehouseOperation(
-          "denial",
-          {
-            tool: event.toolName,
-            diagnostic,
-            ...(typeof event.input["path"] === "string" ? { path: event.input["path"] } : {}),
-          },
-          ctx.cwd,
-          ctx.signal,
-          (id) => reviewAxonSafehouseAccessRequest(pi, id, ctx),
-        ).catch(() => undefined)) as
-          | { accessGranted?: boolean; accessSummary?: string }
-          | undefined;
-        if (typeof review?.accessGranted === "boolean")
-          return {
-            content: [
-              ...event.content,
+        const review = ctx.hasUI
+          ? ((await requestAxonSafehouseOperation(
+              "denial",
               {
-                type: "text" as const,
-                text: review.accessGranted
-                  ? `[Safehouse access review: ${review.accessSummary ?? "allowed (saved for this project)"}. ` +
-                    "Retry with the brokered file or shell tools to use the new access, after checking any partial effects. " +
-                    "Paths listed as still blocked stay blocked; do not retry them.]"
-                  : "[Safehouse access review: not granted. Continue only with permitted work; do not retry these paths.]",
+                tool: event.toolName,
+                diagnostic,
+                ...(typeof event.input["path"] === "string" ? { path: event.input["path"] } : {}),
               },
-            ],
-          };
+              ctx.cwd,
+              ctx.signal,
+              (id) => reviewAxonSafehouseAccessRequest(pi, id, ctx),
+            ).catch(() => undefined)) as
+              | { accessGranted?: boolean; accessSummary?: string }
+              | undefined)
+          : undefined;
+        return {
+          ...(event.structuredContent === undefined
+            ? {}
+            : { structuredContent: event.structuredContent }),
+          content: [
+            ...event.content,
+            {
+              type: "text" as const,
+              text: review?.accessGranted
+                ? `[Safehouse access review: ${review.accessSummary ?? "allowed (saved for this project)"}. ` +
+                  "Retry with the brokered file or shell tools to use the new access, after checking any partial effects. " +
+                  "Paths listed as still blocked stay blocked; do not retry them.]"
+                : review?.accessGranted === false
+                  ? ACCESS_NOT_GRANTED
+                  : ACCESS_REVIEW_UNAVAILABLE,
+            },
+          ],
+        };
       }
     }
     return undefined;

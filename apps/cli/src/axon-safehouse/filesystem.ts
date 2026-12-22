@@ -72,9 +72,15 @@ export type FilesystemPreferences = z.infer<typeof filesystemPreferencesSchema>;
 const invocationPreferences = new Map<string, FilesystemPreferences>();
 const preferenceListeners = new Map<string, Set<(requiresRestart: boolean) => void>>();
 const preferenceRevisions = new Map<string, number>();
+const boundaryRevisions = new Map<string, number>();
 
 export function filesystemPreferencesRevision(paths: AxonPaths): number {
   return preferenceRevisions.get(paths.home) ?? 0;
+}
+
+/** Changes that require a restart invalidate queued access reviews. */
+export function filesystemBoundaryRevision(paths: AxonPaths): number {
+  return boundaryRevisions.get(paths.home) ?? 0;
 }
 
 export function watchFilesystemPreferences(
@@ -102,7 +108,9 @@ function commitFilesystemPreferences(
   // Revocations must stop the old processes before publishing the new permissions.
   for (const changed of preferenceListeners.get(paths.home) ?? []) changed(requiresRestart);
   invocationPreferences.set(key, structuredClone(preferences));
-  preferenceRevisions.set(paths.home, filesystemPreferencesRevision(paths) + 1);
+  const revision = filesystemPreferencesRevision(paths) + 1;
+  preferenceRevisions.set(paths.home, revision);
+  if (requiresRestart) boundaryRevisions.set(paths.home, revision);
 }
 
 export function isWithin(root: string, path: string): boolean {
@@ -457,7 +465,11 @@ export async function saveFilesystemPreferences(
   preferences: FilesystemPreferences,
   expected?: FilesystemPreferences,
   policy?: AxonSafehousePolicy,
-  options?: { readonly liveGrant: boolean; readonly signal?: AbortSignal },
+  options?: {
+    readonly liveGrant: boolean;
+    readonly expectedBoundaryRevision?: number;
+    readonly signal?: AbortSignal;
+  },
 ): Promise<FilesystemPreferences> {
   options?.signal?.throwIfAborted();
   const destination = await filesystemPreferencesPath(paths, cwd);
@@ -465,6 +477,11 @@ export async function saveFilesystemPreferences(
     `${destination}.lock`,
     async () => {
       const revision = filesystemPreferencesRevision(paths);
+      if (
+        options?.expectedBoundaryRevision !== undefined &&
+        options.expectedBoundaryRevision !== filesystemBoundaryRevision(paths)
+      )
+        throw axonSafehouseFailure("Filesystem permissions changed; reopen the access review");
       const current = await readFilesystemPreferences(paths, cwd);
       const saved = await readSavedFilesystemPreferences(destination);
       if (

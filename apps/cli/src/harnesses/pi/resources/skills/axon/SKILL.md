@@ -115,7 +115,11 @@ running their Python is allowed. YOLO changes command approvals, **not** this sa
 For `Operation not permitted` / `EACCES` / `EPERM`, explain the possible Safehouse boundary
 instead of immediately suggesting `chmod`, `sudo` or a reinstall. For `.venv/bin/python`,
 check the interpreter's resolved path and required runtime libraries, not just the repo's mode.
-Use the normal access-approval prompt or ask the user to review `/safehouse`; never bypass a denial.
+When Safehouse can identify a path that policy allows you to grant, Axon pauses the tool for an
+in-chat approval in the TUI or a supported RPC client. An approval applies without restarting the
+chat. Shell commands and file mutations are not replayed automatically; check for partial effects
+before retrying. If the user declines or approval is unavailable, explain the blocked step and
+continue with permitted work. Use `/safehouse` to review project permissions; never bypass a denial.
 Networking is normally unrestricted; users can add a best-effort host blocklist in `/safehouse`.
 
 `gh` uses a private, session-only GitHub credential snapshot bridged by the launcher; the

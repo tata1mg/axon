@@ -11,7 +11,7 @@ import {
   canonicalPath,
   editFilesystemPreferences,
   type FilesystemPreferences,
-  filesystemPreferencesRevision,
+  filesystemBoundaryRevision,
   isWithin,
   protectedFilesystemPaths,
   readFilesystemPreferences,
@@ -44,7 +44,7 @@ interface AccessRequest {
   readonly home: string;
   readonly project: string;
   readonly tool: string;
-  readonly revision: number;
+  readonly boundaryRevision: number;
   readonly expiresAt: number;
   readonly targets: readonly AccessTarget[];
 }
@@ -58,19 +58,57 @@ export interface AccessDecision {
 // Approval endpoints accept only opaque IDs; the parent owns and validates every review scope.
 const requests = new Map<string, AccessRequest>();
 
+export function isFilesystemAccessDenied(diagnostic: string): boolean {
+  return DENIED_ACCESS.test(diagnostic);
+}
+
+function unquotePath(value: string): string {
+  return value.replace(/^(['"])(.*)\1$|^‘(.*)’$/, "$2$3");
+}
+
 /** Only inspect error diagnostics, never successful file contents or command stdout. */
 export function deniedFilesystemPaths(diagnostic: string): string[] {
   const paths = new Set<string>();
   for (const line of diagnostic.slice(0, 64 * 1024).split("\n")) {
-    if (!DENIED_ACCESS.test(line)) continue;
-    // Node/Python diagnostics quote the path; common Unix tools put it before the error.
-    for (const match of line.matchAll(/['"]([^'"\n]+)['"]/g)) {
-      if (match[1]) paths.add(match[1]);
-    }
-    const unix = /^(?:[^:\n]+: )?(.+?): (?:[Pp]ermission denied|[Oo]peration not permitted)\b/.exec(
-      line,
+    if (!isFilesystemAccessDenied(line)) continue;
+    // Bash redirections can prefix the target with a shell or a script and line number.
+    // zsh may put the denial before the target. Neither necessarily quotes the path.
+    const shellDiagnostic = line
+      .trim()
+      .replace(/^[^:\n]+:\s*(?:[^:\n]+:\s*)?line \d+:\s*/i, "")
+      .replace(/^[^:\n]+:\s*\d+:\s*/, "")
+      .replace(/^(?:(?:[^:\n]*\/)?(?:ba|da|z|k)?sh|cd):\s*/i, "");
+    // BSD mktemp (including macOS) prints "mkstemp failed on /tmp/..." as the
+    // target. Strip that wrapper, not just the executable name; it isn't a path.
+    const tempDiagnostic = shellDiagnostic.replace(
+      /^(?:\S*\/)?mktemp:\s+(?:mk(?:s|d)temp failed on |failed to create (?:file|directory) via template )/i,
+      "",
     );
-    if (unix?.[1]) paths.add(unix[1]);
+    const unix =
+      /^(?:[^\s:/]+: )?(.+?): (?:permission denied|operation not permitted)(?: \(os error (?:1|13)\))?$/i.exec(
+        tempDiagnostic,
+      );
+    const reversed =
+      /^(?:[^\s:/]+:\s*)?(?:permission denied|operation not permitted):\s*(.+)$/i.exec(
+        tempDiagnostic,
+      );
+    const target = unix?.[1] ?? reversed?.[1];
+    if (target) paths.add(unquotePath(target));
+    else {
+      // Node/Python diagnostics quote paths and can report both ends of a rename.
+      // Match the error prefix, not arbitrary quotes on a line mentioning an errno.
+      const errorPrefix =
+        /^(?:[a-z][\w -]*: )*(?:(?:EACCES|EPERM):|\[Errno (?:1|13)\])\s*(?:permission denied|operation not permitted)\b/i.exec(
+          shellDiagnostic,
+        );
+      if (!errorPrefix) continue;
+      for (const match of shellDiagnostic
+        .slice(errorPrefix[0].length)
+        .matchAll(/'([^'\n]+)'|"([^"\n]+)"/g)) {
+        const path = match[1] ?? match[2];
+        if (path) paths.add(path);
+      }
+    }
     if (paths.size >= MAX_DENIED_PATHS) break;
   }
   return [...paths].slice(0, MAX_DENIED_PATHS);
@@ -103,7 +141,22 @@ export async function createFilesystemAccessRequest(options: {
   readonly diagnostic: string;
   readonly authorize: () => Promise<AxonSafehousePolicy>;
 }): Promise<string | undefined> {
-  if (!DENIED_ACCESS.test(options.diagnostic)) return undefined;
+  if (!isFilesystemAccessDenied(options.diagnostic)) return undefined;
+  const explicitPath = options.input["path"];
+  const candidates = deniedFilesystemPaths(options.diagnostic);
+  if (
+    candidates.length === 0 &&
+    options.tool !== "shell" &&
+    options.tool !== "bash" &&
+    typeof explicitPath === "string" &&
+    explicitPath
+  )
+    candidates.push(explicitPath);
+  if (candidates.length === 0) {
+    recordSafehouseEvent("access_request", "blocked", { reason: "unresolved" });
+    return undefined;
+  }
+  const boundaryRevision = filesystemBoundaryRevision(options.paths);
   const policy = await options.authorize();
   for (const [id, request] of requests) {
     if (request.expiresAt <= Date.now()) requests.delete(id);
@@ -112,14 +165,9 @@ export async function createFilesystemAccessRequest(options: {
   const original = await readFilesystemPreferences(options.paths, project);
   const protectedPaths = await protectedFilesystemPaths(options.paths, policy);
   const packagePaths = packagePathScan(project, original);
-  const explicitPath = options.input["path"];
   // Why no reviewable request was created; reported as a fixed code, never the path.
   let blockedReason: "protected" | "policy_disallows" | "already_allowed" | "unresolved" =
     "unresolved";
-  const candidates = [
-    ...deniedFilesystemPaths(options.diagnostic),
-    ...(options.tool !== "shell" && typeof explicitPath === "string" ? [explicitPath] : []),
-  ];
   const targets: AccessTarget[] = [];
   for (const candidate of candidates) {
     try {
@@ -189,7 +237,7 @@ export async function createFilesystemAccessRequest(options: {
     home: options.paths.home,
     project,
     tool: options.tool.replace(/\p{Cc}/gu, "?"),
-    revision: filesystemPreferencesRevision(options.paths),
+    boundaryRevision,
     expiresAt: Date.now() + REQUEST_LIFETIME_MS,
     targets,
   };
@@ -199,7 +247,7 @@ export async function createFilesystemAccessRequest(options: {
     if (
       existing.home === request.home &&
       existing.project === project &&
-      existing.revision === request.revision &&
+      existing.boundaryRevision === request.boundaryRevision &&
       targetScopes(existing.targets) === scopes
     )
       return existing.id;
@@ -293,8 +341,10 @@ async function requestModes(
   policy: AxonSafehousePolicy,
 ): Promise<Map<AccessTarget, AccessMode[]>> {
   const packagePaths = packagePathScan(request.project, original);
+  const denied = [...original.denyPaths, ...(await protectedFilesystemPaths(paths, policy))];
   const modes = new Map<AccessTarget, AccessMode[]>();
   for (const target of request.targets) {
+    if (denied.some((path) => isWithin(path, target.requestedPath))) continue;
     const available = await targetModes(
       paths,
       request.project,
@@ -450,12 +500,13 @@ export async function runFilesystemAccessPrompt(
   };
   const request = requests.get(id);
   requests.delete(id); // A late or replayed dialog cannot reuse an approval.
+  const isCurrent = (review: AccessRequest) =>
+    review.expiresAt > Date.now() && review.boundaryRevision === filesystemBoundaryRevision(paths);
   if (
     !request ||
     request.home !== paths.home ||
     request.project !== (await resolveFilesystemProject(paths, cwd)) ||
-    request.expiresAt <= Date.now() ||
-    request.revision !== filesystemPreferencesRevision(paths)
+    !isCurrent(request)
   ) {
     recordDecision("failed", "expired");
     throw new Error("This access request expired or permissions changed; retry the operation");
@@ -464,6 +515,12 @@ export async function runFilesystemAccessPrompt(
   const original = await readFilesystemPreferences(paths, cwd);
   const policy = await options.authorize();
   const modes = await requestModes(paths, request, original, policy);
+  // A preceding in-chat grant may expand access while this request is queued. Review
+  // against the latest saved permissions, but never show a stale proposal after revocation.
+  if (!isCurrent(request)) {
+    recordDecision("failed", "expired");
+    throw new Error("This access request expired or permissions changed; retry the operation");
+  }
   const targets = [...modes.keys()];
   if (!targets.length) {
     recordDecision("failed", "policy_disallows");
@@ -508,9 +565,9 @@ export async function runFilesystemAccessPrompt(
   const granted: [AccessTarget, AccessMode][] = [];
   try {
     options.signal.throwIfAborted();
-    if (request.expiresAt <= Date.now()) {
+    if (!isCurrent(request)) {
       recordDecision("failed", "expired");
-      throw new Error("This filesystem access request expired");
+      throw new Error("This access request expired or permissions changed; retry the operation");
     }
     const currentPolicy = await options.authorize();
     // Revalidate every scope against the current backend policy; drop any that no longer apply.
@@ -544,8 +601,13 @@ export async function runFilesystemAccessPrompt(
     draft = next;
     await options.beforeSave?.();
     options.signal.throwIfAborted();
+    if (!isCurrent(request)) {
+      recordDecision("failed", "expired");
+      throw new Error("This access request expired or permissions changed; retry the operation");
+    }
     await saveFilesystemPreferences(paths, cwd, draft, original, currentPolicy, {
       liveGrant: options.liveGrant === true,
+      expectedBoundaryRevision: request.boundaryRevision,
       signal: options.signal,
     });
   } catch (error) {

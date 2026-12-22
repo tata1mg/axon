@@ -1,0 +1,190 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  createFilesystemAccessRelay,
+  registerFilesystemAccessReviewer,
+} from "../src/axon-safehouse/access-relay.ts";
+import {
+  type AccessDecision,
+  runFilesystemAccessPrompt,
+} from "../src/axon-safehouse/access-requests.ts";
+import type { AxonSafehousePolicy } from "../src/axon-safehouse/contracts.ts";
+import { readFilesystemPreferences } from "../src/axon-safehouse/filesystem.ts";
+import { createAxonSafehouseOperations } from "../src/axon-safehouse/operations.ts";
+import type { AxonSafehouseMenuUI } from "../src/cli/commands/axon-safehouse.ts";
+import { createAxonSafehouseShellOperations } from "../src/harnesses/pi/resources/extensions/axon.ts";
+import type { AxonSafehouseSession } from "../src/launcher/contracts.ts";
+import { resolveAxonPaths } from "../src/product/paths.ts";
+
+const policy: AxonSafehousePolicy = {
+  schemaVersion: 1,
+  required: true,
+  engine: "safehouse",
+  policyId: "test",
+  allowAdditionalReadPaths: true,
+  allowAdditionalWritePaths: true,
+  protectedPaths: [],
+  readPaths: [],
+  writePaths: [],
+};
+const environment = {
+  PI_AXON_SAFEHOUSE_OPERATIONS: "1",
+  PI_AXON_AUTH_RELAY_URL: "http://127.0.0.1:12345",
+  PI_AXON_AUTH_RELAY_KEY: "fixture",
+} as const;
+let savedEnvironment: NodeJS.ProcessEnv;
+let root: string;
+
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "axon-safehouse-operations-")));
+  savedEnvironment = Object.fromEntries(
+    Object.keys(environment).map((key) => [key, process.env[key]]),
+  );
+  Object.assign(process.env, environment);
+});
+
+afterEach(async () => {
+  for (const [key, value] of Object.entries(savedEnvironment)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  await rm(root, { recursive: true, force: true });
+});
+
+async function setup(protectedPath = false) {
+  const project = join(root, "project");
+  const scratch = join(root, "private", "tmp");
+  const alias = join(root, "tmp");
+  await mkdir(project);
+  await mkdir(scratch, { recursive: true });
+  await symlink(scratch, alias);
+  const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+  const authorize = async () => ({ ...policy, protectedPaths: protectedPath ? [scratch] : [] });
+  const diagnostic = `mktemp: mkstemp failed on ${join(alias, "file.XXXXXX")}: Operation not permitted`;
+  let calls = 0;
+  const session: AxonSafehouseSession = {
+    configurationPolicy: authorize,
+    clientConfig: () => undefined,
+    wrap: async (spec) => spec,
+    async run(spec, options) {
+      expect(options.purpose).toBe("operation");
+      calls++;
+      if (spec.arguments[1] === "pwd")
+        return { exitCode: 0, signalCode: null, stdout: project, stderr: "" };
+      if ((await readFilesystemPreferences(paths, project)).writePaths.includes(scratch))
+        return { exitCode: 0, signalCode: null, stdout: join(alias, "file.fixture"), stderr: "" };
+      return { exitCode: 1, signalCode: null, stdout: "", stderr: diagnostic };
+    },
+    dispose() {},
+  };
+  const execute = createAxonSafehouseOperations(
+    session,
+    { executable: "pi", arguments: [], cwd: project, environment: {} },
+    paths,
+  );
+  return { authorize, diagnostic, execute, paths, project, scratch, calls: () => calls };
+}
+
+test.each(["no", "allow-write"] as const)(
+  "waits for the in-chat decision (%s) and does not replay a shell command",
+  async (choice) => {
+    const { authorize, execute, paths, project, scratch, calls } = await setup();
+    const relay = createFilesystemAccessRelay(paths, project, authorize);
+    const prompting = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<typeof choice>();
+    const ui = {
+      intro() {},
+      note(message: string) {
+        expect(message).toContain(`${scratch} and everything inside`);
+      },
+      outro() {},
+      async select() {
+        prompting.resolve();
+        return answer.promise;
+      },
+    } as unknown as AxonSafehouseMenuUI;
+    const unregister = registerFilesystemAccessReviewer(paths, (id, signal) =>
+      runFilesystemAccessPrompt(paths, project, id, ui, { signal, authorize, liveGrant: true }),
+    );
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) =>
+        new URL(request.url).pathname.endsWith("/access")
+          ? relay.handle(request)
+          : execute(request),
+    });
+    process.env["PI_AXON_AUTH_RELAY_URL"] = server.url.href;
+    try {
+      const operations = createAxonSafehouseShellOperations(undefined, async (id) => {
+        const response = await fetch(new URL("/_axon/axon-safehouse/access", server.url), {
+          method: "POST",
+          body: JSON.stringify({ accessRequest: id }),
+        });
+        expect(response.ok).toBe(true);
+        return (await response.json()) as AccessDecision;
+      });
+      if (!operations) throw new Error("expected brokered shell operations");
+      let output = "";
+      let completed = false;
+      const options = {
+        onData: (data: Buffer) => {
+          output += data.toString();
+        },
+      };
+      const running = operations
+        .exec("mktemp /tmp/file.XXXXXX", project, options)
+        .then((result) => {
+          completed = true;
+          return result;
+        });
+      await Promise.race([prompting.promise, running]);
+      expect(completed).toBe(false);
+      expect((await readFilesystemPreferences(paths, project)).writePaths).toEqual([]);
+      answer.resolve(choice);
+      expect((await running).exitCode).toBe(1);
+      expect(calls()).toBe(1);
+      expect(output).toContain(
+        choice === "no" ? "not granted" : "The failed operation was not replayed",
+      );
+      expect((await readFilesystemPreferences(paths, project)).writePaths).toEqual(
+        choice === "no" ? [] : [scratch],
+      );
+      const nextCommand = choice === "no" ? "pwd" : "mktemp /tmp/file.XXXXXX";
+      expect((await operations.exec(nextCommand, project, options)).exitCode).toBe(0);
+      expect(calls()).toBe(2);
+    } finally {
+      answer.resolve(choice);
+      unregister();
+      relay.dispose();
+      await server.stop(true);
+    }
+  },
+);
+
+test("a protected path reports the denial without offering a grant", async () => {
+  const { diagnostic, execute, paths, project } = await setup(true);
+  const response = await execute(
+    new Request("http://127.0.0.1/", {
+      method: "POST",
+      body: JSON.stringify({
+        tool: "shell",
+        cwd: project,
+        input: { command: "mktemp /tmp/file.XXXXXX" },
+      }),
+    }),
+  );
+  const result = (await response.json()) as {
+    accessRequest?: string;
+    exitCode: number;
+    stderr: string;
+  };
+  expect(result.accessRequest).toBeUndefined();
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain(diagnostic);
+  expect(result.stderr).toContain("No access was granted");
+  expect((await readFilesystemPreferences(paths, project)).writePaths).toEqual([]);
+});

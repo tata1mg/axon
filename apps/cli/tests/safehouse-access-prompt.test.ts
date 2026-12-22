@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import {
   createFilesystemAccessRequest,
+  deniedFilesystemPaths,
   runFilesystemAccessPrompt,
 } from "../src/axon-safehouse/access-requests.ts";
 import type { AxonSafehousePolicy } from "../src/axon-safehouse/contracts.ts";
@@ -33,6 +34,46 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
+});
+
+test.each([
+  [
+    "Bash redirection",
+    "/bin/bash: line 1: /tmp/build file: Operation not permitted",
+    "/tmp/build file",
+  ],
+  ["shell script", "build.sh: line 7: /tmp/output: Permission denied", "/tmp/output"],
+  ["shell builtin", "bash: line 1: cd: /tmp/output: Operation not permitted", "/tmp/output"],
+  ["zsh redirection", "zsh:1: permission denied: /tmp/output", "/tmp/output"],
+  [
+    "BSD mktemp file",
+    "mktemp: mkstemp failed on /tmp/output.XXXXXX: Operation not permitted",
+    "/tmp/output.XXXXXX",
+  ],
+  [
+    "BSD mktemp directory",
+    "mktemp: mkdtemp failed on /tmp/output.XXXXXX: Permission denied",
+    "/tmp/output.XXXXXX",
+  ],
+  [
+    "GNU mktemp",
+    "mktemp: failed to create file via template ‘/tmp/output.XXXXXX’: Permission denied",
+    "/tmp/output.XXXXXX",
+  ],
+  ["ripgrep", "rg: /tmp/output: Operation not permitted (os error 1)", "/tmp/output"],
+  ["Node", "EPERM: operation not permitted, open '/tmp/output'", "/tmp/output"],
+  ["Python", "PermissionError: [Errno 13] Permission denied: '/tmp/output'", "/tmp/output"],
+])("finds the denied path in %s diagnostics", (_name, diagnostic, path) => {
+  expect(deniedFilesystemPaths(diagnostic)).toEqual([path]);
+});
+
+test("permission errors without filesystem paths do not guess a scope", () => {
+  expect(
+    deniedFilesystemPaths(
+      "git@remote: Permission denied (publickey).\nOperation not permitted\n" +
+        "(pass) handled EPERM: operation not permitted, open '/tmp/output'",
+    ),
+  ).toEqual([]);
 });
 
 test("asks once, in plain language, and keeps the path blocked on No", async () => {
@@ -148,6 +189,67 @@ test("offers only access that expands a read-only project, never a downgrade", a
   });
   expect(offered).toEqual(["No, keep it blocked", "Allow read and write"]);
 });
+
+test.each(["grant", "revoke"] as const)(
+  "a queued access request respects an intervening %s",
+  async (change) => {
+    const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+    const project = join(root, "project");
+    const first = join(root, "first");
+    const second = join(root, "second");
+    await Promise.all([project, first, second].map((path) => mkdir(path)));
+    const authorize = async () => policy;
+    const [firstId, secondId] = await Promise.all(
+      [first, second].map((path) =>
+        createFilesystemAccessRequest({
+          paths,
+          project,
+          cwd: project,
+          tool: "shell",
+          input: {},
+          diagnostic: `touch: ${join(path, "output")}: Operation not permitted`,
+          authorize,
+        }),
+      ),
+    );
+    if (!firstId || !secondId) throw new Error("expected two reviewable access requests");
+    const shown: string[] = [];
+    const review = (id: string, choice: "allow-write" | "no") =>
+      runFilesystemAccessPrompt(
+        paths,
+        project,
+        id,
+        {
+          intro() {},
+          note: (message: string) => shown.push(message),
+          outro() {},
+          select: async () => choice,
+        } as unknown as AxonSafehouseMenuUI,
+        { signal: new AbortController().signal, authorize, liveGrant: true },
+      );
+    if (change === "grant") {
+      expect((await review(firstId, "allow-write")).saved).toBe(true);
+      expect(await review(secondId, "no")).toEqual({ saved: false });
+      expect(shown[0]).toContain(first);
+      expect(shown[1]).toContain(second);
+      expect((await readFilesystemPreferences(paths, project)).writePaths).toEqual([first]);
+    } else {
+      const original = await readFilesystemPreferences(paths, project);
+      await saveFilesystemPreferences(
+        paths,
+        project,
+        { ...original, denyPaths: [second] },
+        original,
+        policy,
+      );
+      await expect(review(secondId, "allow-write")).rejects.toThrow("permissions changed");
+      expect(shown).toEqual([]);
+      const saved = await readFilesystemPreferences(paths, project);
+      expect(saved.denyPaths).toEqual([second]);
+      expect(saved.writePaths).toEqual([]);
+    }
+  },
+);
 
 test("one review covers every blocked path in a command, and tells the model exactly what changed", async () => {
   const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
