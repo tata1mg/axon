@@ -1,0 +1,36 @@
+apps/cli/README.md
+  h_dc688f708c4675 103-104,107
+apps/cli/src/axon-safehouse/access-requests.ts
+  h_dc688f708c4675 15,17,93-96,98,105,213-217,220-221,226,232,293,300-301,303-304,306,324,377-378,380-387
+apps/cli/src/axon-safehouse/filesystem.ts
+  h_dc688f708c4675 110-156,189,250-253,386,430-433,548
+apps/cli/src/axon-safehouse/launch.ts
+  h_dc688f708c4675 18,24,141-142,203-206,212,224,240,246,414-418,541,548-549,551,563,581-582,584-587,607,615-616,637-642,645-651,654-657,659-661,663,666-667,669-674,676-694,700,702-703,708,710,713
+apps/cli/src/axon-safehouse/operations.ts
+  h_dc688f708c4675 62
+apps/cli/src/cli/commands/axon-safehouse.ts
+  h_dc688f708c4675 60,73-74,101,103,106,108,153-156,228,233,238
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  h_dc688f708c4675 26
+apps/cli/tests/axon-safehouse-filesystem.test.ts
+  h_dc688f708c4675 2-3,8-9,36-37,39-40,43-52,55,57-75
+apps/cli/tests/axon-safehouse-launch.test.ts
+  h_dc688f708c4675 5-11,26,28,33,81,118,121,123,129-136,145,160-175,181,188-203,206-216,218-226,229-234,236-249,252-298,306-309,315,321-324,327-328,331-336,338-344,347-348,351-354,361
+apps/cli/tests/axon-safehouse-operations.test.ts
+  h_dc688f708c4675 12-16,61,64,74-88,99,113-118,168,179-180,193-197
+apps/cli/tests/axon-safehouse-startup-permissions.test.ts
+  h_dc688f708c4675 6,30-32,42
+apps/cli/tests/safehouse-access-prompt.test.ts
+  h_dc688f708c4675 3,13-15,20,43-55,81-87,112,120-147,153,155,181,191-248,251-296,322,352-371,380-383,418-420,426,456,463-466,480,494,497-498,501
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5ca8a1d3084e477c4774f86ee304c6673076ccd9",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
