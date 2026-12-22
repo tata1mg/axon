@@ -330,6 +330,33 @@ describe("Axon Safehouse filesystem grants", () => {
     }
   });
 
+  test("a real worker can read bundled and installed skills but not modify bundled ones", async () => {
+    const paths = resolveAxonPaths({ HOME: join(root, "home") });
+    const bundled = join(paths.runtime, "1.0.0", "pi", "skills", "axon", "SKILL.md");
+    const installed = join(paths.pi, "skills", "example", "SKILL.md");
+    await Bun.write(bundled, "bundled\n");
+    await Bun.write(installed, "installed\n");
+    const wrapped = await prepare("operation", {});
+    const run = (script: string, path: string) =>
+      Bun.spawnSync(
+        [
+          wrapped.executable,
+          ...wrapped.arguments.slice(0, 2),
+          "/bin/sh",
+          "-c",
+          script,
+          "probe",
+          path,
+        ],
+        { cwd: wrapped.cwd, env: wrapped.environment, stdout: "ignore", stderr: "ignore" },
+      ).exitCode;
+    const read = 'IFS= read -r line < "$1"';
+    expect(run(read, bundled)).toBe(0);
+    expect(run(read, installed)).toBe(0);
+    expect(run('printf edited > "$1"', bundled)).not.toBe(0);
+    expect(await Bun.file(bundled).text()).toBe("bundled\n");
+  });
+
   test("provisioning never receives backend grants", async () => {
     const { shared, output, policy } = await directories();
     const profile = await launch("provision", policy);

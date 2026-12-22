@@ -529,10 +529,9 @@ export async function createAxonSafehouseLaunchSpec(
     }
     for (const path of DEVICE_WRITE_PATHS) rules.push(pathRule("allow file-write*", path));
     rules.push('(allow file-write* (regex #"^/dev/(ttys|pty)[^/]*$"))');
-    // Tool workers load the pinned Pi runtime, not the chat's mutable configuration/state.
-    const runtimeReadPaths =
-      purpose === "operation" ? [paths.piRuntime] : [paths.piRuntime, paths.runtime, paths.pi];
-    for (const path of runtimeReadPaths) rules.push(...(await readGrant(path)));
+    // Managed Axon storage is writable below; external runtime locations need reads too.
+    for (const path of [paths.piRuntime, paths.runtime, paths.pi])
+      rules.push(...(await readGrant(path)));
     const runtimePackagePaths: string[] = [];
     // Git can resolve to a user-installed shim (for example ~/.git-ai/bin/git).
     // Grant the executable and its symlink, never its whole PATH directory.
@@ -576,8 +575,9 @@ export async function createAxonSafehouseLaunchSpec(
       }
     }
     // Tools get private scratch, not the launcher's TMPDIR or any shared OS temp tree.
-    // Keep Axon's managed session/installer state writable only to launcher-owned purposes.
-    const writableDirectories = purpose === "operation" ? [temporary] : [axonHome, temporary];
+    // Every purpose, tool workers included, uses the managed home: the read tool opens
+    // bundled and installed skills there. Managed code stays read-only (managedCodePaths).
+    const writableDirectories = [axonHome, temporary];
     // pi-extensible-workflows keeps run journals and session leases in ~/.pi/workflows
     // and offers no override, so sessions get exactly that directory, not the rest of ~/.pi.
     const workflowStore =
