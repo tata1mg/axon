@@ -73,6 +73,7 @@ function createLauncherProgram(): Command {
     .command("login")
     .description("sign in to Axon from your browser")
     .option("--browser", "open the browser without a selection prompt")
+    .option("--device", "sign in with a code on another device (SSH; OIDC providers only)")
     .action(async (options: AuthLoginOptions) => {
       await runAuthLogin(resolveAxonPaths(), options);
     });
@@ -85,7 +86,7 @@ function createLauncherProgram(): Command {
 
   auth
     .command("logout")
-    .description("clear the local sign-in credential shared with DeputyDev (no server revocation)")
+    .description("clear the locally saved sign-in credential (no server revocation)")
     .action(async () => {
       await runAuthLogout(resolveAxonPaths());
     });

@@ -52,6 +52,7 @@ def settings_for(releases: bool = True, backups: bool = True) -> SimpleNamespace
         if backups
         else None,
         auth_service=None,
+        oidc=None,
     )
 
 

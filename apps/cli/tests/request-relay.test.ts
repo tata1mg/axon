@@ -766,6 +766,7 @@ test("browser login starts and polls under the deployment base path", async () =
     upstream = async (request) => {
       const path = new URL(request.url).pathname;
       calls.push([request.method, path]);
+      if (path === "/axon/api/v1/auth/config") return Response.json({ mode: "axon_auth" });
       if (path === "/axon/api/v1/auth/browser-login")
         return Response.json({ session_id: sessionId, browser_url: browserUrl });
       assert.equal(path, "/axon/api/v1/auth/browser-login/" + sessionId);
@@ -776,6 +777,7 @@ test("browser login starts and polls under the deployment base path", async () =
     assert.deepEqual(opened, [browserUrl]);
     assert.equal(await sessions.loadEncryptedSession(paths), "login-session");
     assert.deepEqual(calls, [
+      ["GET", "/axon/api/v1/auth/config"],
       ["POST", "/axon/api/v1/auth/browser-login"],
       ["GET", "/axon/api/v1/auth/browser-login/" + sessionId],
     ]);

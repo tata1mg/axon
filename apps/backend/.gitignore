@@ -26,3 +26,6 @@ config.json
 .idea/
 .vscode/
 .DS_Store
+
+# Local-only development tooling (Dex for OIDC testing)
+/dev/

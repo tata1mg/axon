@@ -23,6 +23,7 @@ dependency Response.
 
 import base64
 import binascii
+import json
 from collections.abc import Awaitable, Callable
 from typing import Annotated, NoReturn
 
@@ -33,9 +34,11 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
 from app.clients.auth_service import AuthServiceClient, AuthServiceError, get_auth_service_client
+from app.clients.oidc import OidcClient, OidcTokenError, OidcUnavailableError, get_oidc_client
 from app.core.admin_dashboard import AdminDashboardSettings, AdminRole
 from app.core.config import Settings, get_settings
 from app.services.admin.audit import AdminAuditLog, AdminIdentity, AdminPrincipal
+from app.services.auth.oidc import resolve, verified_identity
 
 ADMIN_REQUEST_HEADER = "x-axon-admin"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -189,18 +192,75 @@ def get_admin_audit_log() -> AdminAuditLog:
     return AdminAuditLog()
 
 
-def auth_client(request: Request) -> AuthServiceClient:
+AdminAuthClient = AuthServiceClient | OidcClient
+
+
+def auth_client(request: Request) -> AdminAuthClient:
     try:
+        if get_settings().oidc is not None:
+            return get_oidc_client(request)
         return get_auth_service_client(request)
     except RuntimeError:
         raise admin_error(503, "Sign-in is temporarily unavailable") from None
 
 
-async def verify_credential(client: AuthServiceClient, credential: str) -> tuple[AdminIdentity, str | None]:
-    """Return the axon-auth identity and any rotated credential.
+def oidc_admin_credential(access_token: str, refresh_token: str | None) -> str:
+    """The cookie credential in OIDC mode: the provider's tokens, verified and refreshed by this backend."""
+    tokens = {"a": access_token, **({"r": refresh_token} if refresh_token else {})}
+    return json.dumps(tokens, separators=(",", ":"))
+
+
+def _oidc_tokens(credential: str) -> tuple[str, str | None]:
+    try:
+        tokens = json.loads(credential)
+    except ValueError:
+        tokens = None
+    access = tokens.get("a") if isinstance(tokens, dict) else None
+    refresh = tokens.get("r") if isinstance(tokens, dict) else None
+    if not isinstance(access, str) or not access or (refresh is not None and not isinstance(refresh, str)):
+        raise AuthServiceError("Invalid admin session credential", status_code=401, reason="credential_missing")
+    return access, refresh
+
+
+async def _verify_oidc_credential(client: OidcClient, credential: str) -> tuple[AdminIdentity, str | None]:
+    """Verify the cookie's access token, refreshing it with the provider once it expires."""
+    access, refresh = _oidc_tokens(credential)
+    rotated: str | None = None
+    try:
+        identity = await verified_identity(client, access)
+    except AuthServiceError as exc:
+        if exc.reason != "session_expired" or not refresh:
+            raise
+        try:
+            tokens = await client.admin_refresh(refresh)
+        except OidcTokenError as refresh_exc:
+            raise AuthServiceError("Session ended", status_code=401, reason="refresh_rejected") from refresh_exc
+        except OidcUnavailableError as refresh_exc:
+            raise AuthServiceError(
+                "Identity provider is unavailable", reason="auth_service_unreachable"
+            ) from refresh_exc
+        rotated = oidc_admin_credential(tokens.access_token, tokens.refresh_token or refresh)
+        try:
+            identity = await verified_identity(client, tokens.access_token)
+        except AuthServiceError as verify_exc:
+            # The provider may already have retired the old refresh token: keep the new one.
+            verify_exc.session_refresh_token = rotated
+            raise
+    try:
+        user = await resolve(identity)
+    except AuthServiceError as exc:
+        exc.session_refresh_token = rotated
+        raise
+    return AdminIdentity(user_id=user.user_id, email=user.email, name=user.name), rotated
+
+
+async def verify_credential(client: AdminAuthClient, credential: str) -> tuple[AdminIdentity, str | None]:
+    """Return the verified identity and any rotated credential.
 
     Raises AuthServiceError: 401/403 for an invalid session, 503 when unavailable.
     """
+    if isinstance(client, OidcClient):
+        return await _verify_oidc_credential(client, credential)
     response = await client.get_auth_data(f"Bearer {credential}", _NO_GRACE)
     data = response.auth_data
     email = (data.user_email or "").strip()

@@ -17,14 +17,16 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException, Path, Request, Response, status
 from pydantic import BaseModel
 
-from app.authentication import AUTH_REASON_HEADER, auth_failure_headers, record_auth_failure
+from app.authentication import AUTH_REASON_HEADER, auth_failure_headers, bearer_token, record_auth_failure
 from app.clients.auth_service import (
     AuthServiceClient,
     AuthServiceError,
     AuthSessionVerification,
     get_auth_service_client,
 )
+from app.clients.oidc import get_oidc_client
 from app.core.config import AuthServiceSettings, get_settings
+from app.services.auth.oidc import session_status
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -33,6 +35,15 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 class BrowserLoginStart(BaseModel):
     session_id: str
     browser_url: str
+
+
+class AuthConfigView(BaseModel):
+    """Public sign-in settings. The CLI reads this before login; never secrets."""
+
+    mode: Literal["axon_auth", "oidc"]
+    issuer: str | None = None
+    client_id: str | None = None
+    scopes: list[str] | None = None
 
 
 class BrowserLoginSession(BaseModel):
@@ -73,6 +84,36 @@ def browser_login_url(settings: AuthServiceSettings, session_id: str) -> str:
     )
 
 
+@router.get("/config", response_model=AuthConfigView, response_model_exclude_none=True)
+async def auth_config(response: Response) -> AuthConfigView:
+    """Tell the CLI how to sign in: axon-auth browser pairing, or OIDC with these public client settings."""
+    response.headers["Cache-Control"] = "no-store"
+    oidc = get_settings().oidc
+    if oidc is None:
+        return AuthConfigView(mode="axon_auth")
+    return AuthConfigView(mode="oidc", issuer=oidc.issuer, client_id=oidc.cli_client_id, scopes=list(oidc.scopes))
+
+
+async def _verify_oidc_session(request: Request, response: Response, authorization: str) -> AuthSessionVerification:
+    """OIDC startup check: nothing to rotate, so refresh_expired is ignored; the CLI refreshes itself."""
+    try:
+        token = bearer_token(authorization)
+        try:
+            client = get_oidc_client(request)
+        except RuntimeError as exc:
+            raise AuthServiceError("Sign-in is unavailable", reason="auth_service_not_configured") from exc
+        status_value, reason = await session_status(client, token)
+    except AuthServiceError as exc:
+        detail = "Authentication required" if exc.status_code in {401, 403} else "Auth service is unavailable"
+        raise HTTPException(exc.status_code, detail, headers=auth_failure_headers(exc)) from exc
+    response.headers["Cache-Control"] = "no-store"
+    if reason is not None:
+        if status_value != "EXPIRED":
+            record_auth_failure(reason, 200)
+        response.headers[AUTH_REASON_HEADER] = reason
+    return AuthSessionVerification(status=status_value, reason=reason)
+
+
 @router.post("/verify-auth-token", response_model=AuthSessionVerification, response_model_exclude_none=True)
 async def verify_cli_session(
     request: Request, response: Response, refresh_expired: bool = False
@@ -82,6 +123,8 @@ async def verify_cli_session(
         credentials = request.headers.getlist("authorization")
         if len(credentials) != 1:
             raise AuthServiceError("Missing or ambiguous authorization", status_code=401, reason="credential_missing")
+        if get_settings().oidc is not None:
+            return await _verify_oidc_session(request, response, credentials[0])
         scheme, separator, encrypted_session = credentials[0].partition(" ")
         if (
             scheme.lower() != "bearer"

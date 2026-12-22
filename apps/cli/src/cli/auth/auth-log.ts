@@ -28,6 +28,7 @@ export type AuthEventSource =
   | "otel_exporter"
   | "login"
   | "logout"
+  | "oidc_refresh"
   | "unknown";
 
 export type AuthEventName =

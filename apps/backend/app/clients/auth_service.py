@@ -47,6 +47,10 @@ BACKEND_AUTH_REASONS = frozenset(
         "auth_service_not_configured",
         "credential_missing",
         "identity_incomplete",
+        # OIDC mode (AUTH.MODE = oidc): email policy and user linking.
+        "email_unverified",
+        "email_domain_not_allowed",
+        "identity_conflict",
     }
 )
 AUTH_REASONS = AUTH_SERVICE_REASONS | BACKEND_AUTH_REASONS | {"unknown"}

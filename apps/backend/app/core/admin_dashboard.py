@@ -124,7 +124,7 @@ def parse_admin_dashboard(raw_config: dict[str, Any], *, auth_service_configured
     )
     if settings.enabled:
         if not auth_service_configured:
-            raise ValueError("ADMIN_DASHBOARD requires AUTH_SERVICE for sign-in")
+            raise ValueError("ADMIN_DASHBOARD requires AUTH_SERVICE, or AUTH.OIDC with an admin client, for sign-in")
         if AdminRole.ADMIN not in settings.members.values():
             raise ValueError("ADMIN_DASHBOARD.MEMBERS must include at least one admin when ENABLED is true")
     return settings

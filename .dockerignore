@@ -37,3 +37,6 @@ logs
 .idea
 .vscode
 .DS_Store
+
+# Local-only development tooling (Dex for OIDC testing)
+apps/backend/dev

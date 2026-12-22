@@ -17,8 +17,10 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ValidationError
 
 from app.clients.auth_service import AuthServiceError
+from app.clients.oidc import OidcClient, OidcUnavailableError
 from app.core.admin_dashboard import ADMIN_API_PREFIX, AdminDashboardSettings
 from app.core.config import Settings, get_settings
+from app.routers import admin_oidc
 from app.routers.browser_login import (
     DASHBOARD_LOGIN_SECRET,
     BrowserLoginSession,
@@ -114,9 +116,24 @@ def session_view(principal: AdminPrincipal) -> AdminSessionView:
 
 @router.post("/login", response_model=LoginStartView)
 async def start_login(
-    response: Response, settings: AdminSettings, app_settings: Annotated[Settings, Depends(get_settings)]
+    request: Request,
+    response: Response,
+    settings: AdminSettings,
+    app_settings: Annotated[Settings, Depends(get_settings)],
 ) -> LoginStartView:
-    """Start an axon-auth browser login that only this browser's cookie can complete."""
+    """Start a browser login that only this browser's cookie can complete."""
+    if app_settings.oidc is not None:
+        if not app_settings.oidc.admin_configured:
+            raise admin_error(503, "Sign-in is not configured")
+        login_secret = secrets.token_urlsafe(32)
+        try:
+            browser_url = await admin_oidc.authorization_url(auth_client(request), login_secret)
+        except OidcUnavailableError:
+            raise admin_error(503, "Sign-in is temporarily unavailable") from None
+        set_admin_cookie(response, settings, login_cookie_name(settings), login_secret, settings.login_timeout_seconds)
+        admin_oidc.set_callback_cookie(response, settings, login_secret)
+        clear_admin_cookie(response, settings, admin_oidc.result_cookie_name(settings))
+        return LoginStartView(browser_url=browser_url, expires_in_seconds=settings.login_timeout_seconds)
     if app_settings.auth_service is None:
         raise admin_error(503, "Sign-in is not configured")
     login_secret = secrets.token_urlsafe(32)
@@ -137,6 +154,8 @@ async def poll_login(request: Request, response: Response, settings: AdminSettin
         raise admin_error(410, "Sign-in expired. Start again.", login_done)
 
     client = auth_client(request)
+    if isinstance(client, OidcClient):
+        return await _poll_oidc_login(request, response, settings, client, login_done)
     try:
         session = BrowserLoginSession.model_validate(await client.get_session(dashboard_pairing_id(login_secret)))
     except (AuthServiceError, ValidationError):
@@ -171,6 +190,43 @@ async def poll_login(request: Request, response: Response, settings: AdminSettin
     # Fail closed: no audit record, no session.
     await audit.record(identity, role, "admin.sign_in")
     clear_admin_cookie(response, settings, login_cookie)
+    return LoginPollView(status="authenticated", session=session_view(AdminPrincipal(identity=identity, role=role)))
+
+
+async def _poll_oidc_login(
+    request: Request,
+    response: Response,
+    settings: AdminDashboardSettings,
+    client: OidcClient,
+    login_done: dict[str, str],
+) -> LoginPollView:
+    """The callback tab sets the session cookie; this browser then sends it with the poll."""
+    result = request.cookies.get(admin_oidc.result_cookie_name(settings))
+    # The result cookie expires with the login and the next start clears it, so only the login cookie is cleared here.
+    if result == admin_oidc.LOGIN_RESULT_DENIED:
+        raise admin_error(403, "Your account does not have dashboard access.", login_done)
+    if result == admin_oidc.LOGIN_RESULT_FAILED:
+        raise admin_error(401, "Sign-in failed. Start again.", login_done)
+    credential = decode_credential(request.cookies.get(session_cookie_name(settings)))
+    if credential is None:
+        response.status_code = 202
+        return LoginPollView(status="pending")
+    try:
+        identity, rotated = await verify_credential(client, credential)
+    except AuthServiceError as exc:
+        if exc.status_code in {401, 403}:
+            response.status_code = 202
+            return LoginPollView(status="pending")
+        raise admin_error(503, "Sign-in is temporarily unavailable") from None
+    role = settings.role_for(identity.email)
+    if role is None:
+        raise admin_error(403, f"{identity.email} does not have dashboard access", login_done)
+    if rotated:
+        try:
+            set_session_cookie(response, settings, rotated)
+        except CredentialTooLargeError:
+            raise admin_error(503, "This sign-in session is too large for a browser cookie", login_done) from None
+    clear_admin_cookie(response, settings, login_cookie_name(settings))
     return LoginPollView(status="authenticated", session=session_view(AdminPrincipal(identity=identity, role=role)))
 
 

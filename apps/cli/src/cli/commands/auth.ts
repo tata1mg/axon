@@ -10,19 +10,31 @@ import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../../product/endpoints.ts
 import type { AxonPaths } from "../../product/paths.ts";
 import { emitProductEvent } from "../../telemetry/product-events.ts";
 import {
+  type AuthConfig,
+  browserLogin,
+  deviceLogin,
+  discoverProvider,
+  fetchAuthConfig,
+} from "../auth/oidc-login.ts";
+import {
   clearEncryptedSession,
   loadEncryptedSession,
   saveEncryptedSession,
+  saveOidcSession,
 } from "../auth/session.ts";
 import { verifyEncryptedSession } from "../auth/verification.ts";
 
 const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const POLL_INTERVAL_MS = 2_000;
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
+// Device codes are typed on another device, which takes longer than a browser redirect.
+const DEVICE_LOGIN_TIMEOUT_MS = 15 * 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface AuthLoginOptions {
   readonly browser?: boolean;
+  /** OIDC only: sign in with a device code (SSH sessions, machines without a browser). */
+  readonly device?: boolean;
   /** Pi owns the terminal during in-chat login; report progress through its UI instead. */
   readonly quiet?: boolean;
   readonly signal?: AbortSignal;
@@ -115,7 +127,92 @@ async function pollEncryptedSession(
   throw new Error("Browser login timed out");
 }
 
+function loginFailed(): LauncherError {
+  // Never include upstream responses, browser URLs, or session data in CLI errors.
+  return new LauncherError(
+    "Browser login failed or timed out",
+    LAUNCHER_EXIT_STATUS.profileFailure,
+    {
+      remediation: "Check the browser login page and auth service, then retry.",
+    },
+  );
+}
+
+async function runOidcLogin(
+  paths: AxonPaths,
+  config: AuthConfig,
+  options: AuthLoginOptions,
+): Promise<boolean> {
+  let device = options.device === true;
+  if (!options.browser && !options.device && !options.quiet) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      throw new LauncherError(
+        "Browser login requires an interactive terminal",
+        LAUNCHER_EXIT_STATUS.usage,
+        { remediation: "Run axon auth login --browser, or --device over SSH." },
+      );
+    }
+    const choice = await select({
+      message: "Sign in to Axon",
+      options: [
+        { value: "browser", label: "Login from browser" },
+        { value: "device", label: "Login with a code on another device (SSH, no browser)" },
+      ],
+    });
+    if (isCancel(choice)) return false;
+    device = choice === "device";
+  }
+  const controller = new AbortController();
+  const signal = AbortSignal.any([
+    controller.signal,
+    ...(options.signal === undefined ? [] : [options.signal]),
+  ]);
+  const timeout = setTimeout(
+    () => controller.abort(),
+    device ? DEVICE_LOGIN_TIMEOUT_MS : LOGIN_TIMEOUT_MS,
+  );
+  try {
+    const provider = await discoverProvider(config.issuer ?? "", signal);
+    const loginOptions = {
+      signal,
+      announce: (message: string) => {
+        if (!options.quiet) console.log(message);
+      },
+      openBrowser: (url: string) => openBrowser(url),
+    };
+    const session = device
+      ? await deviceLogin(config, provider, loginOptions)
+      : await browserLogin(config, provider, loginOptions);
+    signal.throwIfAborted();
+    await saveOidcSession(paths, session, { source: "login" });
+    if (!options.quiet) console.log("Signed in. Axon session saved locally.");
+    return true;
+  } catch {
+    throw loginFailed();
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
+}
+
 async function runAuthLoginInternal(paths: AxonPaths, options: AuthLoginOptions): Promise<boolean> {
+  let config: AuthConfig;
+  try {
+    config = await fetchAuthConfig(
+      resolveServiceUrl(BUILD_INFO.serviceOrigin, SERVICE_ENDPOINTS.auth.config),
+      options.signal,
+    );
+  } catch {
+    throw loginFailed();
+  }
+  if (config.mode === "oidc") return runOidcLogin(paths, config, options);
+  if (options.device) {
+    throw new LauncherError(
+      "Device sign-in needs an OIDC identity provider",
+      LAUNCHER_EXIT_STATUS.usage,
+      { remediation: "Run axon auth login --browser." },
+    );
+  }
   if (!options.browser) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       throw new LauncherError(
@@ -157,12 +254,7 @@ async function runAuthLoginInternal(paths: AxonPaths, options: AuthLoginOptions)
       controller.abort();
     }
   } catch {
-    // Never include upstream responses, browser URLs, or session data in CLI errors.
-    throw new LauncherError(
-      "Browser login failed or timed out",
-      LAUNCHER_EXIT_STATUS.profileFailure,
-      { remediation: "Check the browser login page and auth service, then retry." },
-    );
+    throw loginFailed();
   }
 }
 
@@ -201,7 +293,7 @@ export async function runAuthLogout(paths: AxonPaths): Promise<void> {
   }
   console.log(
     cleared
-      ? "Logged out locally. The sign-in credential shared with DeputyDev was removed; server sessions were not revoked."
+      ? "Logged out locally. The saved sign-in credential was removed; server sessions were not revoked."
       : "No saved Axon browser session. Already logged out locally.",
   );
 }

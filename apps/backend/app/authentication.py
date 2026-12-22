@@ -9,7 +9,10 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.clients.auth_service import AuthData, AuthenticatedUser, AuthServiceError, get_auth_service_client
+from app.clients.oidc import get_oidc_client
+from app.core.config import get_settings
 from app.observability.context import REQUEST_ID, ROUTE_TEMPLATE
+from app.services.auth.oidc import authenticate_token
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +42,14 @@ def record_auth_failure(reason: str, status_code: int, latency_ms: float | None 
     )
 
 
+def bearer_token(authorization: str) -> str:
+    """The token of one ``Bearer`` credential, or a credential_missing rejection."""
+    scheme, separator, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not separator or not token or any(not 33 <= ord(c) <= 126 for c in token):
+        raise AuthServiceError("Invalid bearer credential", status_code=401, reason="credential_missing")
+    return token
+
+
 def auth_failure_headers(exc: AuthServiceError) -> dict[str, str]:
     """Record an auth failure and return the headers for its error response."""
     record_auth_failure(exc.reason, exc.status_code, exc.latency_ms)
@@ -55,6 +66,19 @@ async def authenticate_request(request: Request, *, parse_body: bool = False) ->
     credentials = request.headers.getlist("authorization")
     if len(credentials) != 1 or not credentials[0].strip():
         raise AuthServiceError("Missing or ambiguous authorization", status_code=401, reason="credential_missing")
+
+    if get_settings().oidc is not None:
+        # OIDC: verify the provider-signed access token locally. Nothing ever rotates here;
+        # the CLI refreshes its own tokens with the provider.
+        token = bearer_token(credentials[0])
+        try:
+            client = get_oidc_client(request)
+        except RuntimeError as exc:
+            raise AuthServiceError("Sign-in is unavailable", reason="auth_service_not_configured") from exc
+        auth_data = await authenticate_token(client, token)
+        request.state.auth_data = auth_data
+        request.state.auth_response_headers = {}
+        return auth_data
 
     grace_params = {
         name: "true" if request.query_params.get(name, "false").lower() == "true" else "false"

@@ -6,6 +6,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from fastapi import FastAPI
 
 from app.clients.auth_service import AUTH_SERVICE_CLIENT_STATE_KEY, AuthServiceClient
+from app.clients.oidc import OIDC_CLIENT_STATE_KEY, OidcClient
 from app.core.config import get_settings
 from app.listeners.database import close_database, initialize_database
 from app.listeners.litellm import close_litellm_proxy, initialize_litellm_proxy
@@ -38,6 +39,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             auth_client = AuthServiceClient(auth_settings)
             setattr(app.state, AUTH_SERVICE_CLIENT_STATE_KEY, auth_client)
             stack.push_async_callback(auth_client.close)
+
+        oidc_settings = get_settings().oidc
+        if oidc_settings is not None:
+            # Discovery and signing keys load lazily on first use, so a provider outage
+            # at startup degrades sign-in instead of blocking the whole backend.
+            oidc_client = OidcClient(oidc_settings)
+            setattr(app.state, OIDC_CLIENT_STATE_KEY, oidc_client)
+            stack.push_async_callback(oidc_client.close)
 
         await initialize_otel_proxy(app)
         stack.push_async_callback(close_otel_proxy, app)

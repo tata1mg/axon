@@ -34,6 +34,7 @@ from app.core.cli_config import (
     parse_cli_tui_default_model,
     parse_otel_proxy,
 )
+from app.core.oidc import OidcSettings, parse_oidc
 from app.core.s3 import S3StorageSettings, parse_s3_storage
 from app.core.session_storage import SessionStorageSettings, parse_session_storage
 from app.core.terminal_permissions import TerminalPermissionsSettings, parse_terminal_permissions
@@ -213,6 +214,8 @@ class Settings:
     web_search: WebSearchSettings = field(default_factory=WebSearchSettings)
     model_recommender: ModelRecommenderSettings = field(default_factory=ModelRecommenderSettings)
     backend_telemetry: BackendTelemetrySettings | None = None
+    # Set when AUTH.MODE is oidc; auth_service is then None.
+    oidc: OidcSettings | None = None
     sentry: SentrySettings | None = None
     log_level: str = "INFO"
     log_format: str = "json"
@@ -638,21 +641,15 @@ def _admin_dashboard(raw: dict[str, Any], *, auth_service_configured: bool) -> A
         raise ConfigurationError("config.ADMIN_DASHBOARD contains invalid settings") from None
 
 
-@cache
-def get_settings() -> Settings:
-    """Parse and cache the backend configuration from its project directory."""
+def _auth_settings(raw_config: dict[str, Any]) -> tuple[AuthServiceSettings | None, OidcSettings | None]:
+    """Parse AUTH (mode and OIDC) and, in axon_auth mode, AUTH_SERVICE."""
     try:
-        raw_config = json.loads((BASE_DIR / "config.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ConfigurationError("config.json must be a readable JSON file") from exc
-    if not isinstance(raw_config, dict):
-        raise ConfigurationError("config.json must contain a JSON object")
-
-    database_configs = _mapping(raw_config, "DATABASE", "config")
-    database_config = _mapping(database_configs, DATABASE_CONFIG_NAME, "config.DATABASE")
-    litellm_config = _mapping(raw_config, "LITELLM", "config")
-    cli_install_config = _mapping(raw_config, "CLI_INSTALL", "config")
-    auth_service_config = raw_config.get("AUTH_SERVICE")
+        oidc = parse_oidc(raw_config)
+    except ValueError as exc:
+        # Parser messages name config keys only, never secrets.
+        raise ConfigurationError(f"config.{exc}") from None
+    # In OIDC mode the private axon-auth service is not used, even when still configured.
+    auth_service_config = None if oidc is not None else raw_config.get("AUTH_SERVICE")
     if auth_service_config is not None and not isinstance(auth_service_config, dict):
         raise ConfigurationError("config.AUTH_SERVICE must be an object")
     auth_service = None
@@ -685,6 +682,24 @@ def get_settings() -> Settings:
                 auth_service_config, "REQUEST_TIMEOUT_SECONDS", "config.AUTH_SERVICE", default=10
             ),
         )
+    return auth_service, oidc
+
+
+@cache
+def get_settings() -> Settings:
+    """Parse and cache the backend configuration from its project directory."""
+    try:
+        raw_config = json.loads((BASE_DIR / "config.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ConfigurationError("config.json must be a readable JSON file") from exc
+    if not isinstance(raw_config, dict):
+        raise ConfigurationError("config.json must contain a JSON object")
+
+    database_configs = _mapping(raw_config, "DATABASE", "config")
+    database_config = _mapping(database_configs, DATABASE_CONFIG_NAME, "config.DATABASE")
+    litellm_config = _mapping(raw_config, "LITELLM", "config")
+    cli_install_config = _mapping(raw_config, "CLI_INSTALL", "config")
+    auth_service, oidc = _auth_settings(raw_config)
     pool_min_size = _integer(
         database_config,
         "DB_POOL_MIN_SIZE",
@@ -797,7 +812,7 @@ def get_settings() -> Settings:
     try:
         cli_telemetry = parse_cli_telemetry(raw_config)
         otel_proxy = parse_otel_proxy(raw_config)
-        if otel_proxy is not None and auth_service is None:
+        if otel_proxy is not None and auth_service is None and oidc is None:
             raise ValueError("OTEL proxy requires auth service")
     except (ValueError, TypeError):
         # Suppress chained validation inputs, including credentials in invalid URLs.
@@ -842,7 +857,11 @@ def get_settings() -> Settings:
         model_recommender=_model_recommender(raw_config),
         terminal_permissions=terminal_permissions,
         axon_safehouse=_axon_safehouse(raw_config),
-        admin_dashboard=_admin_dashboard(raw_config, auth_service_configured=auth_service is not None),
+        admin_dashboard=_admin_dashboard(
+            raw_config,
+            auth_service_configured=auth_service is not None or (oidc is not None and oidc.admin_configured),
+        ),
+        oidc=oidc,
         backend_telemetry=backend_telemetry,
         sentry=_sentry_settings(raw_config),
         log_level=log_level,

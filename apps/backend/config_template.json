@@ -247,5 +247,22 @@
     "BROWSER_LOGIN_URL": "http://localhost:5173/external-auth",
     "CONNECT_TIMEOUT_SECONDS": 5,
     "REQUEST_TIMEOUT_SECONDS": 10
+  },
+  "AUTH": {
+    "MODE": "axon_auth",
+    "OIDC": {
+      "ISSUER": "http://127.0.0.1:5556/dex",
+      "CLI_CLIENT_ID": "axon-cli",
+      "ADMIN_CLIENT_ID": "axon-admin",
+      "ADMIN_CLIENT_SECRET": "",
+      "ADMIN_REDIRECT_URI": "http://localhost:3000/api/v1/admin/oidc/callback",
+      "AUDIENCES": ["axon-cli", "axon-admin"],
+      "SCOPES": ["openid", "email", "profile", "offline_access"],
+      "ALLOWED_EMAIL_DOMAINS": [],
+      "REQUIRE_EMAIL_VERIFIED": true,
+      "LEEWAY_SECONDS": 30,
+      "JWKS_CACHE_SECONDS": 300,
+      "HTTP_TIMEOUT_SECONDS": 5
+    }
   }
 }

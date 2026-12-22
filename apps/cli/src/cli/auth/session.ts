@@ -5,8 +5,19 @@ import { withFileLock } from "../../launcher/file-lock.ts";
 import { PRODUCT_IDENTITY } from "../../product/identity.ts";
 import type { AxonPaths } from "../../product/paths.ts";
 import { type AuthEventSource, fingerprint, logAuthEvent } from "./auth-log.ts";
+import {
+  needsRefresh,
+  OidcRefreshRejectedError,
+  type OidcSession,
+  parseOidcSession,
+  refreshOidcSession,
+} from "./oidc-tokens.ts";
 
 const AUTH_TOKEN_KEY = "extension_auth_token";
+/** OIDC mode: the provider's token bundle. Takes precedence over the axon-auth session. */
+const OIDC_SESSION_KEY = "axon_oidc_session";
+// A refresh holds the shared lock across one provider round trip (bounded at 10 s).
+const OIDC_REFRESH_LOCK_TIMEOUT_MS = 25_000;
 export const SESSION_FILE_NAME = PRODUCT_IDENTITY.sharedAuthFileName;
 const MAX_SESSION_FILE_BYTES = 1024 * 1024;
 
@@ -74,7 +85,118 @@ async function readSessionFile(
   }
 }
 
-/** Read DeputyDev's live extension token without exposing it in CLI output or Pi history. */
+async function writeSessionData(destination: string, data: Record<string, unknown>): Promise<void> {
+  const serialized = `${JSON.stringify(data)}\n`;
+  if (Buffer.byteLength(serialized) > MAX_SESSION_FILE_BYTES) {
+    throw new Error("Saved session is too large");
+  }
+  const temporary = `${destination}.${crypto.randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, serialized, { flag: "wx", mode: 0o600 });
+    await rename(temporary, destination);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+// Concurrent callers in one process share a single refresh of the same token.
+const pendingOidcRefreshes = new Map<string, Promise<string | undefined>>();
+
+/** The saved OIDC bundle's access token, refreshed with the provider shortly before it expires. */
+async function oidcAccessToken(paths: AxonPaths, saved: OidcSession): Promise<string | undefined> {
+  if (!needsRefresh(saved) || saved.refreshToken === undefined) return saved.accessToken;
+  let pending = pendingOidcRefreshes.get(saved.refreshToken);
+  if (pending === undefined) {
+    pending = refreshSavedOidcSession(paths, saved).finally(() =>
+      pendingOidcRefreshes.delete(saved.refreshToken ?? ""),
+    );
+    pendingOidcRefreshes.set(saved.refreshToken, pending);
+  }
+  return pending;
+}
+
+async function refreshSavedOidcSession(
+  paths: AxonPaths,
+  stale: OidcSession,
+): Promise<string | undefined> {
+  const destination = sessionPath(paths);
+  let outcome: { readonly previous: OidcSession; readonly next?: OidcSession } | undefined;
+  const token = await withFileLock(
+    paths.sharedAuthLock,
+    async () => {
+      // Another process may have refreshed, logged in again or logged out while we waited.
+      const data = await readSessionFile(destination);
+      const current = parseOidcSession(data?.[OIDC_SESSION_KEY]);
+      if (data === undefined || current === undefined) return undefined;
+      if (current.accessToken !== stale.accessToken && !needsRefresh(current)) {
+        return current.accessToken;
+      }
+      let next: OidcSession;
+      try {
+        next = await refreshOidcSession(current);
+      } catch (error) {
+        // A dead refresh token: hand back the expired access token so the backend answers
+        // EXPIRED and the usual sign-in prompt follows. A provider outage keeps a still-valid token.
+        if (error instanceof OidcRefreshRejectedError || Date.now() < current.expiresAt) {
+          outcome = { previous: current };
+          return current.accessToken;
+        }
+        throw error;
+      }
+      await writeSessionData(destination, { ...data, [OIDC_SESSION_KEY]: next });
+      outcome = { previous: current, next };
+      return next.accessToken;
+    },
+    { timeoutMs: OIDC_REFRESH_LOCK_TIMEOUT_MS },
+  );
+  // Logged after the shared credential lock is released, so diagnostics never extend it.
+  if (outcome !== undefined) {
+    await logAuthEvent(paths, {
+      event: outcome.next === undefined ? "rotation_dropped" : "rotation_saved",
+      source: "oidc_refresh",
+      previousFingerprint: fingerprint(outcome.previous.accessToken),
+      ...(outcome.next === undefined
+        ? { outcome: "refresh_failed" }
+        : { fingerprint: fingerprint(outcome.next.accessToken) }),
+    });
+  }
+  return token;
+}
+
+/** Save a fresh OIDC sign-in. The axon-auth token, shared with DeputyDev, is left in place. */
+export async function saveOidcSession(
+  paths: AxonPaths,
+  session: OidcSession,
+  options: SessionWriteOptions = {},
+): Promise<void> {
+  const destination = sessionPath(paths);
+  await mkdir(paths.sharedAuthDirectory, { recursive: true, mode: 0o700 });
+  await assertRegularDirectory(paths.sharedAuthDirectory);
+  let previous: OidcSession | undefined;
+  await withFileLock(
+    paths.sharedAuthLock,
+    async () => {
+      // A login can repair corrupt JSON, but never unsafe filesystem entries.
+      const existing = (await readSessionFile(destination, true)) ?? {};
+      previous = parseOidcSession(existing[OIDC_SESSION_KEY]);
+      options.signal?.throwIfAborted();
+      await writeSessionData(destination, { ...existing, [OIDC_SESSION_KEY]: session });
+    },
+    options.signal ? { signal: options.signal } : {},
+  );
+  await logAuthEvent(paths, {
+    event: "login_saved",
+    source: options.source ?? "login",
+    fingerprint: fingerprint(session.accessToken),
+    previousFingerprint: fingerprint(previous?.accessToken),
+  });
+}
+
+/**
+ * Read the live credential without exposing it in CLI output or Pi history: the OIDC access
+ * token when signed in through an identity provider (refreshed as needed), otherwise
+ * DeputyDev's axon-auth extension token.
+ */
 export async function loadEncryptedSession(paths: AxonPaths): Promise<string | undefined> {
   const destination = sessionPath(paths);
   try {
@@ -87,6 +209,11 @@ export async function loadEncryptedSession(paths: AxonPaths): Promise<string | u
   }
   // The VS Code binary may own this shared file with different permissions.
   const payload = await readSessionFile(destination);
+  if (payload !== undefined && Object.hasOwn(payload, OIDC_SESSION_KEY)) {
+    const oidc = parseOidcSession(payload[OIDC_SESSION_KEY]);
+    if (oidc === undefined) throw new InvalidSessionContentError("Saved OIDC session is invalid");
+    return oidcAccessToken(paths, oidc);
+  }
   const encryptedSession = payload?.[AUTH_TOKEN_KEY];
   if (encryptedSession === undefined) return undefined;
   if (!isEncryptedSession(encryptedSession)) {
@@ -131,7 +258,9 @@ async function persistEncryptedSession(
         return false;
       }
       signal?.throwIfAborted();
-      const data = { ...existingData, [AUTH_TOKEN_KEY]: encryptedSession };
+      const data: Record<string, unknown> = { ...existingData, [AUTH_TOKEN_KEY]: encryptedSession };
+      // A new axon-auth login replaces any OIDC sign-in, which would otherwise take precedence.
+      if (expectedSession === undefined) delete data[OIDC_SESSION_KEY];
       const serialized = `${JSON.stringify(data)}\n`;
       if (Buffer.byteLength(serialized) > MAX_SESSION_FILE_BYTES) {
         throw new Error("Saved session is too large");
@@ -197,9 +326,12 @@ export async function clearEncryptedSession(
   let clearedSession: string | undefined;
   const cleared = await withFileLock(paths.sharedAuthLock, async () => {
     const data = await readSessionFile(destination);
-    if (!data || !Object.hasOwn(data, AUTH_TOKEN_KEY)) return false;
-    clearedSession = storedSession(data);
+    if (!data || (!Object.hasOwn(data, AUTH_TOKEN_KEY) && !Object.hasOwn(data, OIDC_SESSION_KEY))) {
+      return false;
+    }
+    clearedSession = storedSession(data) ?? parseOidcSession(data[OIDC_SESSION_KEY])?.accessToken;
     delete data[AUTH_TOKEN_KEY];
+    delete data[OIDC_SESSION_KEY];
     const temporary = `${destination}.${crypto.randomUUID()}.tmp`;
     try {
       await writeFile(temporary, `${JSON.stringify(data)}\n`, { flag: "wx", mode: 0o600 });

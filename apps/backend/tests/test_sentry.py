@@ -522,7 +522,7 @@ def test_lifespan_captures_once_before_flush_after_dependency_cleanup(
 ) -> None:
     order = []
     failure = RuntimeError("lifecycle failed token=secret-value")
-    monkeypatch.setattr(listeners, "get_settings", lambda: SimpleNamespace(auth_service=None))
+    monkeypatch.setattr(listeners, "get_settings", lambda: SimpleNamespace(auth_service=None, oidc=None))
     for name in ("backend_telemetry", "database", "litellm_proxy", "storage", "otel_proxy"):
         monkeypatch.setattr(listeners, f"initialize_{name}", AsyncMock())
         monkeypatch.setattr(

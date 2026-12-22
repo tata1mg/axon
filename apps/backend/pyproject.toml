@@ -20,6 +20,7 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-grpc==1.45.2",
     "opentelemetry-instrumentation-httpx==0.66b2",
     "opentelemetry-instrumentation-asyncpg==0.66b2",
+    "pyjwt[crypto]>=2.10",
 ]
 
 [dependency-groups]

@@ -212,7 +212,7 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     state = SimpleNamespace(settings=SETTINGS)
 
     def settings() -> SimpleNamespace:
-        return SimpleNamespace(admin_dashboard=state.settings, auth_service=AUTH_SERVICE)
+        return SimpleNamespace(admin_dashboard=state.settings, auth_service=AUTH_SERVICE, oidc=None)
 
     app.dependency_overrides[get_settings] = settings
     app.dependency_overrides[get_admin_audit_log] = lambda: audit

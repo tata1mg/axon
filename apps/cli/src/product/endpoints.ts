@@ -32,6 +32,8 @@ function defineEndpoint<const T extends EndpointPath>(path: T): T {
  */
 export const SERVICE_ENDPOINTS = Object.freeze({
   auth: Object.freeze({
+    /** Public: how to sign in (axon-auth pairing, or an OIDC provider and client ID). */
+    config: defineEndpoint("/api/v1/auth/config"),
     browserLogin: defineEndpoint("/api/v1/auth/browser-login"),
     verifyToken: defineEndpoint("/api/v1/auth/verify-auth-token"),
   }),
