@@ -1,0 +1,25 @@
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_5e1f85362942b9::t_8c83e276596093 21-22,24-27,30-31,34-35
+apps/cli/tests/axon-changelog.test.ts
+  s_5e1f85362942b9::t_8c83e276596093 253-254,256,343
+apps/cli/src/harnesses/pi/resources/skills/axon/SKILL.md
+  s_5e1f85362942b9::t_ccef252e5e9b22 110-140
+apps/cli/package.json
+  s_5e1f85362942b9::t_8c83e276596093 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "db6940e57bf18df0ea6349a7cc251ea2b3799d6d",
+  "prompts": {},
+  "sessions": {
+    "s_5e1f85362942b9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "eef2e1db-505e-4541-aff6-3f9e4e62dc1b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
