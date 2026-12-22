@@ -38,7 +38,7 @@ beforeEach(async () => {
   statePath = join(directory, "axon-changelog.json");
   savedEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
   process.env["PI_CODING_AGENT_DIR"] = directory;
-  process.env["PI_AXON_CLI_VERSION"] = "1.3.1";
+  process.env["PI_AXON_CLI_VERSION"] = "1.3.2";
   savedKeybindings = getKeybindings();
   initTheme("dark", false);
 });
@@ -229,7 +229,7 @@ describe("Axon startup release tracking", () => {
     expect(harness.appendEntry).not.toHaveBeenCalled();
     expect(await Bun.file(statePath).json()).toEqual({
       schemaVersion: 1,
-      lastSeenAxonVersion: "1.3.1",
+      lastSeenAxonVersion: "1.3.2",
     });
     expect((await lstat(statePath)).mode & 0o777).toBe(0o600);
     const inode = (await lstat(statePath)).ino;
@@ -238,16 +238,16 @@ describe("Axon startup release tracking", () => {
   });
 
   test("an upgrade shows only unseen Axon entries once, including after a reload", async () => {
-    await writeState("1.3.0");
+    await writeState("1.3.1");
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
     expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(
-      required(AXON_RELEASES.find(({ version }) => version === "1.3.1")).markdown,
+      required(AXON_RELEASES.find(({ version }) => version === "1.3.2")).markdown,
     );
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.3.1");
+    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.3.2");
   });
 
   test("a beta upgrade shows only unseen Axon entries once, including after a reload", async () => {
@@ -346,6 +346,7 @@ test("skipped releases include all unseen entries, newest first", () => {
     "1.4.0-beta.3",
     "1.4.0-beta.2",
     "1.4.0-beta.1",
+    "1.3.2",
     "1.3.1",
     "1.3.0",
     "1.2.0",

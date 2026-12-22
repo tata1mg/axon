@@ -76,6 +76,15 @@ test.each([
   expect(deniedFilesystemPaths(diagnostic)).toEqual([path]);
 });
 
+test("reads the path from Pi's lookup failure for a path with several spellings", () => {
+  const path = "/outside/会議　メモ.md";
+  expect(
+    deniedFilesystemPaths(
+      `Could not check ${path}: EPERM: operation not permitted, lstat '${path}'`,
+    ),
+  ).toEqual([path]);
+});
+
 test("permission errors without filesystem paths do not guess a scope", () => {
   expect(
     deniedFilesystemPaths(

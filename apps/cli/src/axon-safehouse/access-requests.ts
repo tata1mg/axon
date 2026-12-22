@@ -82,7 +82,9 @@ export function deniedFilesystemPaths(diagnostic: string): string[] {
       .trim()
       .replace(/^[^:\n]+:\s*(?:[^:\n]+:\s*)?line \d+:\s*/i, "")
       .replace(/^[^:\n]+:\s*\d+:\s*/, "")
-      .replace(/^(?:(?:[^:\n]*\/)?(?:ba|da|z|k)?sh|cd):\s*/i, "");
+      .replace(/^(?:(?:[^:\n]*\/)?(?:ba|da|z|k)?sh|cd):\s*/i, "")
+      // Pi 1.11 names the path before Node's error when a path has several possible spellings.
+      .replace(/^Could not check .+?: (?=(?:EACCES|EPERM):)/, "");
     // BSD mktemp (including macOS) prints "mkstemp failed on /tmp/..." as the
     // target. Strip that wrapper, not just the executable name; it isn't a path.
     const tempDiagnostic = shellDiagnostic.replace(

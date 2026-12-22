@@ -22,6 +22,7 @@ export const AXON_RELEASES = [
     markdown: `## 1.4.0-beta.6
 
 ### Changed
+- This beta includes everything in Axon 1.3.2, with Pi 1.11.0 and the managed LiteLLM provider 5.1.0; see its notes below.
 - Axon's file and shell tools automatically retry once after you approve all required filesystem access in chat. The tool returns the retry result, so a successful approval no longer leaves the original permission error as the final result.
 - Approval prompts explain that the whole operation runs again and earlier changes may be repeated. Denied, cancelled, partial, protected, or unresolved requests do not trigger an automatic retry; a second access denial stops without another retry or prompt.
 
@@ -79,6 +80,24 @@ export const AXON_RELEASES = [
 ### Changed
 - This beta includes everything in Axon 1.3.1; see its notes below.
 - Leave beta with \`axon update --channel stable\`. Stable keeps its own settings; chats are shared.`,
+  },
+  {
+    version: "1.3.2",
+    markdown: `## 1.3.2
+
+### Changed
+- Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0.
+- Long sessions redraw and resize faster, including transcripts with box drawing or non-ASCII text, and editing a long prompt no longer lags.
+- \`@\` file completion inserts plain paths, without the \`@\`.
+- Markdown links to existing files open from the terminal.
+- Codemode scripts look up tools with \`api()\`, and the tools they can call, MCP servers included, are listed for the model up front. A slow MCP server holds up only the scripts that use it, not every script.
+
+### Fixed
+- Pi no longer hangs on exit, \`/reload\`, or turning off an MCP server whose process left its output open.
+- After a model switch, the system prompt names the new model instead of the previous one.
+- Exported and shared sessions count the same token and cost usage as \`/session\`.
+- File tools open paths that start with \`@\` or contain Unicode spaces.
+- \`/model\` no longer lists LiteLLM routing groups your key cannot call.`,
   },
   {
     version: "1.3.1",
