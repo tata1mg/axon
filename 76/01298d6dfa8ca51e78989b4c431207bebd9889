@@ -1,0 +1,36 @@
+apps/cli/README.md
+  h_dc688f708c4675 187-193
+apps/cli/src/axon-safehouse/access-requests.ts
+  h_dc688f708c4675 176-177,214,297,352,417-418
+apps/cli/src/axon-safehouse/configuration-relay.ts
+  h_dc688f708c4675 53
+apps/cli/src/cli/auth/request-relay.ts
+  h_dc688f708c4675 507-509,529-530,532,537
+apps/cli/src/harnesses/pi/adapter.ts
+  h_dc688f708c4675 228-234
+apps/cli/src/harnesses/pi/resources/extensions/custom-agents.ts
+  h_dc688f708c4675 454-483,505,514-518
+apps/cli/src/harnesses/pi/resources/extensions/custom-workflows.ts
+  h_dc688f708c4675 14,16,1391,1456-1458,1460-1461,1551-1556,1601-1602,1625-1632,1651-1652,1761-1773,1945-1946
+apps/cli/tests/axon-safehouse-filesystem.test.ts
+  h_dc688f708c4675 142-151
+apps/cli/tests/axon-safehouse-operations.test.ts
+  h_dc688f708c4675 6,14,112-117,134-135,138,140
+apps/cli/tests/custom-run-e2e.test.ts
+  h_dc688f708c4675 2-13,18,20-26,53-54,70,72,76-86,232-234,315-318,328,349-353,355,386-612
+apps/cli/tests/pi-client-config.test.ts
+  h_dc688f708c4675 132-139,153-154,179-182,188,323-331,334-335,339
+apps/cli/tests/safehouse-access-prompt.test.ts
+  h_dc688f708c4675 182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7601298d6dfa8ca51e78989b4c431207bebd9889",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
