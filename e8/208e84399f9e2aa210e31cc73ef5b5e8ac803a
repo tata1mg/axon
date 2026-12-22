@@ -1,0 +1,21 @@
+apps/cli/tests/axon-safehouse-launch.test.ts
+  s_b952899f5b563c::t_b933837d2f11d6 333-359
+apps/cli/src/axon-safehouse/launch.ts
+  s_b952899f5b563c::t_b933837d2f11d6 532-534,578-580
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e8208e84399f9e2aa210e31cc73ef5b5e8ac803a",
+  "prompts": {},
+  "sessions": {
+    "s_b952899f5b563c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6c83f455-6211-49f0-a635-c4225551b879",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
