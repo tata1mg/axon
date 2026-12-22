@@ -38,6 +38,7 @@ const preferences = (overrides: Partial<FilesystemPreferences> = {}): Filesystem
   projectMode: "read-write",
   readPaths: [],
   writePaths: [],
+  deletePaths: [],
   denyPaths: [],
   blockedHosts: [],
   ...overrides,
@@ -223,6 +224,12 @@ describe("Safehouse settings change kinds", () => {
         preferences({ writePaths: ["/a"] }),
       ),
     ).toEqual(["rule_write"]);
+    expect(
+      safehouseSettingsChanges(
+        preferences({ writePaths: ["/a"] }),
+        preferences({ deletePaths: ["/a"] }),
+      ),
+    ).toEqual(["rule_delete"]);
   });
 });
 

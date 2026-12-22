@@ -257,6 +257,9 @@ export async function createAxonSafehouseLaunchSpec(
 ): Promise<AxonSafehouseLaunchSpec> {
   const { policy } = authorization;
   const purpose = options.purpose ?? "session";
+  // Brokered agent tools (read/write/edit/grep/find/ls and shell commands). They keep full
+  // access inside the project; everything outside it needs a saved rule or an approval.
+  const agentOperation = purpose === "operation";
   const catalogOnly = options.catalogOnly === true && purpose === "session";
   const catalogDirectory = catalogOnly ? options.resources?.temporary : undefined;
   if (catalogOnly && !catalogDirectory)
@@ -300,6 +303,7 @@ export async function createAxonSafehouseLaunchSpec(
         projectMode: "read-only",
         readPaths: [],
         writePaths: [],
+        deletePaths: [],
         denyPaths: [],
         blockedHosts: [],
       };
@@ -310,7 +314,8 @@ export async function createAxonSafehouseLaunchSpec(
   );
   if (
     (!policy.allowAdditionalReadPaths && preferences.readPaths.length > 0) ||
-    (!policy.allowAdditionalWritePaths && preferences.writePaths.length > 0)
+    (!policy.allowAdditionalWritePaths &&
+      (preferences.writePaths.length > 0 || preferences.deletePaths.length > 0))
   ) {
     throw axonSafehouseFailure("Backend policy does not permit your additional filesystem grants");
   }
@@ -411,13 +416,16 @@ export async function createAxonSafehouseLaunchSpec(
     const rules = [
       ";; Axon security boundary: replace all Safehouse filesystem/network grants.",
       '(deny file-read* file-write* (subpath "/"))',
-      // Default access: every purpose (startup, chat, tools) can read and write the whole
-      // filesystem, inside and outside the project. Only the user's own restrictions
-      // (blocked or read-only paths, a read-only project), backend-protected paths and
-      // Axon's permission store are carved out of this and every other grant below.
-      '(allow file-read* file-write* (subpath "/"))',
+      // Default access: Pi itself, startup, setup and helpers can read, write and delete the
+      // whole filesystem, inside and outside the project. Only the user's own restrictions
+      // (blocked paths, read-only project paths, a read-only project), backend-protected
+      // paths and Axon's permission store are carved out of this and every grant below.
+      // Agent tools get no default outside the project: each outside path needs a saved
+      // rule or an in-chat approval, which is then saved for the project.
+      ...(agentOperation ? [] : ['(allow file-read* file-write* (subpath "/"))']),
       // dyld and system symlink resolution need directory-root reads, not just stat().
-      '(allow file-read* (literal "/") (literal "/etc") (literal "/var"))',
+      // /tmp is a symlink too: resolving it is not access to the shared temporary directory.
+      '(allow file-read* (literal "/") (literal "/etc") (literal "/var") (literal "/tmp"))',
       // No network policy gates: TCP/UDP, listeners and Unix sockets are available
       // in sessions, workers, probes and package setup alike.
       "(allow network*)",
@@ -460,7 +468,8 @@ export async function createAxonSafehouseLaunchSpec(
         );
       }
     }
-    if (!catalogOnly && (purpose === "session" || purpose === "operation")) {
+    // Pi's own MCP state. Agent tools that edit it outside the project are reviewed.
+    if (!catalogOnly && purpose === "session") {
       for (const entry of MCP_USER_PATHS) {
         const path = await canonicalPath(join(home, entry));
         rules.push(...ancestorRules(path), pathRule("allow file-read* file-write*", path));
@@ -516,7 +525,10 @@ export async function createAxonSafehouseLaunchSpec(
     // and include the user's configured temporary directory as well.
     // Every launch purpose can read/write the entire managed home, including
     // shared helpers, project Pi state, atomic-write siblings and runtime packages.
-    const writableDirectories = [axonHome, temporary, ...SYSTEM_WRITE_PATHS, tmpdir()];
+    // Agent tools use their private TMPDIR silently; shared /tmp and /var are reviewed.
+    const writableDirectories = agentOperation
+      ? [axonHome, temporary]
+      : [axonHome, temporary, ...SYSTEM_WRITE_PATHS, tmpdir()];
     // pi-extensible-workflows keeps run journals and session leases in ~/.pi/workflows
     // and offers no override, so sessions get exactly that directory, not the rest of ~/.pi.
     const workflowStore =
@@ -545,16 +557,23 @@ export async function createAxonSafehouseLaunchSpec(
           )
         : `(allow file-read-metadata (literal ${quoted(project)}))`,
     );
-    // Shared agent configuration and user tools stay writable even below a user's
-    // read-only scope (see requiredWritePaths). Explicit denials still win.
-    const userWritePaths = projectAccess ? USER_WRITE_PATHS.map((path) => join(home, path)) : [];
+    // Shared agent configuration and user tools stay writable for Pi even below a user's
+    // read-only scope (see requiredWritePaths). Explicit denials still win. Agent tools
+    // writing there are outside the project, so they are reviewed like any other path.
+    const userWritePaths =
+      projectAccess && !agentOperation ? USER_WRITE_PATHS.map((path) => join(home, path)) : [];
     // Backend grants add to the default; they never revoke other access.
     const policyReadPaths = projectAccess ? await policyGrantPaths(policy.readPaths, home) : [];
     const policyWritePaths = projectAccess ? await policyGrantPaths(policy.writePaths, home) : [];
     for (const [entries, operation] of [
       [[...policyReadPaths, ...preferences.readPaths], "allow file-read*"],
       [
-        [...userWritePaths, ...policyWritePaths, ...preferences.writePaths],
+        [
+          ...userWritePaths,
+          ...policyWritePaths,
+          ...preferences.writePaths,
+          ...preferences.deletePaths,
+        ],
         "allow file-read* file-write*",
       ],
     ] as const) {
@@ -571,19 +590,33 @@ export async function createAxonSafehouseLaunchSpec(
             ...policyWritePaths,
             ...preferences.readPaths,
             ...preferences.writePaths,
+            ...preferences.deletePaths,
           ]),
         ]
       : [];
+    const accessScope = agentOperation ? "agent" : "session";
+    // A writable repository's Git metadata is part of it, even in an external linked-worktree
+    // directory, unless that directory is blocked or explicitly read-only.
+    const metadataWritable = (metadataPath: string): boolean => {
+      if (!projectPathAccess(project, preferences, metadataPath, "session").write) return false;
+      if (!agentOperation) return true;
+      const access = projectPathAccess(project, preferences, metadataPath, "agent");
+      return access.write || !access.read;
+    };
     const metadataEntries = (
       await Promise.all(
         repositories.map(async (path) => {
           try {
             // Git follows the repository's effective access under the user's restrictions.
-            const writable = projectPathAccess(project, preferences, path).write;
+            // Backend write grants are repositories too, even without a user rule.
+            const writable =
+              projectPathAccess(project, preferences, path, accessScope).write ||
+              (policyWritePaths.includes(path) &&
+                !preferences.denyPaths.some((denied) => isWithin(denied, path)));
             return (await stat(path)).isDirectory()
               ? (await gitMetadata(path)).map((metadataPath) => ({
                   path: metadataPath,
-                  writable: writable && projectPathAccess(project, preferences, metadataPath).write,
+                  writable: writable && metadataWritable(metadataPath),
                 }))
               : [];
           } catch (error) {
@@ -645,7 +678,7 @@ export async function createAxonSafehouseLaunchSpec(
             ...(!catalogOnly && purpose !== "probe"
               ? GIT_USER_PATHS.map((path) => join(home, path))
               : []),
-            ...(!catalogOnly && (purpose === "session" || purpose === "operation")
+            ...(!catalogOnly && purpose === "session"
               ? MCP_USER_PATHS.map((path) => join(home, path))
               : []),
             ...userWritePaths,
@@ -671,15 +704,21 @@ export async function createAxonSafehouseLaunchSpec(
     // the read/write project inside it. A more specific read-only path still wins.
     const explicitWriteRoots = [
       ...preferences.writePaths,
+      ...preferences.deletePaths,
       ...(projectAccess && preferences.projectMode === "read-write" ? [project] : []),
     ];
+    // Pi keeps full access outside the project, so only read-only paths inside the project
+    // narrow it. Agent tools need every read-only path, to stay read-only inside a broader
+    // approved read/write or read/write/delete path.
     const readOnlyGrantFilters = projectAccess
-      ? preferences.readPaths.map((path) =>
-          writeScopeFilter(
-            path,
-            explicitWriteRoots.filter((root) => root !== path),
-          ),
-        )
+      ? preferences.readPaths
+          .filter((path) => agentOperation || isWithin(project, path))
+          .map((path) =>
+            writeScopeFilter(
+              path,
+              explicitWriteRoots.filter((root) => root !== path),
+            ),
+          )
       : [];
     // Even with full filesystem access, the agent cannot move or replace the ancestors of
     // the launcher-owned permission store or profile directory. Children stay writable.
@@ -710,6 +749,33 @@ export async function createAxonSafehouseLaunchSpec(
         [...controlAncestors],
       ),
     );
+    if (agentOperation) {
+      // Deleting outside the project always needs a read/write/delete rule or an approval,
+      // even where reading and writing are already allowed. Seatbelt reports unlink, rmdir
+      // and the source of a rename as file-write-unlink. Axon's own storage and scratch,
+      // Git configuration, devices, a read/write project and writable Git metadata are
+      // exempt. A more specific read/write path inside a deletable path stays undeletable.
+      const deletable = [
+        ...requiredWritePaths.map((path) => `(subpath ${quoted(path)})`),
+        ...(projectAccess && preferences.projectMode === "read-write"
+          ? [`(subpath ${quoted(project)})`]
+          : []),
+        ...metadataEntries
+          .filter((entry) => entry.writable)
+          .map((entry) => `(subpath ${quoted(entry.path)})`),
+        ...preferences.deletePaths.map((path) => {
+          const narrower = [...preferences.writePaths, ...preferences.readPaths].filter(
+            (root) => root !== path && isWithin(path, root),
+          );
+          return narrower.length
+            ? `(require-all (subpath ${quoted(path)}) ${narrower.map((root) => `(require-not (subpath ${quoted(root)}))`).join(" ")})`
+            : `(subpath ${quoted(path)})`;
+        }),
+      ];
+      restrictedRules.push(
+        `(deny file-write-unlink (require-not (require-any ${[...new Set(deletable)].join(" ")})))`,
+      );
+    }
     const profile = join(resources.profileDirectory, `profile-${crypto.randomUUID()}.sb`);
     await writeFile(profile, `${baseline}\n${restrictedRules.join("\n")}\n`, {
       mode: 0o400,

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
   createFilesystemAccessRequest,
   deniedFilesystemPaths,
+  deniedFilesystemTargets,
   runFilesystemAccessPrompt,
 } from "../src/axon-safehouse/access-requests.ts";
 import type { AxonSafehousePolicy } from "../src/axon-safehouse/contracts.ts";
@@ -109,7 +110,7 @@ test("permission errors without filesystem paths do not guess a scope", () => {
   ).toEqual([]);
 });
 
-test("never prompts for an unrestricted path outside the project: Safehouse did not block it", async () => {
+test("an outside path without a rule asks for read, write or delete and saves the choice", async () => {
   const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
   const project = join(root, "project");
   const outside = join(root, "shared");
@@ -117,22 +118,180 @@ test("never prompts for an unrestricted path outside the project: Safehouse did 
   await mkdir(outside, { recursive: true });
   const file = join(outside, "notes.txt");
   await writeFile(file, "x");
-  for (const [tool, diagnostic] of [
-    ["read", `EACCES: permission denied, open '${file}'`],
-    ["write", `EPERM: operation not permitted, open '${file}'`],
-    ["shell", `ls: ${homedir()}: Operation not permitted`],
-  ] as const) {
-    expect(
-      await createFilesystemAccessRequest({
-        paths,
-        project,
-        cwd: project,
-        tool,
-        input: { path: file },
-        diagnostic,
-        authorize: async () => policy,
-      }),
-    ).toBeUndefined();
+  const authorize = async () => policy;
+  const request = (tool: string, diagnostic: string) =>
+    createFilesystemAccessRequest({
+      paths,
+      project,
+      cwd: project,
+      tool,
+      input: { path: file },
+      diagnostic,
+      authorize,
+    });
+  const id = await request("shell", `cat: ${file}: Operation not permitted`);
+  if (!id) throw new Error("expected a reviewable access request");
+  const shown: string[] = [];
+  const offered: string[] = [];
+  const decision = await runFilesystemAccessPrompt(
+    paths,
+    project,
+    id,
+    {
+      intro() {},
+      note: (message: string) => shown.push(message),
+      outro() {},
+      select: async (settings: { options: { label?: string; hint?: string }[] }) => {
+        offered.push(...settings.options.map((option) => `${option.label} · ${option.hint}`));
+        return "allow-read";
+      },
+    } as unknown as AxonSafehouseMenuUI,
+    { signal: new AbortController().signal, authorize, liveGrant: true },
+  );
+  expect(shown.join("\n")).toContain("outside the project");
+  expect(offered).toEqual([
+    "No, keep it blocked · undefined",
+    "Allow read-only · view, no changes",
+    "Allow read and write · edit and create; deleting still asks",
+    "Allow read, write and delete · edit, create and delete",
+  ]);
+  expect(decision).toMatchObject({ saved: true, retry: true });
+  // The next launch in this project loads the saved rule and does not ask again.
+  const saved = await readFilesystemPreferences(paths, project);
+  expect(saved.readPaths).toEqual([file]);
+  expect(await request("read", `EPERM: operation not permitted, open '${file}'`)).toBeUndefined();
+  // Axon's file tools never delete, so a write denial does not offer delete access.
+  const writeId = await request("write", `EPERM: operation not permitted, open '${file}'`);
+  if (!writeId) throw new Error("expected a reviewable write request");
+  const writeChoices: string[] = [];
+  await runFilesystemAccessPrompt(
+    paths,
+    project,
+    writeId,
+    {
+      intro() {},
+      note() {},
+      outro() {},
+      select: async (settings: { options: { label?: string }[] }) => {
+        writeChoices.push(...settings.options.map((option) => option.label ?? ""));
+        return "no";
+      },
+    } as unknown as AxonSafehouseMenuUI,
+    { signal: new AbortController().signal, authorize, liveGrant: true },
+  );
+  expect(writeChoices).toEqual(["No, keep it blocked", "Allow read and write"]);
+});
+
+test("deleting outside the project asks even where read/write is saved", async () => {
+  const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+  const project = join(root, "project");
+  const outside = join(root, "shared");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await mkdir(outside, { recursive: true });
+  const file = join(outside, "old.log");
+  await writeFile(file, "x");
+  await restrict(paths, project, [["allow-write", outside]]);
+  const authorize = async () => policy;
+  const request = (diagnostic: string) =>
+    createFilesystemAccessRequest({
+      paths,
+      project,
+      cwd: project,
+      tool: "shell",
+      input: {},
+      diagnostic,
+      authorize,
+    });
+  const id = await request(`rm: ${file}: Operation not permitted`);
+  if (!id) throw new Error("expected a reviewable delete request");
+  const shown: string[] = [];
+  const offered: string[] = [];
+  const decision = await runFilesystemAccessPrompt(
+    paths,
+    project,
+    id,
+    {
+      intro() {},
+      note: (message: string) => shown.push(message),
+      outro() {},
+      select: async (settings: { options: { label?: string }[] }) => {
+        offered.push(...settings.options.map((option) => option.label ?? ""));
+        return "allow-delete";
+      },
+    } as unknown as AxonSafehouseMenuUI,
+    { signal: new AbortController().signal, authorize, liveGrant: true },
+  );
+  const text = shown.join("\n");
+  expect(text).toContain("that deletes");
+  expect(text).toContain("Deleting outside the project always needs approval");
+  // Only delete access can unblock a deletion.
+  expect(offered).toEqual(["No, keep it blocked", "Allow read, write and delete"]);
+  expect(decision).toMatchObject({ saved: true, retry: true });
+  expect(decision.summary).toContain("read, write and delete for");
+  const saved = await readFilesystemPreferences(paths, project);
+  expect(saved.writePaths).toEqual([outside]);
+  expect(saved.deletePaths).toEqual([file]);
+  expect(projectPathAccess(project, saved, file).delete).toBe(true);
+  expect(projectPathAccess(project, saved, join(outside, "other")).delete).toBe(false);
+  expect(await request(`rm: ${file}: Operation not permitted`)).toBeUndefined();
+});
+
+test.each([
+  ["BSD rm", "rm: /x/a: Operation not permitted", [{ path: "/x/a", deletion: true }]],
+  ["GNU rm", "rm: cannot remove '/x/a': Permission denied", [{ path: "/x/a", deletion: true }]],
+  ["rmdir", "rmdir: /x/a: Operation not permitted", [{ path: "/x/a", deletion: true }]],
+  [
+    "BSD mv",
+    "mv: rename /x/a to /y/b: Operation not permitted",
+    [
+      { path: "/x/a", deletion: true },
+      { path: "/y/b", deletion: false },
+    ],
+  ],
+  [
+    "Node unlink",
+    "EPERM: operation not permitted, unlink '/x/a'",
+    [{ path: "/x/a", deletion: true }],
+  ],
+  [
+    "Node rename",
+    "EPERM: operation not permitted, rename '/x/a' -> '/y/b'",
+    [
+      { path: "/x/a", deletion: true },
+      { path: "/y/b", deletion: false },
+    ],
+  ],
+  ["Node open", "EPERM: operation not permitted, open '/x/a'", [{ path: "/x/a", deletion: false }]],
+])("recognizes a %s deletion", (_name, diagnostic, expected) => {
+  expect(deniedFilesystemTargets(diagnostic)).toEqual(expected);
+});
+
+test("never offers access that macOS itself refuses", async () => {
+  const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+  const project = join(root, "project");
+  const locked = join(root, "locked");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await mkdir(locked);
+  await chmod(locked, 0o000);
+  try {
+    for (const diagnostic of [
+      `cat: ${join(locked, "a")}: Operation not permitted`,
+      // The sealed system volume is read-only for every user.
+      "touch: /System/axon-probe: Operation not permitted",
+    ])
+      expect(
+        await createFilesystemAccessRequest({
+          paths,
+          project,
+          cwd: project,
+          tool: "shell",
+          input: {},
+          diagnostic,
+          authorize: async () => policy,
+        }),
+      ).toBeUndefined();
+  } finally {
+    await chmod(locked, 0o700);
   }
 });
 
@@ -188,7 +347,7 @@ test("asks once, in plain language, and keeps a read-only path unchanged on No",
   // Live grants continue in place, so the restart note and the old repeated question are gone.
   expect(text).not.toContain("restarts");
   expect(text).not.toContain("Safehouse policy?");
-  // Reads are never restricted by a read-only path, so only writing is offered.
+  // The path is already readable, so only writing (and, for other tools, deleting) is offered.
   expect(offered).toEqual(["No, keep it blocked", "Allow read and write"]);
   const saved = await readFilesystemPreferences(paths, project);
   expect(saved.readPaths).toEqual([outside]);
@@ -248,7 +407,7 @@ test("an approved write below a read-only folder is saved narrowly and takes eff
   ).toBeUndefined();
 });
 
-test.each(["/", homedir()])(
+test.each([homedir()])(
   "reviews only the exact read-only %s scope, never an inferred broad grant",
   async (scope) => {
     const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
@@ -491,6 +650,7 @@ test("one review covers every blocked path in a command, and tells the model exa
   expect(text).toContain("+1 more");
   expect(text).toContain("Allow them?");
   expect(text).toContain("Allowed 9 paths.");
+  // The files do not exist yet: only creating them (read and write) can help.
   expect(offered).toEqual(["No, keep them blocked", "Allow read and write for all 9"]);
   // Every folder is saved by the single approval, not just the first one in the error.
   const saved = await readFilesystemPreferences(paths, project);

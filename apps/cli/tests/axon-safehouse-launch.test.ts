@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  canonicalPath,
   editFilesystemPreferences,
   type FilesystemOperation,
   readFilesystemPreferences,
@@ -185,10 +184,9 @@ describe("Axon Safehouse filesystem access", () => {
     PI_AXON_SAFEHOUSE_OPERATIONS: "1",
   };
 
-  test("every purpose can read and write the whole filesystem by default", async () => {
+  test("Pi and its helpers can read, write and delete the whole filesystem by default", async () => {
     for (const [purpose, environment] of [
       ["session", brokered],
-      ["operation", {}],
       ["administration", {}],
       ["provision", {}],
     ] as const) {
@@ -200,19 +198,75 @@ describe("Axon Safehouse filesystem access", () => {
       expect(writeRule).toContain('/axon-safehouse/filesystem"');
       expect(writeRule).toContain('/axon-safehouse/profiles"');
       expect(writeRule).not.toContain(JSON.stringify(join(await realpath(homedir()), ".aws")));
+      expect(profile.join("\n")).not.toContain("file-write-unlink");
     }
   });
 
-  test("a real worker reads and writes outside the project without any approval", async () => {
+  test("agent tools get no default access outside the project, and deleting is reviewed", async () => {
+    const profile = await launch("operation");
+    expect(grant(profile, "file-read*", "/")).toBeUndefined();
+    expect(grant(profile, "file-write*", "/")).toBeUndefined();
+    const unlink = profile.find((rule) => rule.startsWith("(deny file-write-unlink"));
+    expect(unlink).toContain(`(subpath ${JSON.stringify(join(root, "project"))})`);
+    expect(unlink).toContain(`(subpath ${JSON.stringify(resources.temporary)})`);
+  });
+
+  test("a real worker has full access inside the project and asks outside it", async () => {
     const { shared } = await directories();
+    const project = join(root, "project");
     const file = join(shared, "fixture.txt");
     await Bun.write(file, "fixture\n");
     const wrapped = await prepare("operation");
+    expect(run(wrapped, read, file)).not.toBe(0);
+    expect(run(wrapped, write, file)).not.toBe(0);
+    expect(run(wrapped, write, join(shared, "created.txt"))).not.toBe(0);
+    expect(run(wrapped, 'rm "$1"', file)).not.toBe(0);
+    // Shared /tmp is outside the project too; the private TMPDIR is not.
+    expect(run(wrapped, write, `/tmp/axon-launch-test-${crypto.randomUUID()}`)).not.toBe(0);
+    expect(run(wrapped, 'printf x > "$1" && rm "$1"', join(resources.temporary, "t"))).toBe(0);
+    const inside = join(project, "notes.txt");
+    expect(run(wrapped, write, inside)).toBe(0);
+    expect(run(wrapped, read, inside)).toBe(0);
+    expect(run(wrapped, 'mkdir -p "$1/a/b" && mv "$1/a" "$1/c" && rm -r "$1/c"', project)).toBe(0);
+    expect(run(wrapped, 'rm "$1"', inside)).toBe(0);
+    expect(await Bun.file(file).text()).toBe("fixture\n");
+  });
+
+  test("saved read, read/write and read/write/delete rules apply without asking", async () => {
+    const { shared, output } = await directories();
+    const scratch = join(root, "scratch");
+    const keep = join(scratch, "keep");
+    await mkdir(keep, { recursive: true });
+    for (const directory of [shared, output, scratch, keep])
+      await Bun.write(join(directory, "f"), "x\n");
+    const wrapped = await prepare("operation", {}, {}, [
+      ["allow-read", shared],
+      ["allow-write", output],
+      ["allow-delete", scratch],
+      ["allow-write", keep],
+    ]);
+    expect(run(wrapped, read, join(shared, "f"))).toBe(0);
+    expect(run(wrapped, write, join(shared, "f"))).not.toBe(0);
+    expect(run(wrapped, read, join(output, "f"))).toBe(0);
+    expect(run(wrapped, write, join(output, "f"))).toBe(0);
+    expect(run(wrapped, write, join(output, "new"))).toBe(0);
+    // Read/write never includes deleting (or moving away) outside the project.
+    expect(run(wrapped, 'rm "$1"', join(output, "f"))).not.toBe(0);
+    expect(run(wrapped, 'mv "$1" "$1.moved"', join(output, "new"))).not.toBe(0);
+    expect(run(wrapped, 'rm "$1"', join(scratch, "f"))).toBe(0);
+    // A more specific read/write path inside a deletable one stays undeletable.
+    expect(run(wrapped, write, join(keep, "f"))).toBe(0);
+    expect(run(wrapped, 'rm "$1"', join(keep, "f"))).not.toBe(0);
+  });
+
+  test("Pi itself keeps full access outside the project, even beside read-only rules", async () => {
+    const { shared } = await directories();
+    const file = join(shared, "fixture.txt");
+    await Bun.write(file, "fixture\n");
+    const wrapped = await prepare("session", {}, brokered, [["allow-read", shared]]);
     expect(run(wrapped, read, file)).toBe(0);
     expect(run(wrapped, write, file)).toBe(0);
-    expect(run(wrapped, write, join(shared, "created.txt"))).toBe(0);
-    expect(run(wrapped, 'ls -A "$1"', root)).toBe(0);
-    expect(await Bun.file(file).text()).toBe("edited\n");
+    expect(run(wrapped, 'rm "$1"', file)).toBe(0);
   });
 
   test("a brokered chat writes the project and other paths like its tools", async () => {
@@ -241,6 +295,9 @@ describe("Axon Safehouse filesystem access", () => {
     expect(run(restricted, write, file)).not.toBe(0);
     expect(run(restricted, read, blocked)).not.toBe(0);
     expect(run(restricted, write, blocked)).not.toBe(0);
+    // A block applies to Pi itself too.
+    const session = await prepare("session", {}, brokered);
+    expect(run(session, read, blocked)).not.toBe(0);
 
     // The access prompt saves a narrower write grant; the next worker must honour it.
     const approved = await prepare("operation", {}, {}, [["allow-write", file]]);
@@ -249,22 +306,23 @@ describe("Axon Safehouse filesystem access", () => {
     expect(await Bun.file(file).text()).toBe("edited\n");
   });
 
-  test("a read-only / keeps the project, Axon state, temp and whitelisted paths writable", async () => {
+  test("a read-only / lets agent tools read anywhere and still write only where allowed", async () => {
+    const { shared } = await directories();
     const project = join(root, "project");
+    const file = join(shared, "fixture.txt");
+    await Bun.write(file, "fixture\n");
     const profile = await launch("operation", {}, {}, [["allow-read", "/"]]);
     expect(grant(profile, "file-read*", "/")).toBeDefined();
-    const writeRule = grant(profile, "file-write*", "/");
-    expect(writeRule).toContain('(require-not (require-all (subpath "/") (require-not (subpath ');
-    for (const exception of [
-      project,
-      resources.temporary,
-      await canonicalPath(join(homedir(), ".gitconfig")),
-    ])
-      expect(writeRule).toContain(`(require-not (subpath ${JSON.stringify(exception)}))`);
+    expect(grant(profile, "file-write*", "/")).toBeUndefined();
     expect(grant(profile, "file-write*", project)).toBeDefined();
+    const wrapped = await prepare("operation");
+    expect(run(wrapped, read, file)).toBe(0);
+    expect(run(wrapped, write, file)).not.toBe(0);
+    expect(run(wrapped, write, join(project, "notes.txt"))).toBe(0);
+    expect(run(wrapped, write, join(resources.temporary, "scratch"))).toBe(0);
   });
 
-  test("a read-only project still lets tools write outside it", async () => {
+  test("a read-only project still lets Pi write outside it; agent tools need a rule", async () => {
     const { shared } = await directories();
     const project = join(root, "project");
     const inside = join(project, "notes.txt");
@@ -274,19 +332,26 @@ describe("Axon Safehouse filesystem access", () => {
     const wrapped = await prepare("operation", {}, {}, [["mode", "read-only"]]);
     expect(run(wrapped, read, inside)).toBe(0);
     expect(run(wrapped, write, inside)).not.toBe(0);
-    expect(run(wrapped, write, outside)).toBe(0);
+    expect(run(wrapped, 'rm "$1"', inside)).not.toBe(0);
+    expect(run(wrapped, write, outside)).not.toBe(0);
     expect(run(wrapped, write, join(resources.temporary, "scratch"))).toBe(0);
+    const granted = await prepare("operation", {}, {}, [["allow-write", shared]]);
+    expect(run(granted, write, outside)).toBe(0);
+    const session = await prepare("session", {}, brokered);
+    expect(run(session, write, inside)).not.toBe(0);
+    expect(run(session, write, outside)).toBe(0);
   });
 
   test("the permission store stays out of reach even with full access", async () => {
     const paths = resolveAxonPaths({ HOME: join(root, "home") });
     const store = join(paths.home, "axon-safehouse", "filesystem");
     await mkdir(store, { recursive: true });
-    const wrapped = await prepare("operation");
-    expect(run(wrapped, write, join(store, "forged.json"))).not.toBe(0);
-    expect(run(wrapped, 'mv "$1" "$1.moved"', dirname(store))).not.toBe(0);
-    // The rest of Axon's home stays writable.
-    expect(run(wrapped, write, join(paths.home, "note.txt"))).toBe(0);
+    for (const wrapped of [await prepare("operation"), await prepare("session", {}, brokered)]) {
+      expect(run(wrapped, write, join(store, "forged.json"))).not.toBe(0);
+      expect(run(wrapped, 'mv "$1" "$1.moved"', dirname(store))).not.toBe(0);
+      // The rest of Axon's home stays writable.
+      expect(run(wrapped, write, join(paths.home, "note.txt"))).toBe(0);
+    }
   });
 
   test("sessions may write the workflow engine's store", async () => {
@@ -328,9 +393,17 @@ describe("Axon Safehouse filesystem access", () => {
     const { output } = await directories();
     const secret = join(output, "secret");
     await mkdir(secret);
-    const profile = await launch("operation", { protectedPaths: [secret] });
+    const profile = await launch("session", { protectedPaths: [secret] }, brokered);
     for (const operation of ["file-read*", "file-write*"])
       expect(grant(profile, operation, "/")).toContain(
+        `(require-not (subpath ${JSON.stringify(secret)}))`,
+      );
+    // Even a broad saved grant for agent tools excludes it.
+    const tools = await launch("operation", { protectedPaths: [secret] }, {}, [
+      ["allow-delete", output],
+    ]);
+    for (const operation of ["file-read*", "file-write*"])
+      expect(grant(tools, operation, output)).toContain(
         `(require-not (subpath ${JSON.stringify(secret)}))`,
       );
   });
@@ -339,9 +412,14 @@ describe("Axon Safehouse filesystem access", () => {
     const { output } = await directories();
     const manifest = join(output, "node_modules", "left-pad", "package.json");
     await Bun.write(manifest, "{}");
-    const profile = await launch("operation");
+    const profile = await launch("session", {}, brokered);
     expect(profile.join("\n")).not.toContain("node_modules");
-    expect(run(await prepare("operation"), write, manifest)).toBe(0);
+    expect(run(await prepare("session", {}, brokered), write, manifest)).toBe(0);
+    // Agent tools treat them as any other path outside the project.
+    expect(run(await prepare("operation"), write, manifest)).not.toBe(0);
+    expect(
+      run(await prepare("operation", {}, {}, [["allow-write", output]]), write, manifest),
+    ).toBe(0);
   });
 
   test("Git metadata follows the user's read-only rule", async () => {

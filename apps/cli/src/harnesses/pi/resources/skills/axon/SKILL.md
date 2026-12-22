@@ -107,23 +107,32 @@ through the gateway; do not suggest adding personal keys.
 ## Agent Safehouse
 
 Axon normally runs Pi and its tools inside **Safehouse**, a macOS Seatbelt sandbox
-(`PI_AXON_SAFEHOUSE=safehouse`). By default nothing in the user's filesystem is blocked: tools can
-read and write inside and outside the project, including home, installed packages, virtualenvs and
-Axon's runtimes. Only paths the administrator protects and Axon's own permission store are off limits.
-YOLO changes command approvals, **not** this sandbox boundary.
+(`PI_AXON_SAFEHOUSE=safehouse`). Pi itself (extensions, MCP servers) can read, write and delete
+everywhere. Agent tools (read, write, edit, grep, find, ls, bash) can read, write and delete freely
+**inside the project**; **outside it** each read, write or delete needs a saved rule or the user's
+approval in chat. Deleting outside the project asks even where read/write is allowed. Approvals are
+saved for the project. System and toolchain reads, Axon's storage, the private `TMPDIR`, Git/SSH config
+and devices never ask; shared `/tmp` and `/var` do. Paths the administrator protects and Axon's own
+permission store are always off limits, and macOS permissions (sealed system volume, root-owned paths)
+still apply. YOLO changes command approvals, **not** this sandbox boundary.
 
-Users narrow access per project with `/safehouse`:
+Users manage rules per project with `/safehouse` (`axon safehouse show` prints them):
 
-- Block a path (no access), or make a path or the whole project read-only.
-- Allow writes to a narrower path inside a read-only one. The most specific rule wins, but nothing
-  overrides a blocked path or a read-only project.
+- Read-only: no changes inside the project; outside, agent tools read without asking.
+- Read/write: read and change without asking; deleting outside the project still asks.
+- Read/write/delete: read, change and delete without asking.
+- Blocked: no access at all, for Pi too. The most specific rule wins, but nothing overrides a
+  blocked path or a read-only project.
 - Block network hosts (best effort). Networking is otherwise unrestricted.
 
-For `Operation not permitted` / `EACCES` / `EPERM`, check the `/safehouse` rules first. If no rule
-covers the path, the cause is probably outside Safehouse: ordinary file permissions or macOS privacy
-settings (for example Full Disk Access for the terminal). Don't jump to `chmod`, `sudo` or a reinstall.
+For `Operation not permitted` / `EACCES` / `EPERM`, check the `/safehouse` rules first. Outside the
+project, a denial without a matching rule is Safehouse waiting for approval (or approval was declined
+or unavailable). Inside the project, or where a rule already allows the access, the cause is probably
+outside Safehouse: ordinary file permissions or macOS privacy settings (for example Full Disk Access for
+the terminal). Don't jump to `chmod`, `sudo` or a reinstall.
 
-When a read-only rule blocks a write, Axon asks for approval in chat (TUI or a supported RPC client).
+When an agent tool is blocked outside the project (or a read-only rule blocks a write), Axon asks for
+approval in chat (TUI or a supported RPC client).
 An approval is saved for the project and applies without restarting. If every blocked path is approved,
 Axon's file and shell tools rerun the whole operation **once**, so earlier changes may be repeated.
 After a partial approval or a second denial nothing is rerun: check for partial effects before

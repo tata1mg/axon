@@ -5321,7 +5321,7 @@
         {
           "type": "bargauge",
           "title": "Safehouse access requests and decisions",
-          "description": "access_request: a tool hit a sandbox denial (pending = user can be asked; blocked = protected path, policy does not allow it, or path unresolved). access_decision: what the user chose (allow_read, allow_write, denied) or why the review failed.",
+          "description": "access_request: a tool hit a sandbox denial (pending = user can be asked; blocked = protected path, policy does not allow it, or path unresolved). access_decision: what the user chose (allow_read, allow_write, allow_delete, denied) or why the review failed.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"

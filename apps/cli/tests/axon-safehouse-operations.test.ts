@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -53,15 +53,18 @@ afterEach(async () => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
+  await chmod(join(root, "private", "tmp"), 0o700).catch(() => {});
   await rm(root, { recursive: true, force: true });
 });
 
 async function setup({
   protectedPath = false,
   readOnly = false,
+  osDenied = false,
 }: {
   protectedPath?: boolean;
   readOnly?: boolean;
+  osDenied?: boolean;
 } = {}) {
   const project = join(root, "project");
   const scratch = join(root, "private", "tmp");
@@ -69,6 +72,8 @@ async function setup({
   await mkdir(project);
   await mkdir(scratch, { recursive: true });
   await symlink(scratch, alias);
+  // macOS itself refuses writes here; approving in Safehouse could not help.
+  if (osDenied) await chmod(scratch, 0o555);
   const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
   const authorize = async () => ({ ...policy, protectedPaths: protectedPath ? [scratch] : [] });
   if (readOnly) {
@@ -192,7 +197,7 @@ test.each(["no", "allow-write"] as const)(
 
 test.each([
   ["a protected path", { protectedPath: true }],
-  ["an unrestricted path (an OS denial, not Safehouse)", {}],
+  ["a path macOS itself refuses (an OS denial, not Safehouse)", { osDenied: true }],
 ] as const)("%s reports the denial without offering a grant", async (_name, options) => {
   const { command, diagnostic, execute, paths, project } = await setup(options);
   const response = await execute(

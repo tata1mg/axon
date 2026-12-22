@@ -26,6 +26,7 @@ type MenuAction =
   | "mode"
   | "allow-read"
   | "allow-write"
+  | "allow-delete"
   | "deny"
   | "manage"
   | "blocked-hosts"
@@ -43,6 +44,8 @@ function formatFilesystemAccess(access: string | undefined): string {
     case "read-write":
     case "read/write":
       return colors.yellow("read/write");
+    case "read/write/delete":
+      return colors.magenta(access);
     case "blocked":
       return colors.red(access);
     default:
@@ -57,7 +60,9 @@ export function formatFilesystemPermissions(
 ): string {
   const lines = [
     `${colors.bold("Project")}      ${colors.cyan(formatHomePath(project))} (${formatFilesystemAccess(preferences.projectMode)})`,
-    colors.dim("Everything else, inside and outside the project, is readable and writable."),
+    colors.dim(
+      "Pi can read, write and delete everywhere. Agent tools ask before using paths outside the project.",
+    ),
     "",
   ];
   if (policy && (policy.readPaths.length > 0 || policy.writePaths.length > 0)) {
@@ -72,6 +77,7 @@ export function formatFilesystemPermissions(
   for (const [label, entries, color] of [
     ["Read-only directories/files", preferences.readPaths, colors.green],
     ["Read/write directories/files", preferences.writePaths, colors.yellow],
+    ["Read/write/delete directories/files", preferences.deletePaths, colors.magenta],
     ["Blocked directories/files", preferences.denyPaths, colors.red],
   ] as const) {
     lines.push(
@@ -98,14 +104,23 @@ export function formatFilesystemPermissions(
   }
   lines.push(
     colors.bold(colors.cyan("Rules and safeguards")),
-    colors.dim("Default: The agent can read and write everywhere; nothing is blocked."),
-    colors.dim("Read-only: The agent can read files, but cannot change them."),
-    colors.dim("Read/write: Allows changes inside a broader read-only directory."),
-    colors.dim("Blocked: The agent cannot read or change these files or folders."),
+    colors.dim("Default: Inside the project the agent can read, write and delete without asking."),
+    colors.dim(
+      "Outside the project, agent tools ask to read, write or delete; approvals are saved here.",
+    ),
+    colors.dim(
+      "Read-only: Inside the project, no changes. Outside, the agent reads without asking.",
+    ),
+    colors.dim("Read/write: Reads and changes without asking; deleting outside the project asks."),
+    colors.dim("Read/write/delete: Reads, changes and deletes without asking."),
+    colors.dim("Blocked: Nothing in Axon can read or change these files or folders."),
     colors.dim(
       "The most specific rule wins. Blocked paths and a read-only project cannot be overridden.",
     ),
     colors.dim("Axon's permission settings and administrator-protected paths stay protected."),
+    colors.dim(
+      "macOS still decides what your user may change: Safehouse cannot grant more than that.",
+    ),
     "",
     colors.bold(colors.cyan("Notes")),
     colors.dim(
@@ -129,6 +144,7 @@ function formatFilesystemChanges(
     new Map([
       ...preferences.readPaths.map((path): [string, string] => [path, "read-only"]),
       ...preferences.writePaths.map((path): [string, string] => [path, "read/write"]),
+      ...preferences.deletePaths.map((path): [string, string] => [path, "read/write/delete"]),
       ...preferences.denyPaths.map((path): [string, string] => [path, "blocked"]),
     ]);
   const originalRules = pathRules(original);
@@ -152,7 +168,7 @@ function formatFilesystemChanges(
   if (lines.length === 0) return "No access changes; only rule ordering changed.";
   lines.push(
     "",
-    "Removing an explicit rule leaves parent rules and default full access in effect.",
+    "Removing an explicit rule leaves parent rules and the defaults in effect: full access inside the project, approval in chat outside it.",
   );
   return lines.join("\n");
 }
@@ -225,12 +241,17 @@ export async function runAxonSafehouseMenu(
         {
           value: "allow-read",
           label: colors.green("Add read-only directories/files"),
-          hint: "the agent can inspect them, but not change them",
+          hint: "the agent can inspect them without asking, but not change them",
         },
         {
           value: "allow-write",
           label: colors.yellow("Add read/write directories/files"),
-          hint: "allow changes inside a read-only directory",
+          hint: "changes without asking; deleting outside the project still asks",
+        },
+        {
+          value: "allow-delete",
+          label: colors.magenta("Add read/write/delete directories/files"),
+          hint: "changes and deletes without asking",
         },
         {
           value: "deny",
@@ -266,7 +287,7 @@ export async function runAxonSafehouseMenu(
             {
               value: "read-write",
               label: colors.yellow("Read/write"),
-              hint: "edit, create and remove project files",
+              hint: "edit, create and delete project files without asking",
             },
             { value: "back", label: "← Back" },
           ],
@@ -274,7 +295,12 @@ export async function runAxonSafehouseMenu(
         if (cancelled(mode)) return false;
         if (mode === "back") continue;
         draft = await editFilesystemPreferences(paths, project, draft, "mode", mode);
-      } else if (action === "allow-read" || action === "allow-write" || action === "deny") {
+      } else if (
+        action === "allow-read" ||
+        action === "allow-write" ||
+        action === "allow-delete" ||
+        action === "deny"
+      ) {
         while (!signal?.aborted) {
           const entry = await ui.select<"enter" | "back">({
             ...cancellation,
@@ -283,7 +309,9 @@ export async function runAxonSafehouseMenu(
                 ? "Block directories/files"
                 : action === "allow-read"
                   ? "Add read-only directories/files"
-                  : "Add read/write directories/files",
+                  : action === "allow-write"
+                    ? "Add read/write directories/files"
+                    : "Add read/write/delete directories/files",
             options: [
               { value: "enter", label: "Enter a directory/file" },
               { value: "back", label: "← Back" },
@@ -302,7 +330,13 @@ export async function runAxonSafehouseMenu(
           draft = await editFilesystemPreferences(paths, project, draft, action, resolved);
           ui.note(
             `${formatHomePath(resolved)}: ${formatFilesystemAccess(
-              action === "deny" ? "blocked" : action === "allow-read" ? "read-only" : "read/write",
+              action === "deny"
+                ? "blocked"
+                : action === "allow-read"
+                  ? "read-only"
+                  : action === "allow-write"
+                    ? "read/write"
+                    : "read/write/delete",
             )}`,
             "Rule added (unsaved)",
           );
@@ -319,6 +353,11 @@ export async function runAxonSafehouseMenu(
             label: formatHomePath(path),
             hint: formatFilesystemAccess("read/write"),
           })),
+          ...draft.deletePaths.map((path) => ({
+            value: path,
+            label: formatHomePath(path),
+            hint: formatFilesystemAccess("read/write/delete"),
+          })),
           ...draft.denyPaths.map((path) => ({
             value: path,
             label: formatHomePath(path),
@@ -327,7 +366,7 @@ export async function runAxonSafehouseMenu(
         ];
         if (!entries.length) {
           ui.note(
-            "No directory/file rules configured. Add read-only, read/write or blocked directories/files first.",
+            "No directory/file rules configured. Add read-only, read/write, read/write/delete or blocked directories/files first.",
             "Directories/files",
           );
           continue;
@@ -348,11 +387,12 @@ export async function runAxonSafehouseMenu(
             options: [
               { value: "allow-read", label: colors.green("Read-only") },
               { value: "allow-write", label: colors.yellow("Read/write") },
+              { value: "allow-delete", label: colors.magenta("Read/write/delete") },
               { value: "deny", label: colors.red("Blocked") },
               {
                 value: "revoke",
                 label: "Remove explicit rule",
-                hint: "parent grants and baseline access still apply",
+                hint: "parent rules and defaults still apply; outside the project, agent tools ask again",
               },
               { value: "back", label: "← Back" },
             ],

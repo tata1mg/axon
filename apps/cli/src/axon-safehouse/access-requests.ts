@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { lstat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, lstat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import * as prompts from "@clack/prompts";
 
 import type { AxonSafehouseMenuUI } from "../cli/commands/axon-safehouse.ts";
@@ -31,13 +32,26 @@ const MAX_DENIED_PATHS = 32;
 const LISTED_PATHS = 8;
 const DENIED_ACCESS = /\b(?:EACCES|EPERM|permission denied|operation not permitted)\b/i;
 
-type AccessMode = "allow-read" | "allow-write";
+type AccessMode = "allow-read" | "allow-write" | "allow-delete";
+const ACCESS_MODES = ["allow-read", "allow-write", "allow-delete"] as const;
 
 /** One reviewable scope. Several come from a single failed operation. */
 interface AccessTarget {
   readonly requestedPath: string;
   readonly path: string;
   readonly projectModeChange: boolean;
+  /** The diagnostic shows a delete (rm, rmdir, unlink or the source of a rename). */
+  readonly deletion: boolean;
+}
+
+/** A denied path and whether the failed step was deleting it. */
+interface DeniedPath {
+  readonly path: string;
+  readonly deletion: boolean;
+  /** Reported by Git, so relative paths are relative to its `-C` directory. */
+  readonly git?: true;
+  /** The command could not use its working directory (for example after `cd` or `git -C`). */
+  readonly workingDirectory?: true;
 }
 
 interface AccessRequest {
@@ -72,9 +86,70 @@ function unquotePath(value: string): string {
 
 /** Only inspect error diagnostics, never successful file contents or command stdout. */
 export function deniedFilesystemPaths(diagnostic: string): string[] {
-  const paths = new Set<string>();
+  return [...new Set(deniedFilesystemTargets(diagnostic).map((denied) => denied.path))];
+}
+
+// rm, rmdir and unlink name the deleted path; GNU rm says "cannot remove".
+const DELETE_COMMAND = /^(?:\S*\/)?(?:rm|rmdir|unlink):\s/i;
+const DELETE_SYSCALL = /\b(?:EACCES|EPERM):\s*[^,\n]*,\s*(?:unlink|rmdir|rm|rename)\s/i;
+
+/** Denied paths, marking those the failed step tried to delete. */
+export function deniedFilesystemTargets(diagnostic: string): DeniedPath[] {
+  const paths = new Map<string, DeniedPath>();
+  let git = false;
+  const add = (path: string, deletion: boolean, workingDirectory = false) => {
+    const key = `${git ? "git" : ""}\0${workingDirectory ? "cwd" : ""}\0${path}`;
+    if (paths.size >= MAX_DENIED_PATHS && !paths.has(key)) return;
+    paths.set(key, {
+      path,
+      deletion: (paths.get(key)?.deletion ?? false) || deletion,
+      ...(git ? { git: true as const } : {}),
+      ...(workingDirectory ? { workingDirectory: true as const } : {}),
+    });
+  };
   for (const line of diagnostic.slice(0, 64 * 1024).split("\n")) {
     if (!isFilesystemAccessDenied(line)) continue;
+    const trimmed = line.trim();
+    // Git prefixes its messages and names paths relative to its `-C` directory.
+    const gitMessage = /^(?:fatal|error|warning):\s+(.*)$/i.exec(trimmed)?.[1];
+    git = gitMessage !== undefined;
+    // getcwd failures name no path: the blocked path is the directory the command ran in.
+    if (
+      /\b(?:unable to read current working directory|error retrieving current directory|getcwd)\b/i.test(
+        trimmed,
+      )
+    ) {
+      add(".", false, true);
+      if (paths.size >= MAX_DENIED_PATHS) break;
+      continue;
+    }
+    if (gitMessage !== undefined) {
+      // "git rm", checkout's "unable to unlink" and similar messages delete the path.
+      const deletion = /\b(?:git rm|unlink|remove|rmdir)\b/i.test(gitMessage);
+      const quoted = [...gitMessage.matchAll(/'([^'\n]+)'|"([^"\n]+)"/g)]
+        .map((match) => match[1] ?? match[2])
+        .filter((path): path is string => Boolean(path));
+      const unquoted =
+        /^(?:unable to (?:create|write|access)(?: file)?|could not (?:open|create|write)(?: file| directory)?|cannot (?:open|create|mkdir))\s+(.+?):\s*(?:permission denied|operation not permitted)$/i.exec(
+          gitMessage,
+        )?.[1];
+      if (quoted.length || unquoted) {
+        for (const path of quoted.length ? quoted : [unquoted as string]) add(path, deletion);
+        if (paths.size >= MAX_DENIED_PATHS) break;
+        continue;
+      }
+    }
+    // BSD mv reports both ends of a rename; the source is the one being removed.
+    const rename =
+      /^(?:\S*\/)?mv:\s+rename\s+(.+?)\s+to\s+(.+?):\s*(?:permission denied|operation not permitted)$/i.exec(
+        line.trim(),
+      );
+    if (rename?.[1] && rename[2]) {
+      add(unquotePath(rename[1]), true);
+      add(unquotePath(rename[2]), false);
+      if (paths.size >= MAX_DENIED_PATHS) break;
+      continue;
+    }
     // Bash redirections can prefix the target with a shell or a script and line number.
     // zsh may put the denial before the target. Neither necessarily quotes the path.
     const shellDiagnostic = line
@@ -103,7 +178,9 @@ export function deniedFilesystemPaths(diagnostic: string): string[] {
         tempDiagnostic,
       );
     const target = wrappedPath?.[1] ?? unix?.[1] ?? reversed?.[1];
-    if (target) paths.add(unquotePath(target));
+    const deletion =
+      DELETE_COMMAND.test(tempDiagnostic) || /\bcannot remove\b/i.test(tempDiagnostic);
+    if (target) add(unquotePath(target), deletion);
     else {
       // Node/Python diagnostics quote paths and can report both ends of a rename.
       // Match the error prefix, not arbitrary quotes on a line mentioning an errno.
@@ -112,16 +189,146 @@ export function deniedFilesystemPaths(diagnostic: string): string[] {
           shellDiagnostic,
         );
       if (!errorPrefix) continue;
+      // Node names the syscall: unlink/rmdir/rm delete the path, rename removes its source.
+      const syscallDeletion = DELETE_SYSCALL.test(shellDiagnostic);
+      let first = true;
       for (const match of shellDiagnostic
         .slice(errorPrefix[0].length)
         .matchAll(/'([^'\n]+)'|"([^"\n]+)"/g)) {
         const path = match[1] ?? match[2];
-        if (path) paths.add(path);
+        if (path) add(path, deletion || (syscallDeletion && first));
+        first = false;
       }
     }
     if (paths.size >= MAX_DENIED_PATHS) break;
   }
-  return [...paths].slice(0, MAX_DENIED_PATHS);
+  return [...paths.values()].slice(0, MAX_DENIED_PATHS);
+}
+
+const SHELL_WORD = String.raw`('[^'\n]*'|"(?:[^"\\\n]|\\.)*"|[^\s;&|()<>]+)`;
+
+function unquoteWord(word: string): string {
+  if (/^'.*'$/.test(word)) return word.slice(1, -1);
+  if (/^".*"$/.test(word)) return word.slice(1, -1).replace(/\\(.)/g, "$1");
+  return word.replace(/\\(.)/g, "$1");
+}
+
+/**
+ * Directories a shell command switches to with `cd` or `git -C`, in order and canonical.
+ * Their diagnostics name paths relative to them, not to the tool's working directory.
+ * Best effort: only literal arguments, never variables or command substitutions.
+ */
+export async function commandDirectories(
+  command: string,
+  cwd: string,
+): Promise<{ cd: string[]; git: string[] }> {
+  const directories = { cd: [] as string[], git: [] as string[] };
+  let base = cwd;
+  const pattern = new RegExp(
+    String.raw`(?:^|[;&|(\n]\s*)(?:cd|pushd)\s+${SHELL_WORD}|\bgit\b((?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?|-[a-zA-Z]))*?)\s+-C\s*${SHELL_WORD}`,
+    "g",
+  );
+  for (const match of command.slice(0, 64 * 1024).matchAll(pattern)) {
+    const word = match[1] ?? match[3];
+    if (!word || /[$`*?]/.test(word)) continue;
+    try {
+      const directory = await canonicalPath(unquoteWord(word), base);
+      if (match[1]) {
+        directories.cd.push(directory);
+        // Later relative `cd` and `git -C` arguments start from here.
+        base = directory;
+      } else directories.git.push(directory);
+    } catch {
+      // An unresolvable argument is simply not used as a base directory.
+    }
+    if (directories.cd.length + directories.git.length >= 16) break;
+  }
+  return directories;
+}
+
+async function exists(path: string): Promise<boolean> {
+  return lstat(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * Resolve a denied path from a diagnostic. Relative paths may be relative to a directory
+ * the command switched to. Prefer an existing path that Safehouse actually blocks (only
+ * there can it have caused the denial), then any existing path, then the most recent
+ * directory switch, then the tool's working directory.
+ */
+async function resolveDeniedPath(
+  denied: DeniedPath,
+  cwd: string,
+  directories: { cd: readonly string[]; git: readonly string[] },
+  blocked: (path: string, deletion: boolean) => boolean,
+): Promise<string | undefined> {
+  const latest = (list: readonly string[]) => list[list.length - 1];
+  if (denied.workingDirectory) {
+    const directory = denied.git
+      ? (latest(directories.git) ?? latest(directories.cd))
+      : (latest(directories.cd) ?? latest(directories.git));
+    return directory;
+  }
+  if (isAbsolute(denied.path) || denied.path === "~" || denied.path.startsWith("~/"))
+    return canonicalPath(denied.path, cwd);
+  const switched = denied.git
+    ? [...directories.git].reverse().concat([...directories.cd].reverse())
+    : [...directories.cd].reverse().concat([...directories.git].reverse());
+  const bases = denied.git ? [...switched, cwd] : [cwd, ...switched];
+  const existing: string[] = [];
+  for (const base of bases) {
+    const path = await canonicalPath(denied.path, base);
+    if (await exists(path)) existing.push(path);
+  }
+  return (
+    existing.find((path) => blocked(path, denied.deletion)) ??
+    existing[0] ??
+    canonicalPath(denied.path, switched[0] ?? cwd)
+  );
+}
+
+/**
+ * Whether macOS itself (file modes, a read-only or sealed volume) permits the access.
+ * The launcher runs outside the sandbox, so this is independent of Safehouse. A path the
+ * OS refuses would fail again after approval; never offer a grant that cannot help.
+ */
+async function osPermits(path: string, mode: AccessMode): Promise<boolean> {
+  let existing = path;
+  while (true) {
+    try {
+      await lstat(existing);
+      break;
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      // An untraversable parent refuses every kind of access.
+      if (code === "EACCES" || code === "EPERM") return false;
+      if (code !== "ENOENT") return true;
+      const parent = dirname(existing);
+      if (parent === existing) return true;
+      existing = parent;
+    }
+  }
+  // Deleting an existing entry needs write access to its directory, not to the entry.
+  const [target, check] =
+    mode === "allow-read"
+      ? [existing, constants.R_OK]
+      : mode === "allow-delete" && existing === path
+        ? [dirname(path), constants.W_OK]
+        : [existing, constants.W_OK];
+  try {
+    await access(target, check);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "EACCES" || error.code === "EPERM" || error.code === "EROFS")
+    )
+      return false;
+  }
+  return true;
 }
 
 async function draftForAccess(
@@ -135,6 +342,7 @@ async function draftForAccess(
   if ((await canonicalPath(target.path)) !== target.path)
     throw new Error("This filesystem path changed since review; retry the operation");
   if (target.projectModeChange) {
+    // A read/write project includes deleting; it is offered once, as read and write.
     if (mode !== "allow-write") throw new Error("This project already has read-only access");
     return editFilesystemPreferences(paths, project, base, "mode", "read-write", policy);
   }
@@ -153,7 +361,12 @@ export async function createFilesystemAccessRequest(options: {
 }): Promise<string | undefined> {
   if (!isFilesystemAccessDenied(options.diagnostic)) return undefined;
   const explicitPath = options.input["path"];
-  const candidates = deniedFilesystemPaths(options.diagnostic);
+  const candidates = deniedFilesystemTargets(options.diagnostic);
+  const command = typeof options.input["command"] === "string" ? options.input["command"] : "";
+  const directories = await commandDirectories(command, options.cwd).catch(() => ({
+    cd: [],
+    git: [],
+  }));
   if (
     candidates.length === 0 &&
     options.tool !== "shell" &&
@@ -161,7 +374,7 @@ export async function createFilesystemAccessRequest(options: {
     typeof explicitPath === "string" &&
     explicitPath
   )
-    candidates.push(explicitPath);
+    candidates.push({ path: explicitPath, deletion: false });
   if (candidates.length === 0) {
     recordSafehouseEvent("access_request", "blocked", { reason: "unresolved" });
     return undefined;
@@ -176,8 +389,12 @@ export async function createFilesystemAccessRequest(options: {
   const protectedPaths = await protectedFilesystemPaths(options.paths, policy);
   const home = await canonicalPath(homedir());
   // Why no reviewable request was created; reported as a fixed code, never the path.
-  let blockedReason: "protected" | "policy_disallows" | "already_allowed" | "unresolved" =
-    "unresolved";
+  let blockedReason:
+    | "protected"
+    | "policy_disallows"
+    | "already_allowed"
+    | "os_denied"
+    | "unresolved" = "unresolved";
   const targets: AccessTarget[] = [];
   // Truncated or unparseable denials cannot establish that the whole operation was approved.
   let allPathsReviewable =
@@ -188,7 +405,20 @@ export async function createFilesystemAccessRequest(options: {
       .every((line) => !isFilesystemAccessDenied(line) || deniedFilesystemPaths(line).length > 0);
   for (const candidate of candidates) {
     try {
-      const requestedPath = await canonicalPath(candidate, options.cwd);
+      const resolved = await resolveDeniedPath(
+        candidate,
+        options.cwd,
+        directories,
+        (path, deletion) => {
+          const access = projectPathAccess(project, original, path);
+          return deletion ? !access.delete : !(access.read && access.write);
+        },
+      );
+      if (!resolved) {
+        allPathsReviewable = false;
+        continue;
+      }
+      const requestedPath = resolved;
       // Explicit human denials must be changed deliberately in /safehouse, not by a tool retry.
       if (
         [...protectedPaths, ...original.denyPaths].some((denied) => isWithin(denied, requestedPath))
@@ -221,17 +451,40 @@ export async function createFilesystemAccessRequest(options: {
       // scope: a narrower write grant overrides its broader read-only ancestor.
       if (projectModeChange) path = project;
       // Several denied files often share one scope (or the whole read-only project).
-      if (targets.some((target) => target.path === path)) continue;
-      const target: AccessTarget = { requestedPath, path, projectModeChange };
-      const modes = await targetModes(options.paths, project, target, original, policy);
+      const shared = targets.findIndex((target) => target.path === path);
+      if (shared !== -1) {
+        const existing = targets[shared];
+        // A deletion anywhere in the shared scope needs delete access for all of it.
+        if (existing && candidate.deletion && !existing.deletion)
+          targets[shared] = { ...existing, deletion: true };
+        continue;
+      }
+      const target: AccessTarget = {
+        requestedPath,
+        path,
+        projectModeChange,
+        deletion: candidate.deletion,
+      };
+      const modes = await targetModes(
+        options.paths,
+        project,
+        target,
+        original,
+        policy,
+        options.tool,
+      );
       if (modes.length === 0) {
         allPathsReviewable = false;
-        // An already-writable scope means Safehouse is not what blocked this path (for example a
+        // An already-allowed scope means Safehouse is not what blocked this path (for example a
         // bare `ls ..` entry resolved against the cwd, or plain Unix permissions): never prompt.
-        if (blockedReason === "unresolved")
-          blockedReason = projectPathAccess(project, original, target.path).write
+        if (blockedReason === "unresolved") {
+          const access = projectPathAccess(project, original, target.path);
+          blockedReason = (target.deletion ? access.delete : access.write)
             ? "already_allowed"
-            : "policy_disallows";
+            : (await osPermits(target.requestedPath, "allow-read"))
+              ? "policy_disallows"
+              : "os_denied";
+        }
         continue;
       }
       targets.push(target);
@@ -279,7 +532,16 @@ export async function createFilesystemAccessRequest(options: {
 }
 
 function targetScopes(targets: readonly AccessTarget[]): string {
-  return JSON.stringify(targets.map((target) => target.path).sort());
+  return JSON.stringify(
+    targets.map((target) => `${target.deletion ? "-" : "+"}${target.path}`).sort(),
+  );
+}
+
+const READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const NON_DELETING_TOOLS = new Set([...READ_TOOLS, "write", "edit"]);
+
+function modeAccess(mode: AccessMode): "read" | "write" | "delete" {
+  return mode === "allow-read" ? "read" : mode === "allow-write" ? "write" : "delete";
 }
 
 async function targetModes(
@@ -288,21 +550,35 @@ async function targetModes(
   target: AccessTarget,
   original: FilesystemPreferences,
   policy: AxonSafehousePolicy,
+  tool: string,
 ): Promise<AccessMode[]> {
   const modes: AccessMode[] = [];
-  const access = projectPathAccess(project, original, target.path);
-  for (const mode of ["allow-read", "allow-write"] as const) {
+  // Axon's file tools never delete; only commands and other tools may need delete access.
+  const mayDelete = target.deletion || !NON_DELETING_TOOLS.has(tool);
+  // Read tools only need to read. A missing path cannot be read or deleted, only created.
+  const readOnlyTool = READ_TOOLS.has(tool);
+  const exists = await lstat(target.requestedPath).then(
+    () => true,
+    () => false,
+  );
+  const current = projectPathAccess(project, original, target.path);
+  // Inside the project, writable paths are always deletable: delete is never a separate choice.
+  const insideProject = isWithin(project, target.path) || target.projectModeChange;
+  for (const mode of ACCESS_MODES) {
     // A review may only add access. "Read-only" on a writable folder would be a downgrade.
-    if (mode === "allow-read" && access.read) continue;
-    if (mode === "allow-write" && access.write) continue;
+    if (current[modeAccess(mode)]) continue;
+    if (mode === "allow-delete" && (insideProject || !mayDelete || !exists)) continue;
+    if (mode !== "allow-read" && readOnlyTool) continue;
+    if (mode === "allow-read" && !exists && !readOnlyTool) continue;
+    // A deletion is only unblocked by delete access; never offer a choice that cannot help.
+    if (target.deletion && !insideProject && mode !== "allow-delete") continue;
+    // macOS itself would still refuse: approving would only repeat the failure.
+    if (!(await osPermits(target.requestedPath, mode))) continue;
     try {
       const draft = await draftForAccess(paths, project, target, original, mode, policy);
       // Offer only a choice that actually unblocks the denied path once saved.
       const granted = projectPathAccess(project, draft, target.requestedPath);
-      if (
-        (mode === "allow-write" ? granted.write : granted.read) &&
-        JSON.stringify(draft) !== JSON.stringify(original)
-      )
+      if (granted[modeAccess(mode)] && JSON.stringify(draft) !== JSON.stringify(original))
         modes.push(mode);
     } catch {
       // Backend restrictions decide which choices exist, not child-supplied UI data.
@@ -321,22 +597,33 @@ async function requestModes(
   const modes = new Map<AccessTarget, AccessMode[]>();
   for (const target of request.targets) {
     if (denied.some((path) => isWithin(path, target.requestedPath))) continue;
-    const available = await targetModes(paths, request.project, target, original, policy);
+    const available = await targetModes(
+      paths,
+      request.project,
+      target,
+      original,
+      policy,
+      request.tool,
+    );
     if (available.length) modes.set(target, available);
   }
   return modes;
 }
 
-/** "Read and write" falls back to read-only where writing cannot be granted. */
+/**
+ * Each target gets the chosen access, or the widest narrower access it can still use:
+ * "read, write and delete" falls back to read and write (always enough inside the
+ * project), and "read and write" to read-only. Nothing is granted beyond the choice.
+ */
 function grantPlan(
   choice: AccessMode,
   modes: ReadonlyMap<AccessTarget, readonly AccessMode[]>,
 ): [AccessTarget, AccessMode][] {
   const plan: [AccessTarget, AccessMode][] = [];
+  const allowed = ACCESS_MODES.slice(0, ACCESS_MODES.indexOf(choice) + 1).reverse();
   for (const [target, available] of modes) {
-    if (choice === "allow-write" && available.includes("allow-write"))
-      plan.push([target, "allow-write"]);
-    else if (available.includes("allow-read")) plan.push([target, "allow-read"]);
+    const mode = allowed.find((candidate) => available.includes(candidate));
+    if (mode) plan.push([target, mode]);
   }
   return plan;
 }
@@ -393,6 +680,21 @@ async function describeAccessRequest(
         ]
       : ["Pi restarts and resumes this chat to apply it."]),
   ];
+  const outside = targets.filter(
+    (target) => !target.projectModeChange && !isWithin(request.project, target.path),
+  );
+  const notes = [
+    ...(outside.length
+      ? [
+          targets.length === 1
+            ? "This is outside the project. Agent tools ask before using paths outside it."
+            : `${outside.length === targets.length ? "All are" : `${outside.length} are`} outside the project. Agent tools ask before using paths outside it.`,
+        ]
+      : []),
+    ...(targets.some((target) => target.deletion && outside.includes(target))
+      ? ["Deleting outside the project always needs approval, even where writing is allowed."]
+      : []),
+  ];
   const [only] = targets;
   if (targets.length === 1 && only) {
     let grant: string | undefined;
@@ -406,9 +708,10 @@ async function describeAccessRequest(
       else if (only.path !== only.requestedPath) grant = displayPath(only.path);
     }
     return [
-      `The agent tried to ${action}:`,
+      `The agent tried to ${only.deletion ? `${action} that deletes` : action}:`,
       `  ${displayPath(only.requestedPath)}`,
       ...(grant ? [`Allowing grants: ${grant}`] : []),
+      ...notes,
       ...footer,
     ].join("\n");
   }
@@ -419,12 +722,23 @@ async function describeAccessRequest(
     `The agent tried to ${action} and was blocked from ${targets.length} paths:`,
     `  ${listPaths(scopes, "\n  ")}`,
     "Folders include everything inside.",
+    ...notes,
     ...footer,
   ].join("\n");
 }
 
+const MODE_LABELS: Readonly<Record<AccessMode, string>> = {
+  "allow-read": "read-only",
+  "allow-write": "read and write",
+  "allow-delete": "read, write and delete",
+};
+
+function modeRank(mode: AccessMode): number {
+  return ACCESS_MODES.indexOf(mode);
+}
+
 function choiceLabel(mode: AccessMode, count: number, total: number): string {
-  const access = mode === "allow-read" ? "read-only" : "read and write";
+  const access = MODE_LABELS[mode];
   if (total === 1) return `Allow ${access}`;
   return count === total
     ? `Allow ${access} for all ${total}`
@@ -438,14 +752,10 @@ function summarizeGrant(
 ): string {
   const scopes = (mode: AccessMode) =>
     granted.filter(([, grantedMode]) => grantedMode === mode).map(([target]) => target.path);
-  const parts = [
-    ...(scopes("allow-write").length
-      ? [`read and write for ${listPaths(scopes("allow-write"), ", ")}`]
-      : []),
-    ...(scopes("allow-read").length
-      ? [`read-only for ${listPaths(scopes("allow-read"), ", ")}`]
-      : []),
-  ];
+  const parts = [...ACCESS_MODES]
+    .reverse()
+    .filter((mode) => scopes(mode).length)
+    .map((mode) => `${MODE_LABELS[mode]} for ${listPaths(scopes(mode), ", ")}`);
   const grantedTargets = new Set(granted.map(([target]) => target));
   const blocked = targets.filter((target) => !grantedTargets.has(target)).map((t) => t.path);
   return [
@@ -510,8 +820,12 @@ export async function runFilesystemAccessPrompt(
     recordDecision("failed", "policy_disallows");
     throw new Error("This path cannot be granted under the current Safehouse policy");
   }
-  const offered = (["allow-read", "allow-write"] as const).filter((mode) =>
+  const offered = ACCESS_MODES.filter((mode) =>
     targets.some((target) => modes.get(target)?.includes(mode)),
+  );
+  // Inside the project, read and write already includes deleting.
+  const deletesWithWrite = targets.every(
+    (target) => target.projectModeChange || isWithin(request.project, target.path),
   );
   ui.intro("Axon Safehouse");
   ui.note(
@@ -530,7 +844,12 @@ export async function runFilesystemAccessPrompt(
       ...offered.map((mode) => ({
         value: mode,
         label: choiceLabel(mode, grantPlan(mode, modes).length, targets.length),
-        hint: mode === "allow-read" ? "view, no changes" : "edit, create and delete",
+        hint:
+          mode === "allow-read"
+            ? "view, no changes"
+            : mode === "allow-delete" || deletesWithWrite
+              ? "edit, create and delete"
+              : "edit and create; deleting still asks",
       })),
     ],
   });
@@ -564,8 +883,7 @@ export async function runFilesystemAccessPrompt(
       if (
         granted.some(
           ([outer, outerMode]) =>
-            isWithin(outer.path, target.path) &&
-            (outerMode === "allow-write" || mode === "allow-read"),
+            isWithin(outer.path, target.path) && modeRank(outerMode) >= modeRank(mode),
         )
       ) {
         granted.push([target, mode]);
@@ -602,15 +920,32 @@ export async function runFilesystemAccessPrompt(
       recordSafehouseSettingsChanges(original, draft, "access_grant", "failed", "unavailable");
     throw error;
   }
-  recordDecision("selected", choice === "allow-read" ? "allow_read" : "allow_write");
+  recordDecision(
+    "selected",
+    choice === "allow-read"
+      ? "allow_read"
+      : choice === "allow-write"
+        ? "allow_write"
+        : "allow_delete",
+  );
   recordSafehouseSettingsChanges(original, draft, "access_grant", "success");
+  // Retry only when the saved access covers what every blocked step needed: deleting for a
+  // deletion, writing for write/edit, reading for the read tools, else the chosen access.
+  const saved = draft;
   const retry =
     options.liveGrant === true &&
     request.allPathsReviewable &&
-    (!["write", "edit"].includes(request.tool) || choice === "allow-write") &&
-    request.targets.every((target) =>
-      granted.some(([approved, mode]) => approved === target && mode === choice),
-    );
+    request.targets.every((target) => {
+      if (!granted.some(([approved]) => approved === target)) return false;
+      const needed = target.deletion
+        ? "delete"
+        : ["write", "edit"].includes(request.tool)
+          ? "write"
+          : ["read", "grep", "find", "ls"].includes(request.tool)
+            ? "read"
+            : modeAccess(choice);
+      return projectPathAccess(request.project, saved, target.requestedPath)[needed];
+    });
   const count = granted.length === 1 ? "" : ` ${granted.length} paths`;
   ui.outro(
     options.liveGrant

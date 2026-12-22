@@ -593,18 +593,27 @@ interface AxonSafehouseScope {
   readonly projectMode: "read-only" | "read-write";
   readonly readPaths: string[];
   readonly writePaths: string[];
+  readonly deletePaths: string[];
   readonly denyPaths: string[];
   readonly blockedHosts: string[];
 }
 
 function parseAxonSafehouseScope(value: unknown): AxonSafehouseScope {
-  const scope = value as Partial<AxonSafehouseScope> | null;
+  const raw = value as Partial<AxonSafehouseScope> | null;
+  // Read/write/delete rules are newer than the other lists; an older parent omits them.
+  const scope = raw && { ...raw, deletePaths: raw.deletePaths ?? [] };
   if (
     !scope ||
     typeof scope.project !== "string" ||
     scope.project.length > 4096 ||
     (scope.projectMode !== "read-only" && scope.projectMode !== "read-write") ||
-    ![scope.readPaths, scope.writePaths, scope.denyPaths, scope.blockedHosts].every(
+    ![
+      scope.readPaths,
+      scope.writePaths,
+      scope.deletePaths,
+      scope.denyPaths,
+      scope.blockedHosts,
+    ].every(
       (paths) =>
         Array.isArray(paths) &&
         paths.length <= 64 &&
@@ -676,6 +685,16 @@ function createAxonSafehouseScopeDisplay(ctx: ExtensionContext) {
               "Extra read/write",
               pathsSummary(scope.writePaths),
               scope.writePaths.length ? "warning" : "dim",
+            ),
+            settingLine(
+              "Extra read/write/delete",
+              pathsSummary(scope.deletePaths),
+              scope.deletePaths.length ? "warning" : "dim",
+            ),
+            settingLine(
+              "Outside the project",
+              "agent tools ask to read, write or delete",
+              "accent",
             ),
             settingLine(
               "Blocked",
@@ -1075,7 +1094,10 @@ export default function axonExtension(pi: ExtensionAPI): void {
       "mcp.json yourself, then /reload and retry." +
       // Only brokered (Safehouse-enforced) sessions can block access or show a review.
       (process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] === "1"
-        ? " When Safehouse blocks filesystem access, reviewable paths prompt the user in chat when an interactive UI is available. " +
+        ? " Inside the project (working directory) your file and shell tools can read, write and delete freely. " +
+          "Outside it, every read, write or delete needs a saved Safehouse rule or the user's approval; deleting outside " +
+          "the project needs approval even where reading and writing are allowed. Approvals are saved for the project. " +
+          "When Safehouse blocks filesystem access, reviewable paths prompt the user in chat when an interactive UI is available. " +
           "After approval, continue the same task using the granted access. If approval is denied or unavailable, continue only with permitted work. " +
           "Do not retry the same path through another tool or command to bypass the restriction."
         : "");

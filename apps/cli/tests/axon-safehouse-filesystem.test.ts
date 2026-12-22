@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   editFilesystemPreferences,
   type FilesystemPreferences,
+  isFilesystemAccessExpansion,
   projectPathAccess,
   protectedFilesystemPaths,
   validateFilesystemPreferences,
@@ -27,6 +28,7 @@ function preferences(overrides: Partial<FilesystemPreferences> = {}): Filesystem
     projectMode: "read-write",
     readPaths: [],
     writePaths: [],
+    deletePaths: [],
     denyPaths: [],
     blockedHosts: [],
     ...overrides,
@@ -34,10 +36,92 @@ function preferences(overrides: Partial<FilesystemPreferences> = {}): Filesystem
 }
 
 describe("Axon Safehouse default access", () => {
-  test("nothing is blocked by default, inside or outside the project", () => {
+  test("Pi has full access everywhere; agent tools have it only inside the project", () => {
     const project = join(root, "project");
-    for (const path of [project, join(root, "other"), "/", homedir(), join(homedir(), ".aws")])
-      expect(projectPathAccess(project, preferences(), path)).toEqual({ read: true, write: true });
+    const full = { read: true, write: true, delete: true };
+    const none = { read: false, write: false, delete: false };
+    for (const path of [project, join(project, "src", "a.ts")]) {
+      expect(projectPathAccess(project, preferences(), path)).toEqual(full);
+      expect(projectPathAccess(project, preferences(), path, "session")).toEqual(full);
+    }
+    for (const path of [join(root, "other"), "/", homedir(), join(homedir(), ".aws")]) {
+      // Outside the project, agent tools ask first; Pi itself is not narrowed.
+      expect(projectPathAccess(project, preferences(), path)).toEqual(none);
+      expect(projectPathAccess(project, preferences(), path, "session")).toEqual(full);
+    }
+  });
+
+  test("outside the project, saved rules decide what agent tools may do without asking", () => {
+    const project = join(root, "project");
+    const shared = join(root, "shared");
+    const rules = preferences({
+      readPaths: [join(shared, "docs")],
+      writePaths: [join(shared, "out"), join(shared, "scratch", "keep")],
+      deletePaths: [join(shared, "scratch")],
+    });
+    expect(projectPathAccess(project, rules, join(shared, "docs", "a"))).toEqual({
+      read: true,
+      write: false,
+      delete: false,
+    });
+    // Read/write still asks before deleting.
+    expect(projectPathAccess(project, rules, join(shared, "out", "a"))).toEqual({
+      read: true,
+      write: true,
+      delete: false,
+    });
+    expect(projectPathAccess(project, rules, join(shared, "scratch", "a"))).toEqual({
+      read: true,
+      write: true,
+      delete: true,
+    });
+    // The most specific rule wins: a read/write path inside a deletable one is not deletable.
+    expect(projectPathAccess(project, rules, join(shared, "scratch", "keep", "a")).delete).toBe(
+      false,
+    );
+    expect(projectPathAccess(project, rules, join(shared, "other")).read).toBe(false);
+  });
+
+  test("live approvals may only expand access", () => {
+    const project = join(root, "project");
+    const shared = join(root, "shared");
+    const base = preferences({ readPaths: [shared] });
+    expect(isFilesystemAccessExpansion(project, base, preferences({ writePaths: [shared] }))).toBe(
+      true,
+    );
+    expect(isFilesystemAccessExpansion(project, base, preferences({ deletePaths: [shared] }))).toBe(
+      true,
+    );
+    expect(
+      isFilesystemAccessExpansion(
+        project,
+        base,
+        preferences({ readPaths: [shared, join(root, "more")] }),
+      ),
+    ).toBe(true);
+    // Downgrades and removals are revocations.
+    expect(
+      isFilesystemAccessExpansion(
+        project,
+        preferences({ deletePaths: [shared] }),
+        preferences({ writePaths: [shared] }),
+      ),
+    ).toBe(false);
+    expect(isFilesystemAccessExpansion(project, base, preferences())).toBe(false);
+    expect(
+      isFilesystemAccessExpansion(
+        project,
+        preferences(),
+        preferences({ readPaths: [join(project, "src")] }),
+      ),
+    ).toBe(false);
+    expect(
+      isFilesystemAccessExpansion(
+        project,
+        preferences({ deletePaths: [shared] }),
+        preferences({ deletePaths: [shared], writePaths: [join(shared, "keep")] }),
+      ),
+    ).toBe(false);
   });
 
   test("only the permission store and backend-protected paths are protected", async () => {
@@ -61,18 +145,29 @@ describe("Axon Safehouse default access", () => {
     expect(projectPathAccess(project, rules, join(shared, "a"))).toEqual({
       read: true,
       write: false,
+      delete: false,
     });
     expect(projectPathAccess(project, rules, join(output, "a"))).toEqual({
       read: true,
       write: true,
+      delete: false,
     });
     expect(projectPathAccess(project, rules, join(secret, "a"))).toEqual({
       read: false,
       write: false,
+      delete: false,
     });
+    // Blocks apply to Pi itself too.
+    expect(projectPathAccess(project, rules, join(secret, "a"), "session").read).toBe(false);
+    // Inside the project, a read-only path narrows Pi as well; outside, it does not.
+    const inside = preferences({ readPaths: [join(project, "vendor"), shared] });
+    expect(projectPathAccess(project, inside, join(project, "vendor", "a"), "session").write).toBe(
+      false,
+    );
+    expect(projectPathAccess(project, inside, join(shared, "a"), "session").write).toBe(true);
     const readOnly = preferences({ projectMode: "read-only", writePaths: [join(project, "out")] });
     expect(projectPathAccess(project, readOnly, join(project, "out", "a")).write).toBe(false);
-    expect(projectPathAccess(project, readOnly, join(root, "other")).write).toBe(true);
+    expect(projectPathAccess(project, readOnly, join(root, "other"), "session").write).toBe(true);
   });
 });
 

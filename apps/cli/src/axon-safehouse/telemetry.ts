@@ -103,10 +103,12 @@ export function safehouseSettingsChanges(
   if (original.projectMode !== updated.projectMode) changes.push("mode");
   if (added(original.readPaths, updated.readPaths)) changes.push("rule_read");
   if (added(original.writePaths, updated.writePaths)) changes.push("rule_write");
+  if (added(original.deletePaths, updated.deletePaths)) changes.push("rule_delete");
   if (added(original.denyPaths, updated.denyPaths)) changes.push("rule_deny");
   const rules = (preferences: FilesystemPreferences) => [
     ...preferences.readPaths,
     ...preferences.writePaths,
+    ...preferences.deletePaths,
     ...preferences.denyPaths,
   ];
   // A path moved between lists is a change of kind, not a revocation.

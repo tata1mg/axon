@@ -42,14 +42,24 @@ export const PI_STATE_FILES = [
 ] as const;
 // Agent definitions are user-owned persistent data, not executable extension packages.
 export const PI_STATE_DIRECTORIES = ["sessions", "pi-org-telemetry", "agents"] as const;
-export type FilesystemOperation = "allow-read" | "allow-write" | "deny" | "revoke" | "mode";
+export type FilesystemOperation =
+  | "allow-read"
+  | "allow-write"
+  | "allow-delete"
+  | "deny"
+  | "revoke"
+  | "mode";
 
 const pathList = z.array(z.string().min(1).max(4096)).max(64);
 export const filesystemPreferencesSchema = z.strictObject({
   schemaVersion: z.literal(1),
   projectMode: z.enum(["read-only", "read-write"]),
+  /** Inside the project: read-only. Outside: agent tools may read without asking. */
   readPaths: pathList,
+  /** Outside the project: agent tools may read and write without asking; deleting still asks. */
   writePaths: pathList,
+  /** Outside the project: agent tools may read, write and delete without asking. */
+  deletePaths: pathList.default([]),
   denyPaths: pathList,
   // The only user networking setting; no hosts are blocked by default.
   blockedHosts: blockedHostsSchema.default([]),
@@ -118,31 +128,116 @@ export function isBroadFilesystemScope(path: string, home: string): boolean {
   );
 }
 
+export interface PathAccess {
+  readonly read: boolean;
+  readonly write: boolean;
+  readonly delete: boolean;
+}
+
+const NO_ACCESS: PathAccess = Object.freeze({ read: false, write: false, delete: false });
+const READ_ONLY: PathAccess = Object.freeze({ read: true, write: false, delete: false });
+const READ_WRITE: PathAccess = Object.freeze({ read: true, write: true, delete: false });
+const FULL_ACCESS: PathAccess = Object.freeze({ read: true, write: true, delete: true });
+
 /**
- * Every path is readable and writable by default. The user narrows that with blocked paths
- * (no access), read-only paths and a read-only project. A more specific write grant wins
- * over a broader read-only path; a block or a read-only project cannot be overridden.
+ * What one access mode allows. "session" is Pi itself (its UI, extensions and MCP servers);
+ * "agent" is the brokered agent tools (read, write, edit, grep, find, ls and shell commands).
+ *
+ * Inside the project both have full access, narrowed only by blocked paths, read-only
+ * paths and a read-only project. A more specific write grant wins over a broader read-only
+ * path; a block or a read-only project cannot be overridden.
+ *
+ * Outside the project Pi keeps full access (blocked paths still apply), while agent tools
+ * get only what the user approved or configured: read-only paths can be read, read/write
+ * paths read and written, and read/write/delete paths also deleted. The most specific
+ * rule wins. Anything else is reviewed in chat before the agent tool can use it.
  */
 export function projectPathAccess(
   project: string,
   preferences: FilesystemPreferences,
   path: string,
-): { read: boolean; write: boolean } {
-  const longest = (roots: readonly string[]) =>
-    roots.reduce(
-      (length, root) => (isWithin(root, path) ? Math.max(length, root.length) : length),
-      0,
-    );
-  if (preferences.denyPaths.some((denied) => isWithin(denied, path)))
-    return { read: false, write: false };
-  if (preferences.projectMode === "read-only" && isWithin(project, path))
-    return { read: true, write: false };
-  const readOnly = longest(preferences.readPaths);
-  const writable = longest([
-    ...preferences.writePaths,
-    ...(preferences.projectMode === "read-write" ? [project] : []),
+  scope: "agent" | "session" = "agent",
+): PathAccess {
+  if (preferences.denyPaths.some((denied) => isWithin(denied, path))) return NO_ACCESS;
+  const insideProject = isWithin(project, path);
+  if (insideProject && preferences.projectMode === "read-only") return READ_ONLY;
+  // The most specific rule that contains the path decides its access.
+  let match: { length: number; access: PathAccess } = { length: -1, access: NO_ACCESS };
+  const consider = (roots: readonly string[], access: PathAccess, offset = 0) => {
+    for (const root of roots) {
+      const length = root.length + offset;
+      if (!isWithin(root, path) || length < match.length) continue;
+      // Saved lists are exclusive, so equal lengths only occur for the same path.
+      if (length === match.length && !widerAccess(access, match.access)) continue;
+      match = { length, access };
+    }
+  };
+  if (insideProject) {
+    // The project is only the default: an explicit rule on the project path itself wins.
+    consider([project], FULL_ACCESS, -0.5);
+    // Inside a read/write project every writable path is also deletable without asking.
+    consider([...preferences.writePaths, ...preferences.deletePaths], FULL_ACCESS);
+    consider(preferences.readPaths, READ_ONLY);
+    return match.access;
+  }
+  // Outside the project, rules only narrow Pi through explicit blocks (checked above).
+  if (scope === "session") return FULL_ACCESS;
+  consider(preferences.readPaths, READ_ONLY);
+  consider(preferences.writePaths, READ_WRITE);
+  consider(preferences.deletePaths, FULL_ACCESS);
+  return match.access;
+}
+
+function widerAccess(left: PathAccess, right: PathAccess): boolean {
+  return (
+    Number(left.read) + Number(left.write) + Number(left.delete) >
+    Number(right.read) + Number(right.write) + Number(right.delete)
+  );
+}
+
+function includesAccess(granted: PathAccess, required: PathAccess): boolean {
+  return (
+    (granted.read || !required.read) &&
+    (granted.write || !required.write) &&
+    (granted.delete || !required.delete)
+  );
+}
+
+/**
+ * True when `next` takes no access away from either Pi or its agent tools anywhere.
+ * Access is constant between rule roots, so comparing every root (and the project) suffices.
+ */
+export function isFilesystemAccessExpansion(
+  project: string,
+  current: FilesystemPreferences,
+  next: FilesystemPreferences,
+): boolean {
+  if (
+    JSON.stringify(current.blockedHosts) !== JSON.stringify(next.blockedHosts) ||
+    JSON.stringify([...current.denyPaths].sort()) !== JSON.stringify([...next.denyPaths].sort())
+  )
+    return false;
+  if (current.projectMode === "read-write" && next.projectMode !== "read-write") return false;
+  const roots = new Set([
+    project,
+    ...[current, next].flatMap((preferences) => [
+      ...preferences.readPaths,
+      ...preferences.writePaths,
+      ...preferences.deletePaths,
+    ]),
   ]);
-  return { read: true, write: readOnly === 0 || writable > readOnly };
+  for (const root of roots) {
+    for (const scope of ["agent", "session"] as const) {
+      if (
+        !includesAccess(
+          projectPathAccess(project, next, root, scope),
+          projectPathAccess(project, current, root, scope),
+        )
+      )
+        return false;
+    }
+  }
+  return true;
 }
 
 /** Launcher-owned permission decisions and compiled profiles; never agent-writable. */
@@ -199,6 +294,7 @@ async function readSavedFilesystemPreferences(destination: string): Promise<File
             projectMode: "read-write",
             readPaths: [],
             writePaths: [],
+            deletePaths: [],
             denyPaths: [],
             blockedHosts: [],
           }
@@ -390,7 +486,8 @@ async function validatePreferencesForProject(
   const preferences = filesystemPreferencesSchema.parse(value);
   if (
     (policy?.allowAdditionalReadPaths === false && preferences.readPaths.length > 0) ||
-    (policy?.allowAdditionalWritePaths === false && preferences.writePaths.length > 0)
+    (policy?.allowAdditionalWritePaths === false &&
+      (preferences.writePaths.length > 0 || preferences.deletePaths.length > 0))
   )
     throw axonSafehouseFailure("Backend policy does not permit these additional filesystem grants");
   const protectedPaths = await protectedFilesystemPaths(paths, policy);
@@ -411,7 +508,7 @@ async function validatePreferencesForProject(
     ].map((path) => canonicalPath(path)),
   );
   const assigned = new Set<string>();
-  for (const key of ["readPaths", "writePaths", "denyPaths"] as const) {
+  for (const key of ["readPaths", "writePaths", "deletePaths", "denyPaths"] as const) {
     preferences[key] = [
       ...new Set(await Promise.all(preferences[key].map((path) => canonicalPath(path, project)))),
     ];
@@ -471,7 +568,11 @@ export async function editFilesystemPreferences(
       throw axonSafehouseFailure("A path is required");
     for (const entry of values) {
       const path = await canonicalPath(entry, cwd);
-      if (operation === "allow-read" || operation === "allow-write") {
+      if (
+        operation === "allow-read" ||
+        operation === "allow-write" ||
+        operation === "allow-delete"
+      ) {
         try {
           await lstat(path);
         } catch (error) {
@@ -480,10 +581,11 @@ export async function editFilesystemPreferences(
           throw error;
         }
       }
-      for (const key of ["readPaths", "writePaths", "denyPaths"] as const)
+      for (const key of ["readPaths", "writePaths", "deletePaths", "denyPaths"] as const)
         next[key] = next[key].filter((existing) => existing !== path);
       if (operation === "allow-read") next.readPaths.push(path);
       else if (operation === "allow-write") next.writePaths.push(path);
+      else if (operation === "allow-delete") next.deletePaths.push(path);
       else if (operation === "deny") next.denyPaths.push(path);
     }
   }
@@ -533,21 +635,9 @@ export async function saveFilesystemPreferences(
         );
       if (options?.liveGrant) {
         const project = await resolveFilesystemProject(paths, cwd);
-        // Live approvals may only expand access. Revocations require replacing Pi,
-        // whose compiled profile could otherwise retain the removed permissions.
-        if (
-          JSON.stringify(current.blockedHosts) !== JSON.stringify(validated.blockedHosts) ||
-          JSON.stringify(current.denyPaths) !== JSON.stringify(validated.denyPaths) ||
-          (current.projectMode === "read-write" && validated.projectMode !== "read-write") ||
-          current.writePaths.some((path) => !validated.writePaths.includes(path)) ||
-          current.readPaths.some(
-            (path) => !validated.readPaths.includes(path) && !validated.writePaths.includes(path),
-          ) ||
-          validated.readPaths.some(
-            (path) =>
-              !current.readPaths.includes(path) && projectPathAccess(project, current, path).write,
-          )
-        )
+        // Live approvals may only expand access, for Pi and for its agent tools. Revocations
+        // require replacing Pi, whose compiled profile could otherwise retain removed access.
+        if (!isFilesystemAccessExpansion(project, current, validated))
           throw axonSafehouseFailure("Revoking filesystem access requires the /safehouse editor");
         if (filesystemPreferencesRevision(paths) !== revision)
           throw axonSafehouseFailure("Filesystem permissions changed; retry the access request");

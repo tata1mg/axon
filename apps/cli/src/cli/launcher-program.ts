@@ -108,7 +108,14 @@ function createLauncherProgram(): Command {
       );
       console.log(formatFilesystemPermissions(project, preferences));
     });
-  for (const operation of ["allow-read", "allow-write", "deny", "revoke", "mode"] as const) {
+  for (const operation of [
+    "allow-read",
+    "allow-write",
+    "allow-delete",
+    "deny",
+    "revoke",
+    "mode",
+  ] as const) {
     safehouse
       .command(operation)
       .description(

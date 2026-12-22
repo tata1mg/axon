@@ -40,6 +40,7 @@ export type SafehouseChange =
   | "mode"
   | "rule_read"
   | "rule_write"
+  | "rule_delete"
   | "rule_deny"
   | "rule_revoke"
   | "blocked_hosts";
@@ -155,9 +156,11 @@ const reasons = new Set([
   "protected",
   "policy_disallows",
   "already_allowed",
+  "os_denied",
   "unresolved",
   "allow_read",
   "allow_write",
+  "allow_delete",
   "denied",
   "not_permitted",
   "discarded",
@@ -167,6 +170,7 @@ const safehouseChanges = new Set<SafehouseChange>([
   "mode",
   "rule_read",
   "rule_write",
+  "rule_delete",
   "rule_deny",
   "rule_revoke",
   "blocked_hosts",
