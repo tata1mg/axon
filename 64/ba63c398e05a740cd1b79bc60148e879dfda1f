@@ -1,0 +1,14 @@
+apps/cli/tests/hub-mcp-store.test.ts
+  h_dc688f708c4675 101-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "64ba63c398e05a740cd1b79bc60148e879dfda1f",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
