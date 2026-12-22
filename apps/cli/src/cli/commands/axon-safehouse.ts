@@ -57,7 +57,7 @@ export function formatFilesystemPermissions(
 ): string {
   const lines = [
     `${colors.bold("Project")}      ${colors.cyan(formatHomePath(project))} (${formatFilesystemAccess(preferences.projectMode)})`,
-    colors.dim("External paths require project approval; required runtime access is not listed."),
+    colors.dim("Required runtime access is not listed."),
     "",
   ];
   if (policy && (policy.readPaths.length > 0 || policy.writePaths.length > 0)) {
@@ -65,7 +65,7 @@ export function formatFilesystemPermissions(
       colors.bold(colors.cyan("Managed by your administrator")),
       ...policy.readPaths.map((path) => `  ${colors.green(path)} ${colors.dim("(read-only)")}`),
       ...policy.writePaths.map((path) => `  ${colors.yellow(path)} ${colors.dim("(read/write)")}`),
-      colors.dim("  Used by CLI administration. Agent tools still require project approval."),
+      colors.dim("  Your blocked directories/files still apply to these grants."),
       "",
     );
   }
@@ -102,14 +102,9 @@ export function formatFilesystemPermissions(
     colors.dim("Read/write: The agent can read, edit, create and delete files."),
     colors.dim("Blocked: The agent cannot read or change these files or folders."),
     colors.dim(
-      "More specific grants take precedence. Protected paths and explicit blocks always win.",
+      "Read-only rules override write grants; blocked/protected directories/files are excluded.",
     ),
-    colors.dim(
-      "Directory grants include all unblocked descendants, including grants for / or home.",
-    ),
-    colors.dim(
-      "Axon permission state, DeputyDev data, cloud credentials and Keychain are protected.",
-    ),
+    colors.dim("DeputyDev data, cloud credentials and Keychain are protected."),
     "",
     colors.bold(colors.cyan("Notes")),
     colors.dim(

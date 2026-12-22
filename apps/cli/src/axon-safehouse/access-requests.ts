@@ -12,9 +12,7 @@ import {
   editFilesystemPreferences,
   type FilesystemPreferences,
   filesystemBoundaryRevision,
-  isBroadFilesystemScope,
   isWithin,
-  projectPathAccess,
   protectedFilesystemPaths,
   readFilesystemPreferences,
   resolveFilesystemProject,
@@ -91,19 +89,15 @@ export function deniedFilesystemPaths(diagnostic: string): string[] {
       /^(?:\S*\/)?mktemp:\s+(?:mk(?:s|d)temp failed on |failed to create (?:file|directory) via template )/i,
       "",
     );
-    const wrappedPath =
-      /^(?:[^:\n]+: )?(?:cannot (?:access|open|remove|create(?: directory| regular file| symbolic link)?)|unable to access|could not open)\s+(['"‘].+['"’]):\s*(?:permission denied|operation not permitted)$/i.exec(
-        tempDiagnostic,
-      );
     const unix =
-      /^(?:(?:[^\s:]+\/)?[^\s:/]+: )?(.+?): (?:permission denied|operation not permitted)(?: \(os error (?:1|13)\))?$/i.exec(
+      /^(?:[^\s:/]+: )?(.+?): (?:permission denied|operation not permitted)(?: \(os error (?:1|13)\))?$/i.exec(
         tempDiagnostic,
       );
     const reversed =
       /^(?:[^\s:/]+:\s*)?(?:permission denied|operation not permitted):\s*(.+)$/i.exec(
         tempDiagnostic,
       );
-    const target = wrappedPath?.[1] ?? unix?.[1] ?? reversed?.[1];
+    const target = unix?.[1] ?? reversed?.[1];
     if (target) paths.add(unquotePath(target));
     else {
       // Node/Python diagnostics quote paths and can report both ends of a rename.
@@ -212,14 +206,16 @@ export async function createFilesystemAccessRequest(options: {
           path = parent;
         }
       }
-      // Never infer a whole-disk or home grant from a nonexistent descendant in a diagnostic.
-      if (path !== requestedPath && (dirname(path) === path || isWithin(path, home))) {
-        allPathsReviewable = false;
-        continue;
-      }
       const projectModeChange =
         original.projectMode === "read-only" && isWithin(project, requestedPath);
       if (projectModeChange) path = project;
+      else {
+        // A narrower write grant cannot override a read-only ancestor. Review the real scope.
+        const readOnlyAncestor = original.readPaths
+          .filter((entry) => isWithin(entry, requestedPath))
+          .sort((left, right) => left.length - right.length)[0];
+        if (readOnlyAncestor) path = readOnlyAncestor;
+      }
       // Several denied files often share one scope (or the whole read-only project).
       if (targets.some((target) => target.path === path)) continue;
       const target: AccessTarget = { requestedPath, path, projectModeChange };
@@ -236,7 +232,7 @@ export async function createFilesystemAccessRequest(options: {
         // An already-writable scope means Safehouse is not what blocked this path (for example a
         // bare `ls ..` entry resolved against the cwd, or plain Unix permissions): never prompt.
         if (blockedReason === "unresolved")
-          blockedReason = projectPathAccess(project, original, target.path).write
+          blockedReason = currentAccess(project, target, original).write
             ? "already_allowed"
             : "policy_disallows";
         continue;
@@ -289,9 +285,23 @@ function targetScopes(targets: readonly AccessTarget[]): string {
   return JSON.stringify(targets.map((target) => target.path).sort());
 }
 
+/** What the saved project rules already allow for the review scope. Read-only rules win. */
+function currentAccess(
+  project: string,
+  target: AccessTarget,
+  original: FilesystemPreferences,
+): { readonly read: boolean; readonly write: boolean } {
+  const covers = (roots: readonly string[]) => roots.some((root) => isWithin(root, target.path));
+  const readOnly = covers(original.readPaths);
+  const write =
+    !readOnly &&
+    ((original.projectMode === "read-write" && covers([project])) || covers(original.writePaths));
+  return { read: write || readOnly || covers([project]), write };
+}
+
 /**
- * Never walk a denied external tree just to offer a prompt. Even after approval, skip broad
- * scopes so granting / or ~/ can't turn a tool call into a recursive machine-wide scan.
+ * Reject invalid/home/root grants before scanning. Never walk a denied external tree just to
+ * offer a prompt; scan only the current project/grants and known global package roots, once.
  */
 function packagePathScan(
   project: string,
@@ -300,12 +310,7 @@ function packagePathScan(
 ): () => Promise<readonly string[]> {
   let scan: Promise<readonly string[]> | undefined;
   return () => {
-    scan ??= installedPackagePaths(
-      home,
-      [project, ...original.readPaths, ...original.writePaths].filter(
-        (path) => !isBroadFilesystemScope(path, home),
-      ),
-    );
+    scan ??= installedPackagePaths(home, [project, ...original.readPaths, ...original.writePaths]);
     return scan;
   };
 }
@@ -319,7 +324,7 @@ async function targetModes(
   packagePaths: () => Promise<readonly string[]>,
 ): Promise<AccessMode[]> {
   const modes: AccessMode[] = [];
-  const access = projectPathAccess(project, original, target.path);
+  const access = currentAccess(project, target, original);
   for (const mode of ["allow-read", "allow-write"] as const) {
     // A review may only add access. "Read-only" on a writable folder would be a downgrade.
     if (mode === "allow-read" && access.read) continue;
@@ -327,12 +332,12 @@ async function targetModes(
     if (mode === "allow-write" && isPackageWriteProtectedPath(target.requestedPath)) continue;
     try {
       const draft = await draftForAccess(paths, project, target, original, mode, policy);
-      const granted = projectPathAccess(project, draft, target.requestedPath);
       if (
-        (mode === "allow-write" ? granted.write : granted.read) &&
-        JSON.stringify(draft) !== JSON.stringify(original)
+        mode === "allow-write" &&
+        draft.readPaths.some((path) => isWithin(path, target.requestedPath))
       )
-        modes.push(mode);
+        continue;
+      if (JSON.stringify(draft) !== JSON.stringify(original)) modes.push(mode);
     } catch {
       // Backend restrictions decide which choices exist, not child-supplied UI data.
     }
@@ -416,17 +421,7 @@ async function describeAccessRequest(
   liveGrant: boolean,
 ): Promise<string> {
   const action = TOOL_ACTIONS[request.tool] ?? `use ${request.tool}`;
-  const home = await canonicalPath(homedir());
-  const broad = targets.filter((target) => isBroadFilesystemScope(target.path, home));
   const footer = [
-    ...(broad.length
-      ? [
-          `Broad grant: ${listPaths(
-            broad.map((target) => target.path),
-            ", ",
-          )} includes all descendants that are not protected or blocked.`,
-        ]
-      : []),
     "Saved for this project. Remove it anytime with /safehouse.",
     ...(liveGrant
       ? [

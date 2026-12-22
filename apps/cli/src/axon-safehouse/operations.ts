@@ -59,7 +59,7 @@ try {
   // Pi's directory checks can flatten access errors into "Path not found". Check the
   // same path inside the same sandbox, keeping the native message for a missing path.
   const missing = "Path not found: ";
-  if (["ls", "grep", "find"].includes(request.tool) && message.startsWith(missing)) {
+  if (["ls", "grep"].includes(request.tool) && message.startsWith(missing)) {
     try {
       await stat(message.slice(missing.length));
     } catch (cause) {
