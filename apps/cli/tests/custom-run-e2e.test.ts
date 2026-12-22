@@ -391,7 +391,9 @@ function startPaseoRpc() {
     cwd: project,
     env: { ...fixtureEnvironment(), PASEO_AGENT_ID: "axon-rpc-fixture" },
     stdio: ["pipe", "pipe", "pipe"],
-    timeout: 25_000,
+    // This process handles every dialog and multiple child sessions. Cold SDK
+    // and extension loading on CI needs more headroom than a single worker.
+    timeout: 60_000,
     killSignal: "SIGKILL",
   });
   const closed = once(child, "close");
@@ -404,13 +406,15 @@ function startPaseoRpc() {
   async function until(match: (frame: RpcFrame) => boolean, answers: RpcAnswer[] = []) {
     for (;;) {
       const line = await lines.next();
-      if (line.done)
+      if (line.done) {
+        const [code, signal] = await closed;
         throw new Error(
-          `RPC closed before the expected event. ${stderr}\nLast frames: ${received
+          `RPC closed before the expected event (code: ${code}, signal: ${signal}). ${stderr}\nLast frames: ${received
             .slice(-8)
             .map((frame) => frame.type)
             .join(", ")}`,
         );
+      }
       const frame = JSON.parse(line.value) as RpcFrame;
       received.push(frame);
       if (
@@ -608,7 +612,8 @@ test("Paseo RPC can save and run custom definitions, including option, approval 
   } finally {
     await rpc.close();
   }
-}, 30000);
+  // Let the process deadline fire and report diagnostics before Bun kills it.
+}, 65_000);
 
 test("single agents accept narrowing overrides, context files and an output schema", async () => {
   calls.length = 0;

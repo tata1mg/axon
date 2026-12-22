@@ -496,6 +496,10 @@ test("real SDK worker dry-run uses protected preparation without model calls", a
       "terminal-permissions.mjs",
     ].flatMap((name) => ["--extension", join(extensionDirectory, name)]),
   ];
+  // Each invocation loads a fresh SDK and transpiles managed extensions. Keep the
+  // worker deadline below the process deadline so timeout envelopes can flush.
+  const workerTimeoutMs = 30_000;
+  const processTimeoutMs = workerTimeoutMs + 5_000;
   async function invoke(targetType: "agent" | "workflow", dryRun = true) {
     const child = Bun.spawn(
       [
@@ -517,6 +521,8 @@ test("real SDK worker dry-run uses protected preparation without model calls", a
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
+        timeout: processTimeoutMs,
+        killSignal: "SIGKILL",
       },
     );
     child.stdin.write(
@@ -528,7 +534,7 @@ test("real SDK worker dry-run uses protected preparation without model calls", a
         dryRun,
         output: "json",
         agentRetries: 3,
-        timeoutMs: 15000,
+        timeoutMs: workerTimeoutMs,
         ...(targetType === "workflow"
           ? { concurrency: 1, budget: { agentLaunches: { hard: 4 } } }
           : {}),
@@ -605,7 +611,9 @@ test("real SDK worker dry-run uses protected preparation without model calls", a
     ),
   );
   expect(persistedStatus.attempts).toBe(1);
-}, 25000);
+  // Three sequential workers must finish (or hit their own deadlines) before
+  // Bun times out the test and sends SIGTERM to the currently running worker.
+}, 110_000);
 
 test("CLI routes saved runs before Pi forwarding and emits parse errors as clean JSON", async () => {
   const child = Bun.spawn(
