@@ -265,8 +265,8 @@ export async function createAxonSafehouseSession(
       const revocation = new AbortController();
       const stopWatchingSession = brokered
         ? watchFilesystemPreferences(context.paths, (requiresRestart) => {
-            // Brokered workers compile fresh profiles for added grants. The chat's older,
-            // narrower read-only profile remains safe until an actual revocation occurs.
+            // Brokered workers compile fresh profiles for added external grants.
+            // The chat keeps its existing boundary until an actual revocation occurs.
             if (requiresRestart) revocation.abort();
           })
         : () => {};
@@ -303,14 +303,14 @@ export async function createAxonSafehouseSession(
         PI_AXON_SAFEHOUSE: undefined,
         PI_AXON_SAFEHOUSE_OPERATIONS: undefined,
       });
-      if (options.purpose === "provision") {
-        // Only launcher-owned prerequisite installers use this purpose. Do not route
-        // agent requests here: those always retain their operation sandbox below.
+      if (options.purpose !== "operation") {
+        // Launcher-owned version checks and installers need normal user filesystem
+        // access. Agent/relay requests always use the operation sandbox below.
         commandEnvironment = createAxonSafehouseHelperEnvironment(specification.environment);
         if (resources) {
           command = {
             ...specification,
-            // npm ci needs its staging cwd; other setup must not load project config.
+            // npm ci needs its staging cwd; other helpers must not load project config.
             cwd: options.writePaths?.includes(specification.cwd)
               ? specification.cwd
               : resources.temporary,
@@ -325,12 +325,7 @@ export async function createAxonSafehouseSession(
         }
       } else if (resources && authorization) {
         const writePaths = [...new Set(options.writePaths ?? [])].sort();
-        // Probes/package administration never need a project's cwd or its configuration.
-        // npm ci alone keeps its explicitly writable staging directory as cwd.
-        command = {
-          ...specification,
-          cwd: options.purpose === "operation" ? specification.cwd : resources.temporary,
-        };
+        // Agent operations keep the requested cwd inside their project boundary.
         // Concurrent commands share compilation, but operation profiles are scoped to a settings revision.
         const key = JSON.stringify([
           options.purpose,
@@ -353,7 +348,7 @@ export async function createAxonSafehouseSession(
         if (!pending) {
           pending = createAxonSafehouseLaunchSpec(command, context.paths, authorization, {
             purpose: options.purpose,
-            // Every purpose inherits the user's optional host blocklist, not project file grants.
+            // Operations inherit the project's filesystem grants and host blocklist.
             project: context.cwd,
             writePaths,
             resources,

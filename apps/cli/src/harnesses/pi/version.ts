@@ -82,8 +82,8 @@ export async function probePiVersion(
     );
     return result.exitCode === 0 ? parseFirstSemVer(result.stdout) : undefined;
   } catch (error) {
-    // Authorization/policy failures must retain their original remediation, not look
-    // like an executable with an unknown version. Never retry outside Axon Safehouse.
+    // Launcher/policy failures must retain their original remediation, not look
+    // like an executable with an unknown version. Probes already run as host helpers.
     if (error instanceof LauncherError) throw error;
     return undefined;
   }
