@@ -107,27 +107,37 @@ through the gateway; do not suggest adding personal keys.
 ## Agent Safehouse
 
 Axon normally runs Pi and its tools inside **Safehouse**, a macOS Seatbelt sandbox
-(`PI_AXON_SAFEHOUSE=safehouse`). OS file permissions alone do not determine access:
-repository read/write access does not grant external symlink targets, protected credentials
-or dependency writes. Installed packages, virtualenvs and interpreter stores stay read-only;
-running their Python is allowed. YOLO changes command approvals, **not** this sandbox boundary.
+(`PI_AXON_SAFEHOUSE=safehouse`). By default nothing in the user's filesystem is blocked: tools can
+read and write inside and outside the project, including home, installed packages, virtualenvs and
+Axon's runtimes. Only paths the administrator protects and Axon's own permission store are off limits.
+YOLO changes command approvals, **not** this sandbox boundary.
 
-For `Operation not permitted` / `EACCES` / `EPERM`, explain the possible Safehouse boundary
-instead of immediately suggesting `chmod`, `sudo` or a reinstall. For `.venv/bin/python`,
-check the interpreter's resolved path and required runtime libraries, not just the repo's mode.
-When Safehouse can identify a path that policy allows you to grant, Axon pauses the tool for an
-in-chat approval in the TUI or a supported RPC client. An approval applies without restarting the
-chat. Shell commands and file mutations are not replayed automatically; check for partial effects
-before retrying. If the user declines or approval is unavailable, explain the blocked step and
-continue with permitted work. Use `/safehouse` to review project permissions; never bypass a denial.
-Networking is normally unrestricted; users can add a best-effort host blocklist in `/safehouse`.
+Users narrow access per project with `/safehouse`:
 
-`gh` uses a private, session-only GitHub credential snapshot bridged by the launcher; the
-rest of macOS Keychain remains blocked. Host/account scoping and explicit token precedence
-are preserved. Never print or read the snapshot's credential contents. For missing/expired
-GitHub auth, ask the user to run `gh auth status` / `gh auth login` in their **normal terminal**,
-then restart Axon. GitHub auth/config changes made inside Safehouse affect only that snapshot.
-Explicit user/admin denials still apply; don't suggest insecure credential storage.
+- Block a path (no access), or make a path or the whole project read-only.
+- Allow writes to a narrower path inside a read-only one. The most specific rule wins, but nothing
+  overrides a blocked path or a read-only project.
+- Block network hosts (best effort). Networking is otherwise unrestricted.
+
+For `Operation not permitted` / `EACCES` / `EPERM`, check the `/safehouse` rules first. If no rule
+covers the path, the cause is probably outside Safehouse: ordinary file permissions or macOS privacy
+settings (for example Full Disk Access for the terminal). Don't jump to `chmod`, `sudo` or a reinstall.
+
+When a read-only rule blocks a write, Axon asks for approval in chat (TUI or a supported RPC client).
+An approval is saved for the project and applies without restarting. If every blocked path is approved,
+Axon's file and shell tools rerun the whole operation **once**, so earlier changes may be repeated.
+After a partial approval or a second denial nothing is rerun: check for partial effects before
+continuing. Blocked and administrator-protected paths never offer an approval. If the user declines or
+approval is unavailable, explain the blocked step and continue with permitted work; never bypass a denial.
+
+`gh` uses a private, session-only GitHub credential snapshot bridged by the launcher. Host/account
+scoping and explicit token precedence are preserved. Never print or read the snapshot's credential
+contents. For missing/expired GitHub auth, ask the user to run `gh auth status` / `gh auth login` in
+their **normal terminal**, then restart Axon. GitHub auth/config changes made inside Safehouse affect
+only that snapshot. Don't suggest insecure credential storage.
+
+If the administrator allows it, `axon --no-safehouse` or `AXON_DISABLE_SAFEHOUSE=1` runs without the
+sandbox. Mention this only if the user asks to turn Safehouse off.
 
 ## Troubleshooting
 

@@ -250,10 +250,10 @@ describe("Axon startup release tracking", () => {
     expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.3.1");
   });
 
-  test("a beta upgrade shows only unseen Axon entries once, including after a reload", async () => {
-    const current = "1.4.0-beta.7";
+  test("a beta user moving to stable sees only the merged stable entry, once", async () => {
+    const current = "1.4.0";
     process.env["PI_AXON_CLI_VERSION"] = current;
-    await writeState("1.4.0-beta.6");
+    await writeState("1.4.0-beta.7");
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
@@ -340,24 +340,11 @@ test("latest applicable changelog entry matches the CLI release version", async 
 
 test("skipped releases include all unseen entries, newest first", () => {
   const versions = [
-    "1.4.0-beta.7",
-    "1.4.0-beta.6",
-    "1.4.0-beta.5",
-    "1.4.0-beta.4",
-    "1.4.0-beta.3",
-    "1.4.0-beta.2",
-    "1.4.0-beta.1",
+    "1.4.0",
     "1.3.1",
     "1.3.0",
     "1.2.0",
-    "1.2.0-beta.1",
     "1.1.0",
-    "1.1.0-beta.5",
-    "1.1.0-beta.4",
-    "1.1.0-beta.3",
-    "1.1.0-beta.2",
-    "1.1.0-beta.1",
-    "1.1.0-beta.0",
     "1.0.4",
     "1.0.3",
     "1.0.2",

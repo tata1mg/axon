@@ -18,87 +18,21 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
-    version: "1.4.0-beta.7",
-    markdown: `## 1.4.0-beta.7
+    version: "1.4.0",
+    markdown: `## 1.4.0
+
+### New Features
+- **Agent Safehouse:** Pi and its tools run inside a macOS sandbox. Nothing is blocked by default; use \`/safehouse\` to block paths, make them read-only, or block hosts for a project. If a read-only rule stops a write, Axon asks in chat and retries once you approve.
+- **Custom subagents:** Save and reuse your own agents with \`/custom-agent\`, or run one from a script with \`axon pi run agent <name>\`.
+- **Custom workflows:** Chain agents into sequential and parallel steps with \`/custom-workflow\`, or run one from a script with \`axon pi run workflow <name>\`.
 
 ### Changed
-- Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0.
-- Safehouse allows reading and writing everywhere by default, inside and outside the project and during startup; nothing is blocked. Use \`/safehouse\` to block paths or make them read-only. Approving a write below a read-only folder now takes effect right away.
-- Long sessions redraw and resize faster, including transcripts with box drawing or non-ASCII text, and editing a long prompt no longer lags.
-- \`@\` file completion inserts plain paths, without the \`@\`.
-- Markdown links to existing files open from the terminal.
-- Codemode scripts look up tools with \`api()\`, and the tools they can call, MCP servers included, are listed for the model up front. A slow MCP server holds up only the scripts that use it, not every script.
+- Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0, with faster redraws in long sessions and smoother editing of long prompts.
+- MCP servers and their sign-ins are shared between the stable and beta channels.
 
 ### Fixed
-- Safehouse no longer stops Homebrew's Node.js from starting with "OpenSSL configuration error: Operation not permitted".
-- Pi no longer hangs on exit, \`/reload\`, or turning off an MCP server whose process left its output open.
-- After a model switch, the system prompt names the new model instead of the previous one.
-- Exported and shared sessions count the same token and cost usage as \`/session\`.
-- File tools open paths that start with \`@\` or contain Unicode spaces.
-- \`/model\` no longer lists LiteLLM routing groups your key cannot call.`,
-  },
-  {
-    version: "1.4.0-beta.6",
-    markdown: `## 1.4.0-beta.6
-
-### Changed
-- Axon's file and shell tools automatically retry once after you approve all required filesystem access in chat. The tool returns the retry result, so a successful approval no longer leaves the original permission error as the final result.
-- Approval prompts explain that the whole operation runs again and earlier changes may be repeated. Denied, cancelled, partial, protected, or unresolved requests do not trigger an automatic retry; a second access denial stops without another retry or prompt.
-
-### Fixed
-- Fixed Safehouse startup checks aborting with SIGABRT on macOS when the dynamic loader could not read the filesystem root directory. The compatibility grant covers only the root directory itself, not its descendants.
-- Provisioning uses private scratch when its working directory is outside managed storage and explicit installer targets, avoiding startup failures without granting access to the user's project. Explicit installer working directories, including npm staging directories, are preserved.`,
-  },
-  {
-    version: "1.4.0-beta.5",
-    markdown: `## 1.4.0-beta.5
-
-### Fixed
-- Safehouse now catches more filesystem denials, including macOS \`/tmp\` writes, and asks for approval in chat when the requested path can be granted.
-- Approving one request no longer drops other queued permission reviews. Approved grants apply without restarting the chat, and Axon does not automatically rerun shell commands or file writes.
-- When access is denied or approval is unavailable, the path stays blocked and the chat continues with permitted work. Protected paths and explicit denials still cannot be overridden.`,
-  },
-  {
-    version: "1.4.0-beta.4",
-    markdown: `## 1.4.0-beta.4
-
-### Fixed
-- Switching between stable and beta no longer hides installed MCP servers. Server definitions, OAuth credentials, and Axon Hub install tracking are shared across channels; settings, packages, and runtimes remain channel-specific.
-- Existing beta MCP state is merged into the shared configuration with private backups, preserving existing shared entries when names conflict.
-- Stable and beta sessions share MCP OAuth refresh locks, preventing simultaneous refreshes from racing on the same credentials.`,
-  },
-  {
-    version: "1.4.0-beta.3",
-    markdown: `## 1.4.0-beta.3
-
-### Changed
-- Updated Agent Safehouse to 0.14.0.
-- Local Chrome DevTools MCP launches on macOS default to an isolated, headless browser inside Safehouse. Chromium's inner sandbox is disabled because macOS rejects nested sandboxes; Safehouse filesystem restrictions remain enforced, but browser defense-in-depth is reduced. Set \`AXON_MCP_BROWSER_SANDBOX=strict\` in the server's environment to opt out, or connect to a separately managed browser over CDP.
-
-### Fixed
-- Stdio MCP servers receive persistent per-project, per-server home and cache directories, plus managed temporary storage, avoiding permission errors from tools that write to the host home. Explicit server environment overrides remain authoritative.
-- Removed duplicate \`/mcp\` registration warnings during startup and workflow runs while preserving \`--no-mcp\` and Safehouse transport isolation.
-- GitHub CLI commands can use saved macOS Keychain credentials through private, per-invocation configuration snapshots without granting sandboxed tools direct Keychain access. Explicit filesystem denials remain enforced.
-- Python virtual environments, including uv-managed interpreters, resolve their linked runtimes inside Safehouse.
-- Bursts of file and shell tool calls queue behind the eight-worker limit instead of failing with concurrent-operation errors.
-- Failed Git metadata reads no longer block model requests; tracing continues without stale Git fields and retries metadata collection on the next refresh.
-- Model recommendations no longer fail when a model catalog reports an unknown or invalid context window.
-- Running the stable installer over a beta installation preserves the installed binary and prints explicit channel-switch commands instead of prompting through a piped shell.`,
-  },
-  {
-    version: "1.4.0-beta.2",
-    markdown: `## 1.4.0-beta.2
-
-### Fixed
-- Axon saves refreshed login credentials even if verification fails, so the next attempt can use the new credential.`,
-  },
-  {
-    version: "1.4.0-beta.1",
-    markdown: `## 1.4.0-beta.1
-
-### Changed
-- This beta includes everything in Axon 1.3.1; see its notes below.
-- Leave beta with \`axon update --channel stable\`. Stable keeps its own settings; chats are shared.`,
+- Pi no longer hangs on exit, \`/reload\`, or turning off an MCP server.
+- \`/model\` lists only the LiteLLM models your key can call.`,
   },
   {
     version: "1.3.1",
@@ -142,24 +76,6 @@ export const AXON_RELEASES = [
 - Non-interactive sessions check for updates in the background every hour instead of once a day.`,
   },
   {
-    version: "1.2.0-beta.1",
-    markdown: `## 1.2.0-beta.1
-
-### New Features
-- Save and reuse personal subagents and multi-step workflows with \`/custom-agent\` and \`/custom-workflow\`. Run them from scripts with \`axon pi run agent <name>\` or \`axon pi run workflow <name>\`.
-- Axon can name sessions from the first prompt without replacing names you've set. Terminals that support OSC 7577 can resume an Axon session after a restart.
-- Axon and Pi write per-process diagnostic logs. Run \`axon paths\` to find the logs directory. Logs from stopped processes are cleaned up after seven days of inactivity.
-
-### Changed
-- Updated Pi to 1.7.0.
-- T3 Code MCP tools are exposed through codemode instead of being declared individually to the model.
-- Non-interactive sessions check for updates in the background once an hour instead of once a day.
-- LiteLLM request logs and Grafana now show which app launched the session.
-
-### Fixed
-- If Safehouse cannot inspect a protected path at startup, interactive launches show the affected path and offer one retry.`,
-  },
-  {
     version: "1.1.0",
     markdown: `## 1.1.0
 
@@ -179,58 +95,6 @@ export const AXON_RELEASES = [
 
 ### Fixed
 - Configured compaction summaries now appear in the corresponding Langfuse session.`,
-  },
-  {
-    version: "1.1.0-beta.5",
-    markdown: `## 1.1.0-beta.5
-
-### Changed
-- Launcher-managed Pi and required package installation, plus explicit CLI package commands, run with normal user permissions outside Safehouse. Installer environments retain toolchain, registry, proxy, and certificate settings while excluding provider credentials and relay tokens. Agent file tools and shell commands retain their existing Safehouse restrictions.
-
-### Fixed
-- Prevent Safehouse from blocking launcher-managed dependency and extension installation with startup permission errors on fresh systems.
-- Prepare both fd and ripgrep before online interactive, RPC, print, and CI sessions, and share their managed search-tool path with sandboxed file-tool workers to avoid downloads inside the sandbox.`,
-  },
-  {
-    version: "1.1.0-beta.4",
-    markdown: `## 1.1.0-beta.4
-
-### Fixed
-- Fresh sessions no longer show a false paused backup status or a capture-failed warning before Pi writes the conversation to disk. Empty sessions are safely skipped until there is content to back up.`,
-  },
-  {
-    version: "1.1.0-beta.3",
-    markdown: `## 1.1.0-beta.3
-
-### Changed
-- Pi settings, installed extensions, and the saved /yolo preference are shared across projects within each release channel. Safehouse filesystem permissions remain project-scoped.
-- The header explicitly shows when Safehouse is off (not sandboxed), including in narrow terminals.
-- Safehouse access reviews clearly report which paths were allowed and which remain blocked.
-
-### Fixed
-- Prepare the fd file-search helper inside Safehouse before online interactive startup instead of downloading it after the UI appears. Existing fd or fdfind installations are reused, and helper downloads write only to the release channel's managed bin directory.`,
-  },
-  {
-    version: "1.1.0-beta.2",
-    markdown: `## 1.1.0-beta.2
-
-### Fixed
-- Pi and npm extension installs now retain the fallback registry when reusing a Safehouse sandbox profile, fixing EALLOWREMOTE with npm 12 (Node.js 26) after a registry connection failure.`,
-  },
-  {
-    version: "1.1.0-beta.1",
-    markdown: `## 1.1.0-beta.1
-
-### Fixed
-- Git package installs (such as pi-review) no longer fail with "error setting certificate verify locations" when ~/.gitconfig points http.sslCAInfo at a CA file outside the sandbox.
-- The npm registry fallback works again with npm 12 (Node.js 26) instead of failing with EALLOWREMOTE.`,
-  },
-  {
-    version: "1.1.0-beta.0",
-    markdown: `## 1.1.0-beta.0
-
-### Changed
-- Added agents safehouse support.`,
   },
   {
     version: "1.0.4",
