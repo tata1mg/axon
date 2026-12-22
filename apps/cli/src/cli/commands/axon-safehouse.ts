@@ -57,7 +57,7 @@ export function formatFilesystemPermissions(
 ): string {
   const lines = [
     `${colors.bold("Project")}      ${colors.cyan(formatHomePath(project))} (${formatFilesystemAccess(preferences.projectMode)})`,
-    colors.dim("Required runtime access is not listed."),
+    colors.dim("Everything else, inside and outside the project, is readable and writable."),
     "",
   ];
   if (policy && (policy.readPaths.length > 0 || policy.writePaths.length > 0)) {
@@ -70,8 +70,8 @@ export function formatFilesystemPermissions(
     );
   }
   for (const [label, entries, color] of [
-    ["Additional read-only directories/files", preferences.readPaths, colors.green],
-    ["Additional read/write directories/files", preferences.writePaths, colors.yellow],
+    ["Read-only directories/files", preferences.readPaths, colors.green],
+    ["Read/write directories/files", preferences.writePaths, colors.yellow],
     ["Blocked directories/files", preferences.denyPaths, colors.red],
   ] as const) {
     lines.push(
@@ -98,13 +98,14 @@ export function formatFilesystemPermissions(
   }
   lines.push(
     colors.bold(colors.cyan("Rules and safeguards")),
+    colors.dim("Default: The agent can read and write everywhere; nothing is blocked."),
     colors.dim("Read-only: The agent can read files, but cannot change them."),
-    colors.dim("Read/write: The agent can read, edit, create and delete files."),
+    colors.dim("Read/write: Allows changes inside a broader read-only directory."),
     colors.dim("Blocked: The agent cannot read or change these files or folders."),
     colors.dim(
-      "Read-only rules override write grants; blocked/protected directories/files are excluded.",
+      "The most specific rule wins. Blocked paths and a read-only project cannot be overridden.",
     ),
-    colors.dim("DeputyDev data, cloud credentials and Keychain are protected."),
+    colors.dim("Axon's permission settings and administrator-protected paths stay protected."),
     "",
     colors.bold(colors.cyan("Notes")),
     colors.dim(
@@ -149,7 +150,10 @@ function formatFilesystemChanges(
     if (!draft.blockedHosts.includes(host)) lines.push(`Remove HTTP/HTTPS host block: ${host}`);
   }
   if (lines.length === 0) return "No access changes; only rule ordering changed.";
-  lines.push("", "Removing an explicit rule leaves parent grants and baseline access in effect.");
+  lines.push(
+    "",
+    "Removing an explicit rule leaves parent rules and default full access in effect.",
+  );
   return lines.join("\n");
 }
 
@@ -221,17 +225,17 @@ export async function runAxonSafehouseMenu(
         {
           value: "allow-read",
           label: colors.green("Add read-only directories/files"),
-          hint: "allow the agent to inspect directories/files without changing them",
+          hint: "the agent can inspect them, but not change them",
         },
         {
           value: "allow-write",
           label: colors.yellow("Add read/write directories/files"),
-          hint: "allow the agent to edit, create and remove files",
+          hint: "allow changes inside a read-only directory",
         },
         {
           value: "deny",
           label: colors.red("Block directories/files"),
-          hint: "exclude sensitive files or subdirectories",
+          hint: "no access at all, for sensitive files or subdirectories",
         },
         { value: "manage", label: "Change or remove a directory/file rule" },
         {

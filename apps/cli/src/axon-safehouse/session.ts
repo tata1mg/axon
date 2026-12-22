@@ -128,8 +128,6 @@ export async function createAxonSafehouseSession(
         // Rebuild credential snapshots too: a newly denied path must not remain available
         // through a copy prepared under an older permission profile.
         if (requiresRestart) resources.github?.clear();
-        // A settings change rescans package roots, picking up links created since.
-        resources.packageScans.clear();
       })
     : () => {};
   let disposed = false;

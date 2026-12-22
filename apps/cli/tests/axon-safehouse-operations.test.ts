@@ -9,7 +9,11 @@ import {
   runFilesystemAccessPrompt,
 } from "../src/axon-safehouse/access-requests.ts";
 import type { AxonSafehousePolicy } from "../src/axon-safehouse/contracts.ts";
-import { readFilesystemPreferences } from "../src/axon-safehouse/filesystem.ts";
+import {
+  editFilesystemPreferences,
+  readFilesystemPreferences,
+  saveFilesystemPreferences,
+} from "../src/axon-safehouse/filesystem.ts";
 import { createAxonSafehouseOperations } from "../src/axon-safehouse/operations.ts";
 import { startAuthenticatedRequestRelay } from "../src/cli/auth/request-relay.ts";
 import type { AxonSafehouseMenuUI } from "../src/cli/commands/axon-safehouse.ts";
@@ -53,11 +57,11 @@ afterEach(async () => {
 });
 
 async function setup({
-  kind = "write",
   protectedPath = false,
+  readOnly = false,
 }: {
-  kind?: "read" | "write";
   protectedPath?: boolean;
+  readOnly?: boolean;
 } = {}) {
   const project = join(root, "project");
   const scratch = join(root, "private", "tmp");
@@ -67,11 +71,21 @@ async function setup({
   await symlink(scratch, alias);
   const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
   const authorize = async () => ({ ...policy, protectedPaths: protectedPath ? [scratch] : [] });
-  const command = kind === "read" ? "ls /tmp" : "mktemp -d /tmp/dir.XXXXXX";
-  const diagnostic =
-    kind === "read"
-      ? `ls: ${alias}: Operation not permitted`
-      : `mktemp: mkdtemp failed on ${join(alias, "dir.XXXXXX")}: Operation not permitted`;
+  if (readOnly) {
+    // Everything is writable by default; the user made this directory read-only.
+    const original = await readFilesystemPreferences(paths, project);
+    const draft = await editFilesystemPreferences(
+      paths,
+      project,
+      original,
+      "allow-read",
+      scratch,
+      await authorize(),
+    );
+    await saveFilesystemPreferences(paths, project, draft, original, await authorize());
+  }
+  const command = "mktemp -d /tmp/dir.XXXXXX";
+  const diagnostic = `mktemp: mkdtemp failed on ${join(alias, "dir.XXXXXX")}: Operation not permitted`;
   let calls = 0;
   const session: AxonSafehouseSession = {
     configurationPolicy: authorize,
@@ -82,11 +96,7 @@ async function setup({
       calls++;
       if (spec.arguments[1] === "pwd")
         return { exitCode: 0, signalCode: null, stdout: project, stderr: "" };
-      const preferences = await readFilesystemPreferences(paths, project);
-      if (
-        preferences.writePaths.includes(scratch) ||
-        (kind === "read" && preferences.readPaths.includes(scratch))
-      )
+      if ((await readFilesystemPreferences(paths, project)).writePaths.includes(scratch))
         return { exitCode: 0, signalCode: null, stdout: "dir.fixture", stderr: "" };
       return { exitCode: 1, signalCode: null, stdout: "", stderr: diagnostic };
     },
@@ -100,15 +110,12 @@ async function setup({
   return { authorize, command, diagnostic, execute, paths, project, scratch, calls: () => calls };
 }
 
-test.each([
-  ["read", "no"],
-  ["read", "allow-read"],
-  ["write", "no"],
-  ["write", "allow-write"],
-] as const)(
-  "asks before granting %s access via the /tmp alias (%s) and retries only after approval",
-  async (kind, choice) => {
-    const { authorize, command, execute, paths, project, scratch, calls } = await setup({ kind });
+test.each(["no", "allow-write"] as const)(
+  "asks before granting write access to a read-only /tmp alias (%s) and retries only after approval",
+  async (choice) => {
+    const { authorize, command, execute, paths, project, scratch, calls } = await setup({
+      readOnly: true,
+    });
     const relay = startAuthenticatedRequestRelay(paths, {
       cwd: project,
       axonSafehouseUi: "rpc",
@@ -158,7 +165,7 @@ test.each([
       await Promise.race([prompting.promise, running]);
       expect(completed).toBe(false);
       const before = await readFilesystemPreferences(paths, project);
-      expect(before.readPaths).toEqual([]);
+      expect(before.readPaths).toEqual([scratch]);
       expect(before.writePaths).toEqual([]);
       answer.resolve(choice);
       expect((await running).exitCode).toBe(choice === "no" ? 1 : 0);
@@ -169,7 +176,8 @@ test.each([
         expect(output).not.toContain("Operation not permitted");
       }
       const after = await readFilesystemPreferences(paths, project);
-      expect(after.readPaths).toEqual(choice === "allow-read" ? [scratch] : []);
+      // Approving the read-only directory itself replaces its read-only rule.
+      expect(after.readPaths).toEqual(choice === "allow-write" ? [] : [scratch]);
       expect(after.writePaths).toEqual(choice === "allow-write" ? [scratch] : []);
       const nextCommand = choice === "no" ? "pwd" : command;
       expect((await operations.exec(nextCommand, project, options)).exitCode).toBe(0);
@@ -182,8 +190,11 @@ test.each([
   },
 );
 
-test("a protected path reports the denial without offering a grant", async () => {
-  const { command, diagnostic, execute, paths, project } = await setup({ protectedPath: true });
+test.each([
+  ["a protected path", { protectedPath: true }],
+  ["an unrestricted path (an OS denial, not Safehouse)", {}],
+] as const)("%s reports the denial without offering a grant", async (_name, options) => {
+  const { command, diagnostic, execute, paths, project } = await setup(options);
   const response = await execute(
     new Request("http://127.0.0.1/", {
       method: "POST",

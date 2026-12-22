@@ -12,13 +12,14 @@ import {
   editFilesystemPreferences,
   type FilesystemPreferences,
   filesystemBoundaryRevision,
+  isBroadFilesystemScope,
   isWithin,
+  projectPathAccess,
   protectedFilesystemPaths,
   readFilesystemPreferences,
   resolveFilesystemProject,
   saveFilesystemPreferences,
 } from "./filesystem.ts";
-import { installedPackagePaths, isPackageWriteProtectedPath } from "./packages.ts";
 import type { AxonSafehousePolicy } from "./policy.ts";
 import { recordSafehouseEvent, recordSafehouseSettingsChanges } from "./telemetry.ts";
 
@@ -89,15 +90,19 @@ export function deniedFilesystemPaths(diagnostic: string): string[] {
       /^(?:\S*\/)?mktemp:\s+(?:mk(?:s|d)temp failed on |failed to create (?:file|directory) via template )/i,
       "",
     );
+    const wrappedPath =
+      /^(?:[^:\n]+: )?(?:cannot (?:access|open|remove|create(?: directory| regular file| symbolic link)?)|unable to access|could not open)\s+(['"‘].+['"’]):\s*(?:permission denied|operation not permitted)$/i.exec(
+        tempDiagnostic,
+      );
     const unix =
-      /^(?:[^\s:/]+: )?(.+?): (?:permission denied|operation not permitted)(?: \(os error (?:1|13)\))?$/i.exec(
+      /^(?:(?:[^\s:]+\/)?[^\s:/]+: )?(.+?): (?:permission denied|operation not permitted)(?: \(os error (?:1|13)\))?$/i.exec(
         tempDiagnostic,
       );
     const reversed =
       /^(?:[^\s:/]+:\s*)?(?:permission denied|operation not permitted):\s*(.+)$/i.exec(
         tempDiagnostic,
       );
-    const target = unix?.[1] ?? reversed?.[1];
+    const target = wrappedPath?.[1] ?? unix?.[1] ?? reversed?.[1];
     if (target) paths.add(unquotePath(target));
     else {
       // Node/Python diagnostics quote paths and can report both ends of a rename.
@@ -170,7 +175,6 @@ export async function createFilesystemAccessRequest(options: {
   const original = await readFilesystemPreferences(options.paths, project);
   const protectedPaths = await protectedFilesystemPaths(options.paths, policy);
   const home = await canonicalPath(homedir());
-  const packagePaths = packagePathScan(project, original, home);
   // Why no reviewable request was created; reported as a fixed code, never the path.
   let blockedReason: "protected" | "policy_disallows" | "already_allowed" | "unresolved" =
     "unresolved";
@@ -206,33 +210,26 @@ export async function createFilesystemAccessRequest(options: {
           path = parent;
         }
       }
+      // Never infer a whole-disk or home grant from a nonexistent descendant in a diagnostic.
+      if (path !== requestedPath && (dirname(path) === path || isWithin(path, home))) {
+        allPathsReviewable = false;
+        continue;
+      }
       const projectModeChange =
         original.projectMode === "read-only" && isWithin(project, requestedPath);
+      // A read-only project is reviewed as a whole. Anywhere else, review only the denied
+      // scope: a narrower write grant overrides its broader read-only ancestor.
       if (projectModeChange) path = project;
-      else {
-        // A narrower write grant cannot override a read-only ancestor. Review the real scope.
-        const readOnlyAncestor = original.readPaths
-          .filter((entry) => isWithin(entry, requestedPath))
-          .sort((left, right) => left.length - right.length)[0];
-        if (readOnlyAncestor) path = readOnlyAncestor;
-      }
       // Several denied files often share one scope (or the whole read-only project).
       if (targets.some((target) => target.path === path)) continue;
       const target: AccessTarget = { requestedPath, path, projectModeChange };
-      const modes = await targetModes(
-        options.paths,
-        project,
-        target,
-        original,
-        policy,
-        packagePaths,
-      );
+      const modes = await targetModes(options.paths, project, target, original, policy);
       if (modes.length === 0) {
         allPathsReviewable = false;
         // An already-writable scope means Safehouse is not what blocked this path (for example a
         // bare `ls ..` entry resolved against the cwd, or plain Unix permissions): never prompt.
         if (blockedReason === "unresolved")
-          blockedReason = currentAccess(project, target, original).write
+          blockedReason = projectPathAccess(project, original, target.path).write
             ? "already_allowed"
             : "policy_disallows";
         continue;
@@ -285,68 +282,32 @@ function targetScopes(targets: readonly AccessTarget[]): string {
   return JSON.stringify(targets.map((target) => target.path).sort());
 }
 
-/** What the saved project rules already allow for the review scope. Read-only rules win. */
-function currentAccess(
-  project: string,
-  target: AccessTarget,
-  original: FilesystemPreferences,
-): { readonly read: boolean; readonly write: boolean } {
-  const covers = (roots: readonly string[]) => roots.some((root) => isWithin(root, target.path));
-  const readOnly = covers(original.readPaths);
-  const write =
-    !readOnly &&
-    ((original.projectMode === "read-write" && covers([project])) || covers(original.writePaths));
-  return { read: write || readOnly || covers([project]), write };
-}
-
-/**
- * Reject invalid/home/root grants before scanning. Never walk a denied external tree just to
- * offer a prompt; scan only the current project/grants and known global package roots, once.
- */
-function packagePathScan(
-  project: string,
-  original: FilesystemPreferences,
-  home: string,
-): () => Promise<readonly string[]> {
-  let scan: Promise<readonly string[]> | undefined;
-  return () => {
-    scan ??= installedPackagePaths(home, [project, ...original.readPaths, ...original.writePaths]);
-    return scan;
-  };
-}
-
 async function targetModes(
   paths: AxonPaths,
   project: string,
   target: AccessTarget,
   original: FilesystemPreferences,
   policy: AxonSafehousePolicy,
-  packagePaths: () => Promise<readonly string[]>,
 ): Promise<AccessMode[]> {
   const modes: AccessMode[] = [];
-  const access = currentAccess(project, target, original);
+  const access = projectPathAccess(project, original, target.path);
   for (const mode of ["allow-read", "allow-write"] as const) {
     // A review may only add access. "Read-only" on a writable folder would be a downgrade.
     if (mode === "allow-read" && access.read) continue;
     if (mode === "allow-write" && access.write) continue;
-    if (mode === "allow-write" && isPackageWriteProtectedPath(target.requestedPath)) continue;
     try {
       const draft = await draftForAccess(paths, project, target, original, mode, policy);
+      // Offer only a choice that actually unblocks the denied path once saved.
+      const granted = projectPathAccess(project, draft, target.requestedPath);
       if (
-        mode === "allow-write" &&
-        draft.readPaths.some((path) => isWithin(path, target.requestedPath))
+        (mode === "allow-write" ? granted.write : granted.read) &&
+        JSON.stringify(draft) !== JSON.stringify(original)
       )
-        continue;
-      if (JSON.stringify(draft) !== JSON.stringify(original)) modes.push(mode);
+        modes.push(mode);
     } catch {
       // Backend restrictions decide which choices exist, not child-supplied UI data.
     }
   }
-  if (
-    modes.includes("allow-write") &&
-    (await packagePaths()).some((path) => isWithin(path, target.requestedPath))
-  )
-    return modes.filter((mode) => mode !== "allow-write");
   return modes;
 }
 
@@ -356,19 +317,11 @@ async function requestModes(
   original: FilesystemPreferences,
   policy: AxonSafehousePolicy,
 ): Promise<Map<AccessTarget, AccessMode[]>> {
-  const packagePaths = packagePathScan(request.project, original, await canonicalPath(homedir()));
   const denied = [...original.denyPaths, ...(await protectedFilesystemPaths(paths, policy))];
   const modes = new Map<AccessTarget, AccessMode[]>();
   for (const target of request.targets) {
     if (denied.some((path) => isWithin(path, target.requestedPath))) continue;
-    const available = await targetModes(
-      paths,
-      request.project,
-      target,
-      original,
-      policy,
-      packagePaths,
-    );
+    const available = await targetModes(paths, request.project, target, original, policy);
     if (available.length) modes.set(target, available);
   }
   return modes;
@@ -421,7 +374,17 @@ async function describeAccessRequest(
   liveGrant: boolean,
 ): Promise<string> {
   const action = TOOL_ACTIONS[request.tool] ?? `use ${request.tool}`;
+  const home = await canonicalPath(homedir());
+  const broad = targets.filter((target) => isBroadFilesystemScope(target.path, home));
   const footer = [
+    ...(broad.length
+      ? [
+          `Broad grant: ${listPaths(
+            broad.map((target) => target.path),
+            ", ",
+          )} includes all descendants that are not protected or blocked.`,
+        ]
+      : []),
     "Saved for this project. Remove it anytime with /safehouse.",
     ...(liveGrant
       ? [

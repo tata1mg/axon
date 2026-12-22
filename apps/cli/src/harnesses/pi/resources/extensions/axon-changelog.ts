@@ -23,6 +23,7 @@ export const AXON_RELEASES = [
 
 ### Changed
 - Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0.
+- Safehouse allows reading and writing everywhere by default, inside and outside the project and during startup; nothing is blocked. Use \`/safehouse\` to block paths or make them read-only. Approving a write below a read-only folder now takes effect right away.
 - Long sessions redraw and resize faster, including transcripts with box drawing or non-ASCII text, and editing a long prompt no longer lags.
 - \`@\` file completion inserts plain paths, without the \`@\`.
 - Markdown links to existing files open from the terminal.

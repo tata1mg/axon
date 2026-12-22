@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   editFilesystemPreferences,
   type FilesystemPreferences,
+  projectPathAccess,
+  protectedFilesystemPaths,
   validateFilesystemPreferences,
 } from "../src/axon-safehouse/filesystem.ts";
-import { installedPackagePaths, type PackageScanCache } from "../src/axon-safehouse/packages.ts";
 import type { AxonSafehousePolicy } from "../src/axon-safehouse/policy.ts";
 import { startAuthenticatedRequestRelay } from "../src/cli/auth/request-relay.ts";
 import { resolveAxonPaths } from "../src/product/paths.ts";
@@ -17,7 +18,6 @@ beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "axon-safehouse-fs-")));
 });
 afterEach(async () => {
-  await chmod(join(root, "project", "locked"), 0o755).catch(() => {});
   await rm(root, { recursive: true, force: true });
 });
 
@@ -33,51 +33,46 @@ function preferences(overrides: Partial<FilesystemPreferences> = {}): Filesystem
   };
 }
 
-describe("Axon Safehouse package scan", () => {
-  test("workspace links stay editable while external package links stay protected", async () => {
+describe("Axon Safehouse default access", () => {
+  test("nothing is blocked by default, inside or outside the project", () => {
     const project = join(root, "project");
-    const library = join(project, "packages", "lib");
-    const external = join(root, "global-store", "tool");
-    await mkdir(join(project, "node_modules", "@org"), { recursive: true });
-    await mkdir(library, { recursive: true });
-    await mkdir(external, { recursive: true });
-    await symlink(library, join(project, "node_modules", "@org", "lib"));
-    await symlink(project, join(project, "node_modules", "self"));
-    await symlink(external, join(project, "node_modules", "tool"));
-
-    const protectedPaths = await installedPackagePaths(join(root, "home"), [project]);
-
-    expect(protectedPaths).toContain(join(project, "node_modules"));
-    expect(protectedPaths).toContain(external);
-    expect(protectedPaths).not.toContain(library);
-    expect(protectedPaths).not.toContain(project);
+    for (const path of [project, join(root, "other"), "/", homedir(), join(homedir(), ".aws")])
+      expect(projectPathAccess(project, preferences(), path)).toEqual({ read: true, write: true });
   });
 
-  test("skips unreadable directories instead of failing the launch", async () => {
-    const project = join(root, "project");
-    await mkdir(join(project, "locked", "data"), { recursive: true });
-    await mkdir(join(project, "app", "node_modules"), { recursive: true });
-    await chmod(join(project, "locked"), 0o000);
-
-    const protectedPaths = await installedPackagePaths(join(root, "home"), [project]);
-
-    expect(protectedPaths).toContain(join(project, "app", "node_modules"));
+  test("only the permission store and backend-protected paths are protected", async () => {
+    const paths = resolveAxonPaths({ HOME: join(root, "home") });
+    const secret = join(root, "secret");
+    expect(await protectedFilesystemPaths(paths)).toEqual([
+      join(paths.home, "axon-safehouse", "filesystem"),
+      join(paths.home, "axon-safehouse", "profiles"),
+    ]);
+    expect(
+      await protectedFilesystemPaths(paths, { protectedPaths: [secret] } as AxonSafehousePolicy),
+    ).toContain(secret);
   });
 
-  test("shares one scan per root set until the cache is cleared", async () => {
+  test("user restrictions narrow the default; a narrower write grant wins", () => {
     const project = join(root, "project");
-    await mkdir(join(project, "a", "node_modules"), { recursive: true });
-    const cache: PackageScanCache = new Map();
-
-    const first = await installedPackagePaths(join(root, "home"), [project], cache);
-    await mkdir(join(project, "b", "vendor"), { recursive: true });
-    expect(await installedPackagePaths(join(root, "home"), [project], cache)).toEqual(first);
-    expect(cache.size).toBe(1);
-
-    cache.clear();
-    expect(await installedPackagePaths(join(root, "home"), [project], cache)).toContain(
-      join(project, "b", "vendor"),
-    );
+    const shared = join(root, "shared");
+    const output = join(shared, "output");
+    const secret = join(root, "secret");
+    const rules = preferences({ readPaths: [shared], writePaths: [output], denyPaths: [secret] });
+    expect(projectPathAccess(project, rules, join(shared, "a"))).toEqual({
+      read: true,
+      write: false,
+    });
+    expect(projectPathAccess(project, rules, join(output, "a"))).toEqual({
+      read: true,
+      write: true,
+    });
+    expect(projectPathAccess(project, rules, join(secret, "a"))).toEqual({
+      read: false,
+      write: false,
+    });
+    const readOnly = preferences({ projectMode: "read-only", writePaths: [join(project, "out")] });
+    expect(projectPathAccess(project, readOnly, join(project, "out", "a")).write).toBe(false);
+    expect(projectPathAccess(project, readOnly, join(root, "other")).write).toBe(true);
   });
 });
 

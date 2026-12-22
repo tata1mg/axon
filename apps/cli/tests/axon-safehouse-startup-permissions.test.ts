@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { protectedFilesystemPaths } from "../src/axon-safehouse/filesystem.ts";
+import type { AxonSafehousePolicy } from "../src/axon-safehouse/policy.ts";
 import {
   AxonSafehouseProtectedPathPermissionError,
   prepareSafehouseWithPermissionRetry,
@@ -26,7 +27,9 @@ test.skipIf(process.getuid?.() === 0)(
       await mkdir(target, { recursive: true });
       await symlink(target, link);
       await chmod(parent, 0o000);
-      const paths = { ...resolveAxonPaths({ HOME: root }), sharedAuthDirectory: link };
+      const paths = resolveAxonPaths({ HOME: root });
+      // Nothing is protected by default; a backend-protected path must still resolve.
+      const policy = { protectedPaths: [link] } as unknown as AxonSafehousePolicy;
       const retry = mock(async (error: AxonSafehouseProtectedPathPermissionError) => {
         expect(error.exitStatus).toBe(LAUNCHER_EXIT_STATUS.profileFailure);
         expect(error.message).toContain(link);
@@ -36,7 +39,7 @@ test.skipIf(process.getuid?.() === 0)(
         return true;
       });
       const resolved = await prepareSafehouseWithPermissionRetry(
-        () => protectedFilesystemPaths(paths),
+        () => protectedFilesystemPaths(paths, policy),
         retry,
       );
       expect(resolved).toContain(target);

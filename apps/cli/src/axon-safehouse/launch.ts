@@ -15,11 +15,13 @@ import { axonSafehouseEnvironment, createAxonSafehouseHelperEnvironment } from "
 import {
   canonicalPath,
   type FilesystemPreferences,
+  filesystemControlDirectories,
   GIT_USER_PATHS,
   isBlockedProjectDirectory,
   isWithin,
   MCP_USER_PATHS,
   PI_STATE_FILES,
+  projectPathAccess,
   protectedFilesystemPaths,
   readFilesystemPreferences,
   validateFilesystemPreferences,
@@ -27,7 +29,6 @@ import {
 } from "./filesystem.ts";
 import { createGitHubCredentialBridge, type GitHubCredentialBridge } from "./github.ts";
 import { type NetworkProxy, startNetworkProxy } from "./package-proxy.ts";
-import { installedPackagePaths, PACKAGE_WRITE_FILTERS, type PackageScanCache } from "./packages.ts";
 import { type AxonSafehouseAuthorization, axonSafehouseFailure } from "./policy.ts";
 import { restrictFilesystemGrants, restrictSafehouseBaseline } from "./profile.ts";
 import { ensureSafehouseRuntime, generateSafehousePolicy } from "./runtime.ts";
@@ -137,12 +138,12 @@ async function gitMetadata(project: string): Promise<string[]> {
 export interface AxonSafehouseResources {
   readonly baseline: string;
   readonly runDirectory: string;
+  /** Launcher-owned compiled profiles, outside the agent-writable Axon home. */
+  readonly profileDirectory: string;
   readonly temporary: string;
   readonly networkProxies: Map<string, Promise<NetworkProxy>>;
   readonly certificateEnvironment: NodeJS.ProcessEnv;
   readonly github?: GitHubCredentialBridge;
-  /** Package-root scans shared by this invocation's profiles; cleared on settings changes. */
-  readonly packageScans: PackageScanCache;
   dispose(): void;
 }
 
@@ -199,11 +200,16 @@ export async function createAxonSafehouseResources(
   const runs = join(paths.home, "axon-safehouse", "runs");
   await privateDirectory(runs);
   const runDirectory = await mkdtemp(join(runs, "session-"));
+  const profileDirectory = join(
+    filesystemControlDirectories(paths).profiles,
+    basename(runDirectory),
+  );
   const networkProxies = new Map<string, Promise<NetworkProxy>>();
   const github = createGitHubCredentialBridge(runDirectory, await canonicalPath(homedir()));
   try {
     const temporary = join(runDirectory, "tmp");
     await privateDirectory(temporary);
+    await privateDirectory(profileDirectory);
     const baseline = restrictSafehouseBaseline(
       await generateSafehousePolicy(runtime, await canonicalPath(homedir()), runDirectory),
     );
@@ -215,11 +221,11 @@ export async function createAxonSafehouseResources(
     return {
       baseline,
       runDirectory,
+      profileDirectory,
       temporary,
       networkProxies,
       certificateEnvironment,
       github,
-      packageScans: new Map(),
       dispose() {
         if (disposed) return;
         disposed = true;
@@ -231,11 +237,13 @@ export async function createAxonSafehouseResources(
           );
         networkProxies.clear();
         rmSync(runDirectory, { force: true, recursive: true });
+        rmSync(profileDirectory, { force: true, recursive: true });
       },
     };
   } catch (error) {
     github.clear();
     rmSync(runDirectory, { force: true, recursive: true });
+    rmSync(profileDirectory, { force: true, recursive: true });
     throw error;
   }
 }
@@ -249,8 +257,6 @@ export async function createAxonSafehouseLaunchSpec(
 ): Promise<AxonSafehouseLaunchSpec> {
   const { policy } = authorization;
   const purpose = options.purpose ?? "session";
-  const brokeredSession =
-    purpose === "session" && specification.environment["PI_AXON_SAFEHOUSE_OPERATIONS"] === "1";
   const catalogOnly = options.catalogOnly === true && purpose === "session";
   const catalogDirectory = catalogOnly ? options.resources?.temporary : undefined;
   if (catalogOnly && !catalogDirectory)
@@ -405,6 +411,11 @@ export async function createAxonSafehouseLaunchSpec(
     const rules = [
       ";; Axon security boundary: replace all Safehouse filesystem/network grants.",
       '(deny file-read* file-write* (subpath "/"))',
+      // Default access: every purpose (startup, chat, tools) can read and write the whole
+      // filesystem, inside and outside the project. Only the user's own restrictions
+      // (blocked or read-only paths, a read-only project), backend-protected paths and
+      // Axon's permission store are carved out of this and every other grant below.
+      '(allow file-read* file-write* (subpath "/"))',
       // dyld and system symlink resolution need directory-root reads, not just stat().
       '(allow file-read* (literal "/") (literal "/etc") (literal "/var"))',
       // No network policy gates: TCP/UDP, listeners and Unix sockets are available
@@ -468,7 +479,6 @@ export async function createAxonSafehouseLaunchSpec(
     // Managed Axon storage is writable below; external runtime locations need reads too.
     for (const path of [paths.piRuntime, paths.runtime, paths.pi])
       rules.push(...(await readGrant(path)));
-    const runtimePackagePaths: string[] = [];
     // Git can resolve to a user-installed shim (for example ~/.git-ai/bin/git).
     // Grant the executable and its symlink, never its whole PATH directory.
     for (const binary of [
@@ -488,7 +498,6 @@ export async function createAxonSafehouseLaunchSpec(
       });
       if (executable) {
         const actual = await canonicalPath(executable);
-        runtimePackagePaths.push(actual);
         if (executable !== actual) {
           // Seatbelt checks the symlink before resolving its already-granted target.
           rules.push(
@@ -499,7 +508,6 @@ export async function createAxonSafehouseLaunchSpec(
         // Version-managed runtimes need their adjacent libraries as well as bin/.
         const root = binary === "node" || binary === "python3" ? dirname(dirname(actual)) : actual;
         if (!isWithin(root, home) && root !== parse(root).root && !isWithin(project, root)) {
-          runtimePackagePaths.push(root);
           rules.push(...(await readGrant(root)));
         }
       }
@@ -530,17 +538,17 @@ export async function createAxonSafehouseLaunchSpec(
       ...ancestorRules(project, "file-read*"),
       projectAccess
         ? pathRule(
-            purpose !== "administration" && preferences.projectMode === "read-write"
+            preferences.projectMode === "read-write"
               ? "allow file-read* file-write*"
               : "allow file-read*",
             project,
           )
         : `(allow file-read-metadata (literal ${quoted(project)}))`,
     );
-    // Shared agent configuration and user tools are session defaults, not
-    // provisioning grants. Explicit denials and brokered write restrictions still win.
+    // Shared agent configuration and user tools stay writable even below a user's
+    // read-only scope (see requiredWritePaths). Explicit denials still win.
     const userWritePaths = projectAccess ? USER_WRITE_PATHS.map((path) => join(home, path)) : [];
-    // Backend grants share that scope and downgrade; they never revoke other access.
+    // Backend grants add to the default; they never revoke other access.
     const policyReadPaths = projectAccess ? await policyGrantPaths(policy.readPaths, home) : [];
     const policyWritePaths = projectAccess ? await policyGrantPaths(policy.writePaths, home) : [];
     for (const [entries, operation] of [
@@ -552,13 +560,7 @@ export async function createAxonSafehouseLaunchSpec(
     ] as const) {
       for (const entry of entries) {
         const path = await canonicalPath(entry);
-        rules.push(
-          ...ancestorRules(path),
-          pathRule(
-            brokeredSession || purpose === "administration" ? "allow file-read*" : operation,
-            path,
-          ),
-        );
+        rules.push(...ancestorRules(path), pathRule(operation, path));
       }
     }
     const repositories = projectAccess
@@ -576,12 +578,13 @@ export async function createAxonSafehouseLaunchSpec(
       await Promise.all(
         repositories.map(async (path) => {
           try {
-            const writable =
-              path === project
-                ? preferences.projectMode === "read-write"
-                : policyWritePaths.includes(path) || preferences.writePaths.includes(path);
+            // Git follows the repository's effective access under the user's restrictions.
+            const writable = projectPathAccess(project, preferences, path).write;
             return (await stat(path)).isDirectory()
-              ? (await gitMetadata(path)).map((metadataPath) => ({ path: metadataPath, writable }))
+              ? (await gitMetadata(path)).map((metadataPath) => ({
+                  path: metadataPath,
+                  writable: writable && projectPathAccess(project, preferences, metadataPath).write,
+                }))
               : [];
           } catch (error) {
             // A granted path removed since approval has no metadata to expose.
@@ -601,11 +604,7 @@ export async function createAxonSafehouseLaunchSpec(
       rules.push(
         ...ancestorRules(path),
         pathRule(
-          (!brokeredSession || isWithin(project, path)) &&
-            purpose !== "administration" &&
-            !readOnlyMetadata.includes(path)
-            ? "allow file-read* file-write*"
-            : "allow file-read*",
+          readOnlyMetadata.includes(path) ? "allow file-read*" : "allow file-read* file-write*",
           path,
         ),
       );
@@ -613,65 +612,8 @@ export async function createAxonSafehouseLaunchSpec(
     for (const path of protectedPaths) {
       rules.push(pathRule("deny file-read* file-write*", await canonicalPath(path)));
     }
-    // Project dependencies are editable just like project source. Only external
-    // package stores need write protection; do not recursively scan the working
-    // tree during startup merely to find .venv or node_modules to make read-only.
-    const dependencyPaths = [
-      ...runtimePackagePaths,
-      ...(await installedPackagePaths(
-        home,
-        // An explicitly approved home/root must not trigger a recursive scan of the
-        // whole machine before startup. Conventional package stores and component
-        // filters still protect installed code, including dependency trees created later.
-        [
-          ...repositories.filter(
-            (path) =>
-              path !== parse(path).root && !isWithin(path, home) && !isWithin(path, axonHome),
-          ),
-          ...userWritePaths,
-        ],
-        resources.packageScans,
-      )),
-    ].filter((path) => !isWithin(axonHome, path));
-    for (const path of dependencyPaths) rules.push(...(await readGrant(path)));
-    // Match existing trees by canonical path and future trees by path component.
-    // Every broad grant, including /var, must exclude these installed dependencies.
-    const packageWriteDenials = dependencyPaths.filter(
-      (path) => !provisioning || !writePaths.some((target) => isWithin(path, target)),
-    );
-    // Package-name filters must not make the project or Axon storage read-only.
-    // This includes dependency trees created after the session starts. Explicit
-    // user/admin denies and read-only project preferences still take precedence.
-    const packageFilterExclusions = [
-      axonHome,
-      ...(projectAccess ? [project] : []),
-      ...writePaths,
-      ...(purpose === "session" || purpose === "operation" ? [temporary] : []),
-    ];
-    const provisioningPackageFilters = PACKAGE_WRITE_FILTERS.map((filter) =>
-      packageFilterExclusions.length
-        ? `(require-all ${filter} ${packageFilterExclusions.map((path) => `(require-not (subpath ${quoted(path)}))`).join(" ")})`
-        : filter,
-    );
-    for (const path of packageWriteDenials) rules.push(pathRule("deny file-write*", path));
-    for (const filter of provisioningPackageFilters) rules.push(`(deny file-write* ${filter})`);
-    const managedCodePaths = (
-      await Promise.all(
-        [
-          paths.piRuntime,
-          paths.runtime,
-          join(paths.pi, "npm"),
-          join(paths.pi, "git"),
-          join(paths.pi, "bin"),
-          join(paths.pi, "extensions"),
-          join(paths.home, "axon-safehouse", "runtime"),
-        ].map((path) => canonicalPath(path)),
-      )
-    ).filter((path) => !isWithin(axonHome, path));
-    for (const path of managedCodePaths) {
-      const canonical = await canonicalPath(path);
-      if (!writePaths.includes(canonical)) rules.push(pathRule("deny file-write*", canonical));
-    }
+    // Installed packages, project dependencies and Axon's runtimes are not write-protected:
+    // the default grant covers them like any other path, subject to the user's restrictions.
     const provisioningRules = writePaths.flatMap((path) => [
       ...ancestorRules(path),
       pathRule("allow file-read* file-write*", path),
@@ -692,80 +634,83 @@ export async function createAxonSafehouseLaunchSpec(
       ...preferences.denyPaths,
       ...(!githubAccess ? [await canonicalPath(github.directory)] : []),
     ];
-    const managedWriteDenials = provisioning
-      ? managedCodePaths.filter((path) => !writePaths.some((target) => isWithin(path, target)))
-      : managedCodePaths;
-    const metadataWriteDenials = purpose === "administration" ? metadata : readOnlyMetadata;
-    // Approving a broad project does not make the chat a writer for the whole tree.
-    // Its existing state, temp, Git/MCP and device grants must remain usable even
-    // when they sit below a brokered or read-only home/root project.
-    const broadProject =
-      projectAccess &&
-      (project === parse(project).root || isWithin(project, home) || isWithin(project, axonHome));
-    const requiredWritePaths = broadProject
-      ? await Promise.all(
+    // A user's read-only scope (even / or home) must not take writes away from Axon's
+    // own state and scratch, the whitelisted user paths above, or devices. An explicit
+    // rule on exactly one of those paths is still the user's choice and applies.
+    const requiredWritePaths = [
+      ...new Set(
+        await Promise.all(
           [
             ...writableDirectories,
-            ...GIT_USER_PATHS.map((path) => join(home, path)),
-            ...MCP_USER_PATHS.map((path) => join(home, path)),
+            ...(!catalogOnly && purpose !== "probe"
+              ? GIT_USER_PATHS.map((path) => join(home, path))
+              : []),
+            ...(!catalogOnly && (purpose === "session" || purpose === "operation")
+              ? MCP_USER_PATHS.map((path) => join(home, path))
+              : []),
+            ...userWritePaths,
             "/dev",
           ].map((path) => canonicalPath(path)),
-        )
-      : [];
-    const projectWriteFilter = (path: string): string => {
+        ),
+      ),
+    ];
+    const writeScopeFilter = (path: string, narrower: readonly string[] = []): string => {
       const filter = `(subpath ${quoted(path)})`;
-      const exceptions =
-        broadProject && path === project
-          ? requiredWritePaths
-          : workflowStore
-            ? [workflowStore]
-            : [];
+      const exceptions = [...requiredWritePaths, ...narrower].filter(
+        (root) => root !== path && isWithin(path, root),
+      );
       return exceptions.length
-        ? `(require-all ${filter} ${exceptions.map((exception) => `(require-not (subpath ${quoted(exception)}))`).join(" ")})`
+        ? `(require-all ${filter} ${exceptions.map((root) => `(require-not (subpath ${quoted(root)}))`).join(" ")})`
         : filter;
     };
-    // Workflow leases and journals are session-owned even with a parent grant.
-    // Explicit read-only paths, blocks and code protections still win.
-    const brokeredWriteFilters = brokeredSession
-      ? [project, ...policyWritePaths, ...preferences.writePaths, ...metadata].map(
-          projectWriteFilter,
+    // A read-only project cannot be overridden by a narrower grant (switch the project
+    // to read/write instead); required Axon paths below it stay writable.
+    const readOnlyProjectFilters =
+      projectAccess && preferences.projectMode === "read-only" ? [writeScopeFilter(project)] : [];
+    // A read-only path never takes writes away from a narrower approved write scope or
+    // the read/write project inside it. A more specific read-only path still wins.
+    const explicitWriteRoots = [
+      ...preferences.writePaths,
+      ...(projectAccess && preferences.projectMode === "read-write" ? [project] : []),
+    ];
+    const readOnlyGrantFilters = projectAccess
+      ? preferences.readPaths.map((path) =>
+          writeScopeFilter(
+            path,
+            explicitWriteRoots.filter((root) => root !== path),
+          ),
         )
       : [];
-    const readOnlyProject = projectAccess && preferences.projectMode === "read-only";
-    const readOnlyProjectFilters =
-      readOnlyProject && broadProject ? [projectWriteFilter(project)] : [];
-    const deniedWritePaths = [
-      ...deniedReadPaths,
-      ...preferences.readPaths,
-      ...(readOnlyProject && !broadProject ? [project] : []),
-      ...managedWriteDenials,
-      ...metadataWriteDenials,
-      ...dependencyPaths,
-    ];
+    // Even with full filesystem access, the agent cannot move or replace the ancestors of
+    // the launcher-owned permission store or profile directory. Children stay writable.
+    const controlAncestors = new Set<string>();
+    for (const control of Object.values(filesystemControlDirectories(paths))) {
+      let path = await canonicalPath(control);
+      while (dirname(path) !== path) {
+        path = dirname(path);
+        controlAncestors.add(`(literal ${quoted(path)})`);
+      }
+    }
+    const deniedWritePaths = [...deniedReadPaths, ...readOnlyMetadata];
     const restrictedRules = restrictFilesystemGrants(
       [...new Set(rules)],
       deniedReadPaths,
       deniedWritePaths,
       [],
-      [...brokeredWriteFilters, ...readOnlyProjectFilters, ...provisioningPackageFilters],
+      [...readOnlyProjectFilters, ...readOnlyGrantFilters, ...controlAncestors],
     );
-    // Explicit package grants must not inherit session-only read-only exclusions.
-    // Backend/user denies, managed code and the project's Git metadata still win.
+    // Explicit provisioning targets must not inherit the user's read-only exclusions.
+    // Backend/user denies, the permission store and read-only Git metadata still win.
     restrictedRules.push(
       ...restrictFilesystemGrants(
         provisioningRules,
         deniedReadPaths,
-        [
-          ...deniedReadPaths,
-          ...managedWriteDenials,
-          ...metadataWriteDenials,
-          ...packageWriteDenials,
-        ],
+        deniedWritePaths,
         [],
-        provisioningPackageFilters,
+        [...controlAncestors],
       ),
     );
-    const profile = join(runDirectory, `profile-${crypto.randomUUID()}.sb`);
+    const profile = join(resources.profileDirectory, `profile-${crypto.randomUUID()}.sb`);
     await writeFile(profile, `${baseline}\n${restrictedRules.join("\n")}\n`, {
       mode: 0o400,
       flag: "wx",

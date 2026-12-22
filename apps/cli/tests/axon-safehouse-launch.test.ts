@@ -3,6 +3,13 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  canonicalPath,
+  editFilesystemPreferences,
+  type FilesystemOperation,
+  readFilesystemPreferences,
+  saveFilesystemPreferences,
+} from "../src/axon-safehouse/filesystem.ts";
+import {
   type AxonSafehouseResources,
   createAxonSafehouseLaunchSpec,
 } from "../src/axon-safehouse/launch.ts";
@@ -16,15 +23,17 @@ beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "axon-safehouse-launch-")));
   const runDirectory = join(root, "run");
   const temporary = join(runDirectory, "tmp");
+  const profileDirectory = join(root, "profiles");
   await mkdir(temporary, { recursive: true });
+  await mkdir(profileDirectory);
   resources = {
     // Test only: a permissive baseline so the Axon rules alone decide file access.
     baseline: "(version 1)\n(allow default)",
     runDirectory,
+    profileDirectory,
     temporary,
     networkProxies: new Map(),
     certificateEnvironment: {},
-    packageScans: new Map(),
     dispose() {},
   };
 });
@@ -69,13 +78,12 @@ async function administration(cwd: string) {
 }
 
 describe("Axon Safehouse package administration", () => {
-  test("global package commands from home run without project access", async () => {
+  test("global package commands from home run in a private directory", async () => {
     const home = await realpath(homedir());
     const { paths, wrapped, profile } = await administration(home);
 
     // The real sandbox-exec probe compiled this profile; Pi starts in a private directory.
     expect(wrapped.cwd).toBe(await realpath(resources.temporary));
-    expect(profile).not.toContain(`(subpath ${JSON.stringify(home)})`);
     expect(profile).not.toContain(JSON.stringify(join(home, ".pi")));
     // Grants are wrapped in require-all/require-not clauses, so match the granted subpaths.
     expect(profile).toContain(`(subpath ${JSON.stringify(join(await realpath(paths.pi), "npm"))})`);
@@ -107,16 +115,25 @@ describe("Axon Safehouse package administration", () => {
   });
 });
 
-describe("Axon Safehouse backend filesystem grants", () => {
+describe("Axon Safehouse filesystem access", () => {
   async function prepare(
     purpose: "session" | "operation" | "administration" | "provision",
-    policy: Partial<AxonSafehouseAuthorization["policy"]>,
+    overrides: Partial<AxonSafehouseAuthorization["policy"]> = {},
     environment: Record<string, string> = {},
+    rules: readonly [FilesystemOperation, string][] = [],
   ) {
     const project = join(root, "project");
     await mkdir(project, { recursive: true });
     const paths = resolveAxonPaths({ HOME: join(root, "home") });
     await mkdir(paths.pi, { recursive: true });
+    const policy = { ...authorization.policy, ...overrides };
+    if (rules.length) {
+      const original = await readFilesystemPreferences(paths, project);
+      let draft = original;
+      for (const [operation, value] of rules)
+        draft = await editFilesystemPreferences(paths, project, draft, operation, value, policy);
+      await saveFilesystemPreferences(paths, project, draft, original, policy);
+    }
     return createAxonSafehouseLaunchSpec(
       {
         executable: "/usr/bin/true",
@@ -125,7 +142,7 @@ describe("Axon Safehouse backend filesystem grants", () => {
         environment: { PATH: "/usr/bin:/bin", ...environment },
       },
       paths,
-      { policy: { ...authorization.policy, ...policy } },
+      { policy },
       { purpose, resources },
     );
   }
@@ -140,56 +157,145 @@ describe("Axon Safehouse backend filesystem grants", () => {
     const prefix = `(allow ${operation} (require-all (require-any (subpath ${JSON.stringify(path)}))`;
     return profile.find((rule) => rule.startsWith(prefix));
   }
+  function run(wrapped: LaunchSpec, script: string, path: string): number | null {
+    return Bun.spawnSync(
+      [
+        wrapped.executable,
+        ...wrapped.arguments.slice(0, 2),
+        "/bin/sh",
+        "-c",
+        script,
+        "probe",
+        path,
+      ],
+      { cwd: wrapped.cwd, env: wrapped.environment, stdout: "ignore", stderr: "ignore" },
+    ).exitCode;
+  }
+  const read = 'IFS= read -r line < "$1"';
+  const write = 'printf "%s\n" edited > "$1"';
   async function directories() {
     const shared = join(root, "shared");
     const output = join(root, "output");
     await mkdir(shared, { recursive: true });
     await mkdir(output, { recursive: true });
-    return { shared, output, policy: { readPaths: [shared], writePaths: [output] } };
+    return { shared, output };
   }
   const brokered = {
     PI_AXON_AUTH_RELAY_URL: "http://127.0.0.1:12345",
     PI_AXON_SAFEHOUSE_OPERATIONS: "1",
   };
 
-  test("sessions may write the workflow engine's store, but not the rest of ~/.pi", async () => {
+  test("every purpose can read and write the whole filesystem by default", async () => {
+    for (const [purpose, environment] of [
+      ["session", brokered],
+      ["operation", {}],
+      ["administration", {}],
+      ["provision", {}],
+    ] as const) {
+      const profile = await launch(purpose, {}, environment);
+      expect(grant(profile, "file-read*", "/")).toBeDefined();
+      const writeRule = grant(profile, "file-write*", "/");
+      expect(writeRule).toBeDefined();
+      // Only Axon's own permission store and compiled profiles are carved out.
+      expect(writeRule).toContain('/axon-safehouse/filesystem"');
+      expect(writeRule).toContain('/axon-safehouse/profiles"');
+      expect(writeRule).not.toContain(JSON.stringify(join(await realpath(homedir()), ".aws")));
+    }
+  });
+
+  test("a real worker reads and writes outside the project without any approval", async () => {
+    const { shared } = await directories();
+    const file = join(shared, "fixture.txt");
+    await Bun.write(file, "fixture\n");
+    const wrapped = await prepare("operation");
+    expect(run(wrapped, read, file)).toBe(0);
+    expect(run(wrapped, write, file)).toBe(0);
+    expect(run(wrapped, write, join(shared, "created.txt"))).toBe(0);
+    expect(run(wrapped, 'ls -A "$1"', root)).toBe(0);
+    expect(await Bun.file(file).text()).toBe("edited\n");
+  });
+
+  test("a brokered chat writes the project and other paths like its tools", async () => {
+    const { output } = await directories();
+    const profile = await launch("session", {}, brokered);
+    const project = join(root, "project");
+    expect(grant(profile, "file-write*", project)).toBeDefined();
+    expect(grant(profile, "file-write*", project)).not.toContain(
+      `(require-not (subpath ${JSON.stringify(project)}))`,
+    );
+    expect(grant(profile, "file-write*", "/")).not.toContain(JSON.stringify(output));
+  });
+
+  test("user restrictions apply, and an approved narrower write grant takes effect", async () => {
+    const { shared, output } = await directories();
+    const file = join(shared, "fixture.txt");
+    const blocked = join(output, "secret.txt");
+    await Bun.write(file, "fixture\n");
+    await Bun.write(blocked, "secret\n");
+
+    const restricted = await prepare("operation", {}, {}, [
+      ["allow-read", shared],
+      ["deny", output],
+    ]);
+    expect(run(restricted, read, file)).toBe(0);
+    expect(run(restricted, write, file)).not.toBe(0);
+    expect(run(restricted, read, blocked)).not.toBe(0);
+    expect(run(restricted, write, blocked)).not.toBe(0);
+
+    // The access prompt saves a narrower write grant; the next worker must honour it.
+    const approved = await prepare("operation", {}, {}, [["allow-write", file]]);
+    expect(run(approved, write, file)).toBe(0);
+    expect(run(approved, write, join(shared, "not-approved.txt"))).not.toBe(0);
+    expect(await Bun.file(file).text()).toBe("edited\n");
+  });
+
+  test("a read-only / keeps the project, Axon state, temp and whitelisted paths writable", async () => {
+    const project = join(root, "project");
+    const profile = await launch("operation", {}, {}, [["allow-read", "/"]]);
+    expect(grant(profile, "file-read*", "/")).toBeDefined();
+    const writeRule = grant(profile, "file-write*", "/");
+    expect(writeRule).toContain('(require-not (require-all (subpath "/") (require-not (subpath ');
+    for (const exception of [
+      project,
+      resources.temporary,
+      await canonicalPath(join(homedir(), ".gitconfig")),
+    ])
+      expect(writeRule).toContain(`(require-not (subpath ${JSON.stringify(exception)}))`);
+    expect(grant(profile, "file-write*", project)).toBeDefined();
+  });
+
+  test("a read-only project still lets tools write outside it", async () => {
+    const { shared } = await directories();
+    const project = join(root, "project");
+    const inside = join(project, "notes.txt");
+    const outside = join(shared, "notes.txt");
+    await Bun.write(inside, "x\n");
+    await Bun.write(outside, "x\n");
+    const wrapped = await prepare("operation", {}, {}, [["mode", "read-only"]]);
+    expect(run(wrapped, read, inside)).toBe(0);
+    expect(run(wrapped, write, inside)).not.toBe(0);
+    expect(run(wrapped, write, outside)).toBe(0);
+    expect(run(wrapped, write, join(resources.temporary, "scratch"))).toBe(0);
+  });
+
+  test("the permission store stays out of reach even with full access", async () => {
+    const paths = resolveAxonPaths({ HOME: join(root, "home") });
+    const store = join(paths.home, "axon-safehouse", "filesystem");
+    await mkdir(store, { recursive: true });
+    const wrapped = await prepare("operation");
+    expect(run(wrapped, write, join(store, "forged.json"))).not.toBe(0);
+    expect(run(wrapped, 'mv "$1" "$1.moved"', dirname(store))).not.toBe(0);
+    // The rest of Axon's home stays writable.
+    expect(run(wrapped, write, join(paths.home, "note.txt"))).toBe(0);
+  });
+
+  test("sessions may write the workflow engine's store", async () => {
     const store = join(await realpath(homedir()), ".pi", "workflows");
     const session = (await launch("session", {}, brokered)).join("\n");
     expect(session).toContain(`(subpath ${JSON.stringify(store)})`);
-    expect(session).not.toContain(`(subpath ${JSON.stringify(dirname(store))})`);
-    expect((await launch("operation", {})).join("\n")).not.toContain(JSON.stringify(store));
-  });
-
-  test("operations get backend read-only and read/write grants", async () => {
-    const { shared, output, policy } = await directories();
-    const profile = await launch("operation", policy);
-
-    expect(grant(profile, "file-read*", shared)).toBeDefined();
-    expect(grant(profile, "file-write*", shared)).toBeUndefined();
-    expect(grant(profile, "file-read*", output)).toBeDefined();
-    expect(grant(profile, "file-write*", output)).toBeDefined();
-  });
-
-  test("backend read paths are plain grants, not write ceilings", async () => {
-    const { shared, output, policy } = await directories();
-    const profile = await launch("operation", policy);
-
-    // A write grant elsewhere is never narrowed by a backend read-only path.
-    expect(grant(profile, "file-write*", output)).not.toContain(
-      `(require-not (subpath ${JSON.stringify(shared)}))`,
+    expect((await launch("operation")).join("\n")).not.toContain(
+      `(subpath ${JSON.stringify(store)})`,
     );
-  });
-
-  test("brokered sessions and administration downgrade backend write paths to read-only", async () => {
-    for (const [purpose, environment] of [
-      ["session", brokered],
-      ["administration", {}],
-    ] as const) {
-      const { output, policy } = await directories();
-      const profile = await launch(purpose, policy, environment);
-      expect(grant(profile, "file-read*", output)).toBeDefined();
-      expect(grant(profile, "file-write*", output)).toBeUndefined();
-    }
   });
 
   test("Node starts in every sandbox", async () => {
@@ -197,80 +303,62 @@ describe("Axon Safehouse backend filesystem grants", () => {
     if (!node) throw new Error("Node.js is required");
     for (const purpose of ["session", "operation", "provision"] as const) {
       const wrapped = await prepare(purpose, {}, { ...brokered, PATH: process.env["PATH"] ?? "" });
-      const run = (...command: string[]) =>
-        Bun.spawnSync([wrapped.executable, ...wrapped.arguments.slice(0, 2), ...command], {
-          cwd: wrapped.cwd,
-          env: wrapped.environment,
-        });
-      const started = run(node, "-p", "'started'");
+      const started = Bun.spawnSync(
+        [wrapped.executable, ...wrapped.arguments.slice(0, 2), node, "-p", "'started'"],
+        { cwd: wrapped.cwd, env: wrapped.environment },
+      );
       expect(started.stderr.toString()).not.toContain("OpenSSL configuration error");
       expect(started.stdout.toString().trim()).toBe("started");
     }
   });
 
-  test("a real worker can read bundled and installed skills", async () => {
+  test("a real worker can read and update bundled and installed skills", async () => {
     const paths = resolveAxonPaths({ HOME: join(root, "home") });
     const bundled = join(paths.runtime, "1.0.0", "pi", "skills", "axon", "SKILL.md");
     const installed = join(paths.pi, "skills", "example", "SKILL.md");
     await Bun.write(bundled, "bundled\n");
     await Bun.write(installed, "installed\n");
-    const wrapped = await prepare("operation", {});
-    const run = (script: string, path: string) =>
-      Bun.spawnSync(
-        [
-          wrapped.executable,
-          ...wrapped.arguments.slice(0, 2),
-          "/bin/sh",
-          "-c",
-          script,
-          "probe",
-          path,
-        ],
-        { cwd: wrapped.cwd, env: wrapped.environment, stdout: "ignore", stderr: "ignore" },
-      ).exitCode;
-    const read = 'IFS= read -r line < "$1"';
-    expect(run(read, bundled)).toBe(0);
-    expect(run(read, installed)).toBe(0);
+    const wrapped = await prepare("operation");
+    expect(run(wrapped, read, bundled)).toBe(0);
+    expect(run(wrapped, read, installed)).toBe(0);
+    expect(run(wrapped, write, bundled)).toBe(0);
   });
 
-  test("provisioning never receives backend grants", async () => {
-    const { shared, output, policy } = await directories();
-    const profile = await launch("provision", policy);
-
-    expect(grant(profile, "file-read*", shared)).toBeUndefined();
-    expect(grant(profile, "file-read*", output)).toBeUndefined();
-  });
-
-  test("protected paths and installed packages stay excluded from backend write grants", async () => {
-    const { output, policy } = await directories();
+  test("backend-protected paths are excluded from every grant", async () => {
+    const { output } = await directories();
     const secret = join(output, "secret");
     await mkdir(secret);
-    await mkdir(join(output, "node_modules", "left-pad"), { recursive: true });
-    await Bun.write(join(output, "node_modules", "left-pad", "package.json"), "{}");
-    const profile = await launch("operation", { ...policy, protectedPaths: [secret] });
-
-    const write = grant(profile, "file-write*", output);
-    expect(write).toContain(`(require-not (subpath ${JSON.stringify(secret)}))`);
-    expect(write).toContain(
-      `(require-not (subpath ${JSON.stringify(join(output, "node_modules"))}))`,
-    );
-    expect(grant(profile, "file-read*", output)).toContain(
-      `(require-not (subpath ${JSON.stringify(secret)}))`,
-    );
+    const profile = await launch("operation", { protectedPaths: [secret] });
+    for (const operation of ["file-read*", "file-write*"])
+      expect(grant(profile, operation, "/")).toContain(
+        `(require-not (subpath ${JSON.stringify(secret)}))`,
+      );
   });
 
-  test("Git metadata follows the backend grant's access", async () => {
-    const { shared, output, policy } = await directories();
+  test("installed packages are writable like any other path", async () => {
+    const { output } = await directories();
+    const manifest = join(output, "node_modules", "left-pad", "package.json");
+    await Bun.write(manifest, "{}");
+    const profile = await launch("operation");
+    expect(profile.join("\n")).not.toContain("node_modules");
+    expect(run(await prepare("operation"), write, manifest)).toBe(0);
+  });
+
+  test("Git metadata follows the user's read-only rule", async () => {
+    const { shared, output } = await directories();
     await mkdir(join(shared, ".git"));
     await mkdir(join(output, ".git"));
-    const profile = await launch("operation", policy);
+    const profile = await launch("operation", {}, {}, [
+      ["allow-read", shared],
+      ["allow-write", output],
+    ]);
 
     expect(grant(profile, "file-write*", join(output, ".git"))).toBeDefined();
     expect(grant(profile, "file-read*", join(shared, ".git"))).toBeDefined();
     expect(grant(profile, "file-write*", join(shared, ".git"))).toBeUndefined();
   });
 
-  test("grants of the filesystem root or home directory are rejected", async () => {
+  test("backend grants of the filesystem root or home directory are rejected", async () => {
     for (const policy of [
       { readPaths: ["/"] },
       { writePaths: ["~/"] },
