@@ -130,6 +130,8 @@ test("asks once, in plain language, and keeps the path blocked on No", async () 
   expect(text).toContain(file);
   expect(text).toContain("Saved for this project. Remove it anytime with /safehouse.");
   expect(text).toContain("Allow it?");
+  expect(text).toContain("file and shell tools retry once");
+  expect(text).toContain("any earlier changes may be repeated");
   expect(text).toContain("Kept blocked. Nothing changed.");
   // Live grants continue in place, so the restart note and the old repeated question are gone.
   expect(text).not.toContain("restarts");
@@ -181,6 +183,7 @@ test.each(["/", homedir()])(
     expect(await request(`mkdir: ${child}: Permission denied`)).toBeUndefined();
     const approval = await review(approved, "allow-read");
     expect(approval.saved).toBe(true);
+    expect(approval.retry).toBe(true);
     const saved = await readFilesystemPreferences(paths, project);
     expect(saved.readPaths).toEqual([await realpath(scope)]);
     expect((await readFilesystemPreferences(paths, otherProject)).readPaths).toEqual([]);
@@ -237,6 +240,7 @@ test("a narrower write approval does not upgrade its read-only parent", async ()
     { signal: new AbortController().signal, authorize, liveGrant: true },
   );
   expect(granted.saved).toBe(true);
+  expect(granted.retry).toBe(true);
   const saved = await readFilesystemPreferences(paths, project);
   expect(saved.readPaths).toEqual([external]);
   expect(saved.writePaths).toEqual([file]);
@@ -428,6 +432,7 @@ test("one review covers every blocked path in a command, and tells the model exa
   const saved = await readFilesystemPreferences(paths, project);
   expect([...saved.readPaths].sort()).toEqual([...siblings].sort());
   expect(decision.saved).toBe(true);
+  expect(decision.retry).toBe(true);
   expect(decision.summary).toContain("allowed read-only for");
   expect(decision.summary).toContain("(saved for this project)");
   expect(decision.summary).not.toContain("still blocked");

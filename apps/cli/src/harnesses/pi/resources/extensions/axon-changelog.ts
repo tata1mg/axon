@@ -18,6 +18,18 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.4.0-beta.6",
+    markdown: `## 1.4.0-beta.6
+
+### Changed
+- Axon's file and shell tools automatically retry once after you approve all required filesystem access in chat. The tool returns the retry result, so a successful approval no longer leaves the original permission error as the final result.
+- Approval prompts explain that the whole operation runs again and earlier changes may be repeated. Denied, cancelled, partial, protected, or unresolved requests do not trigger an automatic retry; a second access denial stops without another retry or prompt.
+
+### Fixed
+- Fixed Safehouse startup checks aborting with SIGABRT on macOS when the dynamic loader could not read the filesystem root directory. The compatibility grant covers only the root directory itself, not its descendants.
+- Provisioning uses private scratch when its working directory is outside managed storage and explicit installer targets, avoiding startup failures without granting access to the user's project. Explicit installer working directories, including npm staging directories, are preserved.`,
+  },
+  {
     version: "1.4.0-beta.5",
     markdown: `## 1.4.0-beta.5
 

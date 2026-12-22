@@ -108,7 +108,7 @@ test.each([
   ["write", "no"],
   ["write", "allow-write"],
 ] as const)(
-  "asks before granting %s access via the /tmp alias (%s) and does not replay the shell command",
+  "asks before granting %s access via the /tmp alias (%s) and retries only after approval",
   async (kind, choice) => {
     const { authorize, command, execute, paths, project, scratch, calls } = await setup({ kind });
     const relay = createFilesystemAccessRelay(paths, project, authorize);
@@ -164,17 +164,19 @@ test.each([
       expect(before.readPaths).toEqual([]);
       expect(before.writePaths).toEqual([]);
       answer.resolve(choice);
-      expect((await running).exitCode).toBe(1);
-      expect(calls()).toBe(1);
-      expect(output).toContain(
-        choice === "no" ? "not granted" : "The failed operation was not replayed",
-      );
+      expect((await running).exitCode).toBe(choice === "no" ? 1 : 0);
+      expect(calls()).toBe(choice === "no" ? 1 : 2);
+      expect(output).toContain(choice === "no" ? "not granted" : "Retried automatically once");
+      if (choice !== "no") {
+        expect(output).toContain("dir.fixture");
+        expect(output).not.toContain("Operation not permitted");
+      }
       const after = await readFilesystemPreferences(paths, project);
       expect(after.readPaths).toEqual(choice === "allow-read" ? [scratch] : []);
       expect(after.writePaths).toEqual(choice === "allow-write" ? [scratch] : []);
       const nextCommand = choice === "no" ? "pwd" : command;
       expect((await operations.exec(nextCommand, project, options)).exitCode).toBe(0);
-      expect(calls()).toBe(2);
+      expect(calls()).toBe(choice === "no" ? 2 : 3);
     } finally {
       answer.resolve(choice);
       unregister();

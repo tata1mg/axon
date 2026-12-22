@@ -776,6 +776,7 @@ function createAxonSafehouseScopeDisplay(ctx: ExtensionContext) {
 export interface AxonSafehouseAccessReview {
   readonly saved: boolean;
   readonly summary?: string;
+  readonly retry?: boolean;
 }
 
 const NOT_REVIEWED: AxonSafehouseAccessReview = Object.freeze({ saved: false });
@@ -785,12 +786,20 @@ const ACCESS_REVIEW_UNAVAILABLE =
   "[Safehouse access review: unavailable. No access was granted. Continue with permitted work; " +
   "do not route around the denial. Use /safehouse to review project permissions.]";
 
-function accessReview(value: { saved?: unknown; summary?: unknown }): AxonSafehouseAccessReview {
+function accessReview(value: {
+  saved?: unknown;
+  summary?: unknown;
+  retry?: unknown;
+}): AxonSafehouseAccessReview {
   if (value.saved !== true) return NOT_REVIEWED;
   // Parent-written, but keep the model note bounded and free of control characters.
-  return typeof value.summary === "string"
-    ? { saved: true, summary: value.summary.replace(/\p{Cc}/gu, " ").slice(0, 2000) }
-    : { saved: true };
+  return {
+    saved: true,
+    retry: value.retry === true,
+    ...(typeof value.summary === "string"
+      ? { summary: value.summary.replace(/\p{Cc}/gu, " ").slice(0, 2000) }
+      : {}),
+  };
 }
 
 /** Both standalone extension bundles use the same bus to serialize in-chat reviews. */
@@ -845,7 +854,9 @@ async function openFilesystemAccessReview(
   if (ctx.mode === "rpc") {
     const response = await request();
     if (!response.ok) return NOT_REVIEWED;
-    return accessReview((await response.json()) as { saved?: unknown; summary?: unknown });
+    return accessReview(
+      (await response.json()) as { saved?: unknown; summary?: unknown; retry?: unknown },
+    );
   }
   if (ctx.mode !== "tui") return NOT_REVIEWED;
   return ctx.ui.custom<AxonSafehouseAccessReview>((tui, theme, _keybindings, done) => {
@@ -874,6 +885,7 @@ async function openFilesystemAccessReview(
                 selected?: number;
                 saved?: unknown;
                 summary?: unknown;
+                retry?: unknown;
               };
               buffer = buffer.slice(newline + 1);
               newline = buffer.indexOf("\n");
@@ -916,6 +928,7 @@ async function requestAxonSafehouseOperation(
   cwd: string,
   signal?: AbortSignal,
   onAccessRequest?: (id: string) => Promise<AxonSafehouseAccessReview>,
+  retryAttempt = false,
 ): Promise<unknown> {
   const config = authRelayConfiguration();
   if (!config) throw new Error("The parent-owned Axon Safehouse operation relay is unavailable");
@@ -933,23 +946,46 @@ async function requestAxonSafehouseOperation(
   const result = (await response.json()) as {
     accessRequest?: unknown;
     error?: unknown;
+    stdout?: string;
     stderr?: string;
   } | null;
   let review: string | undefined;
   if (typeof result?.accessRequest === "string" && /^[a-f0-9-]{36}$/.test(result.accessRequest)) {
-    const decision =
-      (await onAccessRequest?.(result.accessRequest).catch(() => NOT_REVIEWED)) ?? NOT_REVIEWED;
+    const decision = retryAttempt
+      ? NOT_REVIEWED
+      : ((await onAccessRequest?.(result.accessRequest).catch(() => NOT_REVIEWED)) ?? NOT_REVIEWED);
     const saved = decision.saved;
     signal?.throwIfAborted();
-    // Only idempotent inspection tools can be transparently retried. Shell commands,
-    // writes and edits may already have side effects before reporting a denied path.
-    if (saved && ["read", "grep", "find", "ls"].includes(tool))
-      return requestAxonSafehouseOperation(tool, input, cwd, signal);
-    review = saved
-      ? `[Safehouse access review: ${decision.summary ?? "allowed (saved for this project)"}. ` +
-        "The failed operation was not replayed: retry it now to use the new access, after checking any partial effects. " +
-        "Paths listed as still blocked stay blocked; do not retry them.]"
-      : ACCESS_NOT_GRANTED;
+    // The parent confirms a complete live grant. Retry through the same sandboxed
+    // relay once, without another review; the prompt warns about repeated side effects.
+    if (saved && decision.retry === true && tool !== "denial") {
+      const retried = await requestAxonSafehouseOperation(
+        tool,
+        input,
+        cwd,
+        signal,
+        undefined,
+        true,
+      );
+      if (tool !== "shell") return retried;
+      const shellResult = retried as { stdout: string; stderr: string; exitCode: number };
+      return {
+        ...shellResult,
+        // Keep output from any work completed before the original access denial.
+        stdout: (result.stdout ?? "") + shellResult.stdout,
+        stderr:
+          `[Safehouse access review: ${decision.summary ?? "allowed (saved for this project)"}. ` +
+          `Retried automatically once.]\n${shellResult.stderr}`,
+      };
+    }
+    review = retryAttempt
+      ? "[Safehouse access review: the automatic retry encountered another access denial. " +
+        "No further retry was attempted. Continue with permitted work; use /safehouse to review remaining restrictions.]"
+      : saved
+        ? `[Safehouse access review: ${decision.summary ?? "allowed (saved for this project)"}. ` +
+          "The operation was not retried because approval was partial or not eligible for automatic retry. " +
+          "Check any partial effects before continuing; paths still blocked must not be retried.]"
+        : ACCESS_NOT_GRANTED;
     if (tool === "denial")
       return {
         ...result,

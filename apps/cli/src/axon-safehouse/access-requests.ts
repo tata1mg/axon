@@ -49,12 +49,15 @@ interface AccessRequest {
   readonly boundaryRevision: number;
   readonly expiresAt: number;
   readonly targets: readonly AccessTarget[];
+  readonly allPathsReviewable: boolean;
 }
 
 /** What the reviewer decided. The summary is parent-written, from canonical paths only. */
 export interface AccessDecision {
   readonly saved: boolean;
   readonly summary?: string;
+  /** A live, complete approval permits one retry, never an approval loop. */
+  readonly retry?: boolean;
 }
 
 // Approval endpoints accept only opaque IDs; the parent owns and validates every review scope.
@@ -175,6 +178,13 @@ export async function createFilesystemAccessRequest(options: {
   let blockedReason: "protected" | "policy_disallows" | "already_allowed" | "unresolved" =
     "unresolved";
   const targets: AccessTarget[] = [];
+  // Truncated or unparseable denials cannot establish that the whole operation was approved.
+  let allPathsReviewable =
+    options.diagnostic.length <= 64 * 1024 &&
+    candidates.length < MAX_DENIED_PATHS &&
+    options.diagnostic
+      .split("\n")
+      .every((line) => !isFilesystemAccessDenied(line) || deniedFilesystemPaths(line).length > 0);
   for (const candidate of candidates) {
     try {
       const requestedPath = await canonicalPath(candidate, options.cwd);
@@ -183,6 +193,7 @@ export async function createFilesystemAccessRequest(options: {
         [...protectedPaths, ...original.denyPaths].some((denied) => isWithin(denied, requestedPath))
       ) {
         blockedReason = "protected";
+        allPathsReviewable = false;
         continue;
       }
       let path = requestedPath;
@@ -199,7 +210,10 @@ export async function createFilesystemAccessRequest(options: {
         }
       }
       // Never infer a whole-disk or home grant from a nonexistent descendant in a diagnostic.
-      if (path !== requestedPath && (dirname(path) === path || isWithin(path, homedir()))) continue;
+      if (path !== requestedPath && (dirname(path) === path || isWithin(path, homedir()))) {
+        allPathsReviewable = false;
+        continue;
+      }
       const projectModeChange =
         original.projectMode === "read-only" && isWithin(project, requestedPath);
       if (projectModeChange) path = project;
@@ -215,6 +229,7 @@ export async function createFilesystemAccessRequest(options: {
         packagePaths,
       );
       if (modes.length === 0) {
+        allPathsReviewable = false;
         // An already-writable scope means Safehouse is not what blocked this path (for example a
         // bare `ls ..` entry resolved against the cwd, or plain Unix permissions): never prompt.
         if (blockedReason === "unresolved")
@@ -226,6 +241,7 @@ export async function createFilesystemAccessRequest(options: {
       targets.push(target);
       if (targets.length >= MAX_DENIED_PATHS) break;
     } catch {
+      allPathsReviewable = false;
       // Unparseable, protected, missing or unsupported paths remain denied; never guess a wider grant.
     }
   }
@@ -241,6 +257,7 @@ export async function createFilesystemAccessRequest(options: {
     boundaryRevision,
     expiresAt: Date.now() + REQUEST_LIFETIME_MS,
     targets,
+    allPathsReviewable,
   };
   // A repeated denial of the same scopes reuses its request and is not counted again.
   const scopes = targetScopes(targets);
@@ -248,6 +265,8 @@ export async function createFilesystemAccessRequest(options: {
     if (
       existing.home === request.home &&
       existing.project === project &&
+      existing.tool === request.tool &&
+      existing.allPathsReviewable === request.allPathsReviewable &&
       existing.boundaryRevision === request.boundaryRevision &&
       targetScopes(existing.targets) === scopes
     )
@@ -405,7 +424,12 @@ async function describeAccessRequest(
         ]
       : []),
     "Saved for this project. Remove it anytime with /safehouse.",
-    ...(liveGrant ? [] : ["Pi restarts and resumes this chat to apply it."]),
+    ...(liveGrant
+      ? [
+          "When all required access is approved, Axon's file and shell tools retry once.",
+          "The entire operation runs again; any earlier changes may be repeated.",
+        ]
+      : ["Pi restarts and resumes this chat to apply it."]),
   ];
   const [only] = targets;
   if (targets.length === 1 && only) {
@@ -445,7 +469,7 @@ function choiceLabel(mode: AccessMode, count: number, total: number): string {
     : `Allow ${access} for ${count} of ${total}`;
 }
 
-/** Tells the model exactly what changed, so it retries instead of assuming nothing did. */
+/** Names the exact grants and remaining blocks for the tool result. */
 function summarizeGrant(
   granted: readonly [AccessTarget, AccessMode][],
   targets: readonly AccessTarget[],
@@ -618,11 +642,18 @@ export async function runFilesystemAccessPrompt(
   }
   recordDecision("selected", choice === "allow-read" ? "allow_read" : "allow_write");
   recordSafehouseSettingsChanges(original, draft, "access_grant", "success");
+  const retry =
+    options.liveGrant === true &&
+    request.allPathsReviewable &&
+    (!["write", "edit"].includes(request.tool) || choice === "allow-write") &&
+    request.targets.every((target) =>
+      granted.some(([approved, mode]) => approved === target && mode === choice),
+    );
   const count = granted.length === 1 ? "" : ` ${granted.length} paths`;
   ui.outro(
     options.liveGrant
       ? `Allowed${count}. Continuing your task.`
       : `Allowed${count}. Resuming your chat; the blocked step won't rerun on its own.`,
   );
-  return { saved: true, summary: summarizeGrant(granted, request.targets) };
+  return { saved: true, summary: summarizeGrant(granted, request.targets), retry };
 }
