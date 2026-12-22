@@ -1,0 +1,45 @@
+apps/cli/src/updater/update.ts
+  s_8d777859ccfd8e::t_c729968480d49f 17,249-252
+apps/cli/src/harnesses/pi/shared-mcp.ts
+  s_8d777859ccfd8e::t_7e8cb53abc243b 1,13-103,106-125,130-132,134-148,163-200,202-203,206,212-214,221-224,234-240,243,248-256
+  s_8d777859ccfd8e::t_e3c1d1de0ba749 2-12,104-105,149-162,201,204-205,207-211,215-220,225-233
+  s_8d777859ccfd8e::t_d61485b04ce74e 126-129,133,257
+  s_8d777859ccfd8e::t_0165387d9c62c8 241-242,244-247
+apps/cli/src/axon-safehouse/launch.ts
+  s_8d777859ccfd8e::t_7152e1445efde3 805-808
+apps/cli/src/harnesses/pi/setup/index.ts
+  s_8d777859ccfd8e::t_8344e6e3044e17 7,78-79
+  s_8d777859ccfd8e::t_41dde08e57961e 80
+apps/cli/src/harnesses/pi/adapter.ts
+  s_8d777859ccfd8e::t_ec90a869b7167b 359-365
+apps/cli/src/cli/commands/setup.ts
+  s_8d777859ccfd8e::t_bf1c75dea37a72 5,100
+apps/cli/src/product/paths.ts
+  s_8d777859ccfd8e::t_e874a19cb8fe22 21,53-54,73,80
+apps/cli/src/harnesses/pi/environment.ts
+  s_8d777859ccfd8e::t_7a09a3761a44e1 87
+apps/cli/src/harnesses/pi/resources/extensions/safehouse-mcp.ts
+  s_8d777859ccfd8e::t_8c43e43de6945c 16-18,227,230-231,235-236,240-242,262,264-269
+apps/cli/src/hub/mcp-store.ts
+  s_8d777859ccfd8e::t_041b7c83ef4310 8,193,196-207,231,234,318,320,334
+apps/cli/src/axon-safehouse/filesystem.ts
+  s_8d777859ccfd8e::t_3d28bb2ec23c18 361-365
+apps/cli/src/cli/launcher-program.ts
+  s_8d777859ccfd8e::t_731f7949ce51ba 246
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "72a335ea2335514b8333f1f6d1bb65e74c1997cd",
+  "prompts": {},
+  "sessions": {
+    "s_8d777859ccfd8e": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "519595",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}

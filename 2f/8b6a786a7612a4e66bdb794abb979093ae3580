@@ -1,0 +1,24 @@
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_16fb92cc1bd085::t_33eff45d667a23 21-37
+  s_16fb92cc1bd085::t_74d07d349a543f 20
+apps/cli/tests/axon-changelog.test.ts
+  s_16fb92cc1bd085::t_9c995c6aa725f0 254,256,343
+apps/cli/package.json
+  s_16fb92cc1bd085::t_8967380ef0e98c 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2f8b6a786a7612a4e66bdb794abb979093ae3580",
+  "prompts": {},
+  "sessions": {
+    "s_16fb92cc1bd085": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "518788",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
