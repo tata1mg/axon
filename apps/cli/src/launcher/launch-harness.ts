@@ -203,16 +203,6 @@ async function launchAxonSafehouseHarness(
   // Only the launcher may wrap the already-validated managed executable.
   // Keep the parent-owned relay and its environment stable across child replacements.
   const originalSpecification = specification;
-  // RPC clients supply a generated integration extension and sometimes an MCP file
-  // outside the project. Grant only those explicit files, not their temporary directory.
-  const runtimeReadPaths: string[] = [];
-  const optionTokens = piOptionTokens(userArguments);
-  for (let index = 0; index < optionTokens.length; index++) {
-    if (["--extension", "-e", "--mcp-config"].includes(optionTokens[index] ?? "")) {
-      const path = optionTokens[++index];
-      if (path) runtimeReadPaths.push(path);
-    }
-  }
   const wrap = (candidate: LaunchSpec): Promise<LaunchSpec> =>
     axonSafehouseContext.axonSafehouse.wrap(
       {
@@ -221,10 +211,7 @@ async function launchAxonSafehouseHarness(
           PI_AXON_LAUNCH_STARTED_AT: String(startedAt),
         }),
       },
-      {
-        runtimeReadPaths,
-        packageAdministration,
-      },
+      { packageAdministration },
     );
   const canPromptForRetry =
     classifyPiInvocation(userArguments) === "interactive" && process.stderr.isTTY === true;

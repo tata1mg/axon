@@ -1094,12 +1094,13 @@ export default function axonExtension(pi: ExtensionAPI): void {
       "mcp.json yourself, then /reload and retry." +
       // Only brokered (Safehouse-enforced) sessions can block access or show a review.
       (process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] === "1"
-        ? " Inside the project (working directory) your file and shell tools can read, write and delete freely. " +
-          "Outside it, every read, write or delete needs a saved Safehouse rule or the user's approval; deleting outside " +
-          "the project needs approval even where reading and writing are allowed. Approvals are saved for the project. " +
+        ? " Your file and shell tools run inside Safehouse and can read, write and delete anywhere on the filesystem, " +
+          "inside and outside the project, except where the user's Safehouse rules make a path read-only or block it. " +
           "When Safehouse blocks filesystem access, reviewable paths prompt the user in chat when an interactive UI is available. " +
           "After approval, continue the same task using the granted access. If approval is denied or unavailable, continue only with permitted work. " +
-          "Do not retry the same path through another tool or command to bypass the restriction."
+          "Do not retry the same path through another tool or command to bypass the restriction. " +
+          "macOS itself can still deny access (the sealed system volume, root-owned paths, or privacy-protected folders " +
+          "without Full Disk Access); do not work around those denials with sudo."
         : "");
   });
 

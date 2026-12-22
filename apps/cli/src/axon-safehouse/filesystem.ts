@@ -54,11 +54,11 @@ const pathList = z.array(z.string().min(1).max(4096)).max(64);
 export const filesystemPreferencesSchema = z.strictObject({
   schemaVersion: z.literal(1),
   projectMode: z.enum(["read-only", "read-write"]),
-  /** Inside the project: read-only. Outside: agent tools may read without asking. */
+  /** Read-only everywhere: Pi and agent tools may read but not change these paths. */
   readPaths: pathList,
-  /** Outside the project: agent tools may read and write without asking; deleting still asks. */
+  /** Full access (the default); narrower ones re-enable writes inside a read-only path. */
   writePaths: pathList,
-  /** Outside the project: agent tools may read, write and delete without asking. */
+  /** Full access (the default), like writePaths. */
   deletePaths: pathList.default([]),
   denyPaths: pathList,
   // The only user networking setting; no hosts are blocked by default.
@@ -136,33 +136,27 @@ export interface PathAccess {
 
 const NO_ACCESS: PathAccess = Object.freeze({ read: false, write: false, delete: false });
 const READ_ONLY: PathAccess = Object.freeze({ read: true, write: false, delete: false });
-const READ_WRITE: PathAccess = Object.freeze({ read: true, write: true, delete: false });
 const FULL_ACCESS: PathAccess = Object.freeze({ read: true, write: true, delete: true });
 
 /**
- * What one access mode allows. "session" is Pi itself (its UI, extensions and MCP servers);
- * "agent" is the brokered agent tools (read, write, edit, grep, find, ls and shell commands).
+ * What the user's saved rules allow at one path, for Pi itself and its agent tools alike.
  *
- * Inside the project both have full access, narrowed only by blocked paths, read-only
- * paths and a read-only project. A more specific write grant wins over a broader read-only
- * path; a block or a read-only project cannot be overridden.
- *
- * Outside the project Pi keeps full access (blocked paths still apply), while agent tools
- * get only what the user approved or configured: read-only paths can be read, read/write
- * paths read and written, and read/write/delete paths also deleted. The most specific
- * rule wins. Anything else is reviewed in chat before the agent tool can use it.
+ * Everything is readable, writable and deletable by default, inside and outside the project.
+ * Blocked paths have no access; read-only paths (and a read-only project) can only be read.
+ * Read/write and read/write/delete paths keep the default full access, so a narrower one
+ * re-enables writes below a broader read-only path. The most specific rule wins; a block
+ * or a read-only project cannot be overridden.
  */
 export function projectPathAccess(
   project: string,
   preferences: FilesystemPreferences,
   path: string,
-  scope: "agent" | "session" = "agent",
 ): PathAccess {
   if (preferences.denyPaths.some((denied) => isWithin(denied, path))) return NO_ACCESS;
   const insideProject = isWithin(project, path);
   if (insideProject && preferences.projectMode === "read-only") return READ_ONLY;
   // The most specific rule that contains the path decides its access.
-  let match: { length: number; access: PathAccess } = { length: -1, access: NO_ACCESS };
+  let match: { length: number; access: PathAccess } = { length: -1, access: FULL_ACCESS };
   const consider = (roots: readonly string[], access: PathAccess, offset = 0) => {
     for (const root of roots) {
       const length = root.length + offset;
@@ -172,19 +166,11 @@ export function projectPathAccess(
       match = { length, access };
     }
   };
-  if (insideProject) {
-    // The project is only the default: an explicit rule on the project path itself wins.
-    consider([project], FULL_ACCESS, -0.5);
-    // Inside a read/write project every writable path is also deletable without asking.
-    consider([...preferences.writePaths, ...preferences.deletePaths], FULL_ACCESS);
-    consider(preferences.readPaths, READ_ONLY);
-    return match.access;
-  }
-  // Outside the project, rules only narrow Pi through explicit blocks (checked above).
-  if (scope === "session") return FULL_ACCESS;
+  // A read/write project stays writable below a broader read-only path; an explicit rule on
+  // the project path itself wins.
+  if (insideProject) consider([project], FULL_ACCESS, -0.5);
+  consider([...preferences.writePaths, ...preferences.deletePaths], FULL_ACCESS);
   consider(preferences.readPaths, READ_ONLY);
-  consider(preferences.writePaths, READ_WRITE);
-  consider(preferences.deletePaths, FULL_ACCESS);
   return match.access;
 }
 
@@ -204,7 +190,7 @@ function includesAccess(granted: PathAccess, required: PathAccess): boolean {
 }
 
 /**
- * True when `next` takes no access away from either Pi or its agent tools anywhere.
+ * True when `next` takes no access away anywhere.
  * Access is constant between rule roots, so comparing every root (and the project) suffices.
  */
 export function isFilesystemAccessExpansion(
@@ -227,15 +213,13 @@ export function isFilesystemAccessExpansion(
     ]),
   ]);
   for (const root of roots) {
-    for (const scope of ["agent", "session"] as const) {
-      if (
-        !includesAccess(
-          projectPathAccess(project, next, root, scope),
-          projectPathAccess(project, current, root, scope),
-        )
+    if (
+      !includesAccess(
+        projectPathAccess(project, next, root),
+        projectPathAccess(project, current, root),
       )
-        return false;
-    }
+    )
+      return false;
   }
   return true;
 }

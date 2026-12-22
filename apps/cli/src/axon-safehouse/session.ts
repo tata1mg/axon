@@ -251,7 +251,6 @@ export async function createAxonSafehouseSession(
         {
           resources,
           ...(context.catalogOnly ? { catalogOnly: true } : {}),
-          ...(options?.runtimeReadPaths ? { runtimeReadPaths: options.runtimeReadPaths } : {}),
         },
       );
       assertActive();

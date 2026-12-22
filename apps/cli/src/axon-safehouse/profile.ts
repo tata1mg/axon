@@ -1,37 +1,4 @@
 /**
- * Exclude protected/denied paths from every grant, not just with a final deny.
- * Seatbelt can prefer a specific allow over a broader deny, regardless of order.
- * Read-only children must also stay read-only inside a read/write parent grant.
- */
-export function restrictFilesystemGrants(
-  rules: readonly string[],
-  deniedReadPaths: readonly string[],
-  deniedWritePaths: readonly string[],
-  deniedReadFilters: readonly string[] = [],
-  deniedWriteFilters: readonly string[] = [],
-): string[] {
-  return rules.flatMap((rule) => {
-    const grant = /^\(allow ((?:file-[a-zA-Z0-9*_-]+\s+)+)([\s\S]+)\)$/.exec(rule);
-    if (!grant?.[1] || !grant[2]) return [rule];
-    const operations = grant[1].trim().split(/\s+/);
-    return ["file-read", "file-write"].flatMap((prefix) => {
-      const selected = operations.filter((operation) => operation.startsWith(prefix));
-      if (!selected.length) return [];
-      const denied = prefix === "file-read" ? deniedReadPaths : deniedWritePaths;
-      const filters = prefix === "file-read" ? deniedReadFilters : deniedWriteFilters;
-      const exclusions = [
-        ...[...new Set(denied)].map((path) => `(subpath ${JSON.stringify(path)})`),
-        ...filters,
-      ].map((filter) => `(require-not ${filter})`);
-      if (!exclusions.length) return [`(allow ${selected.join(" ")} ${grant[2]})`];
-      return [
-        `(allow ${selected.join(" ")} (require-all (require-any ${grant[2]}) ${exclusions.join(" ")}))`,
-      ];
-    });
-  });
-}
-
-/**
  * Axon owns filesystem and networking rules. Remove upstream grants and denials
  * before adding Axon's filesystem protections and unrestricted networking.
  * In particular, inherited socket denials must not silently block SSH agents.

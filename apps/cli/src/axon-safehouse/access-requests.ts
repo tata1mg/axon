@@ -538,7 +538,6 @@ function targetScopes(targets: readonly AccessTarget[]): string {
 }
 
 const READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
-const NON_DELETING_TOOLS = new Set([...READ_TOOLS, "write", "edit"]);
 
 function modeAccess(mode: AccessMode): "read" | "write" | "delete" {
   return mode === "allow-read" ? "read" : mode === "allow-write" ? "write" : "delete";
@@ -553,8 +552,6 @@ async function targetModes(
   tool: string,
 ): Promise<AccessMode[]> {
   const modes: AccessMode[] = [];
-  // Axon's file tools never delete; only commands and other tools may need delete access.
-  const mayDelete = target.deletion || !NON_DELETING_TOOLS.has(tool);
   // Read tools only need to read. A missing path cannot be read or deleted, only created.
   const readOnlyTool = READ_TOOLS.has(tool);
   const exists = await lstat(target.requestedPath).then(
@@ -562,16 +559,13 @@ async function targetModes(
     () => false,
   );
   const current = projectPathAccess(project, original, target.path);
-  // Inside the project, writable paths are always deletable: delete is never a separate choice.
-  const insideProject = isWithin(project, target.path) || target.projectModeChange;
   for (const mode of ACCESS_MODES) {
     // A review may only add access. "Read-only" on a writable folder would be a downgrade.
     if (current[modeAccess(mode)]) continue;
-    if (mode === "allow-delete" && (insideProject || !mayDelete || !exists)) continue;
+    // Read and write already includes deleting, so a separate delete choice is redundant.
+    if (mode === "allow-delete") continue;
     if (mode !== "allow-read" && readOnlyTool) continue;
     if (mode === "allow-read" && !exists && !readOnlyTool) continue;
-    // A deletion is only unblocked by delete access; never offer a choice that cannot help.
-    if (target.deletion && !insideProject && mode !== "allow-delete") continue;
     // macOS itself would still refuse: approving would only repeat the failure.
     if (!(await osPermits(target.requestedPath, mode))) continue;
     try {
@@ -687,12 +681,9 @@ async function describeAccessRequest(
     ...(outside.length
       ? [
           targets.length === 1
-            ? "This is outside the project. Agent tools ask before using paths outside it."
-            : `${outside.length === targets.length ? "All are" : `${outside.length} are`} outside the project. Agent tools ask before using paths outside it.`,
+            ? "This is outside the project and is read-only in your Safehouse rules."
+            : `${outside.length === targets.length ? "All are" : `${outside.length} are`} outside the project and read-only in your Safehouse rules.`,
         ]
-      : []),
-    ...(targets.some((target) => target.deletion && outside.includes(target))
-      ? ["Deleting outside the project always needs approval, even where writing is allowed."]
       : []),
   ];
   const [only] = targets;
@@ -823,10 +814,6 @@ export async function runFilesystemAccessPrompt(
   const offered = ACCESS_MODES.filter((mode) =>
     targets.some((target) => modes.get(target)?.includes(mode)),
   );
-  // Inside the project, read and write already includes deleting.
-  const deletesWithWrite = targets.every(
-    (target) => target.projectModeChange || isWithin(request.project, target.path),
-  );
   ui.intro("Axon Safehouse");
   ui.note(
     await describeAccessRequest(request, targets, options.liveGrant === true),
@@ -844,12 +831,8 @@ export async function runFilesystemAccessPrompt(
       ...offered.map((mode) => ({
         value: mode,
         label: choiceLabel(mode, grantPlan(mode, modes).length, targets.length),
-        hint:
-          mode === "allow-read"
-            ? "view, no changes"
-            : mode === "allow-delete" || deletesWithWrite
-              ? "edit, create and delete"
-              : "edit and create; deleting still asks",
+        // Read and write is full access: it already includes deleting.
+        hint: mode === "allow-read" ? "view, no changes" : "edit, create and delete",
       })),
     ],
   });

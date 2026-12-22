@@ -127,6 +127,7 @@ test.each([
   "a working directory blocked after %s is reviewed although Git names no path",
   async (_name, command) => {
     const { paths, project, other } = await workspace();
+    await restrict(paths, project, [["allow-read", other]]);
     const id = await createFilesystemAccessRequest({
       paths,
       project,
@@ -172,7 +173,7 @@ test.each([
     const { paths, project, other } = await workspace();
     const file = join(other, "n.txt");
     await writeFile(file, "x");
-    await restrict(paths, project, [["allow-write", other]]);
+    await restrict(paths, project, [["allow-read", other]]);
     const request = () =>
       createFilesystemAccessRequest({
         paths,
@@ -185,11 +186,12 @@ test.each([
       });
     const id = await request();
     if (!id) throw new Error("expected a reviewable access request");
-    const { decision, shown, offered } = await review(paths, project, id, "allow-delete");
+    const { decision, shown, offered } = await review(paths, project, id, "allow-write");
     expect(shown).toContain(file);
-    expect(offered).toEqual(["No, keep it blocked", "Allow read, write and delete"]);
+    // Read and write already includes deleting.
+    expect(offered).toEqual(["No, keep it blocked", "Allow read and write"]);
     expect(decision).toMatchObject({ saved: true, retry: true });
-    expect((await readFilesystemPreferences(paths, project)).deletePaths).toEqual([file]);
+    expect((await readFilesystemPreferences(paths, project)).writePaths).toEqual([file]);
     expect(await request()).toBeUndefined();
   },
 );
@@ -198,6 +200,7 @@ test("a relative path that exists in several places resolves where Safehouse blo
   const { paths, project, other } = await workspace();
   await writeFile(join(project, "n.txt"), "x");
   await writeFile(join(other, "n.txt"), "x");
+  await restrict(paths, project, [["allow-read", other]]);
   const request = () =>
     createFilesystemAccessRequest({
       paths,
@@ -213,7 +216,7 @@ test("a relative path that exists in several places resolves where Safehouse blo
   if (!id) throw new Error("expected a reviewable access request");
   const { shown } = await review(paths, project, id, "no");
   expect(shown).toContain(join(other, "n.txt"));
-  // Once the other copy is deletable too, Safehouse blocks neither: no prompt.
-  await restrict(paths, project, [["allow-delete", other]]);
+  // Once the other copy is writable too, Safehouse blocks neither: no prompt.
+  await restrict(paths, project, [["allow-write", other]]);
   expect(await request()).toBeUndefined();
 });

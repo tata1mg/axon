@@ -80,7 +80,6 @@ export interface AxonSafehouseSession {
     specification: LaunchSpec,
     options?: {
       readonly packageAdministration: boolean;
-      readonly runtimeReadPaths?: readonly string[];
     },
   ): Promise<LaunchSpec>;
   run(

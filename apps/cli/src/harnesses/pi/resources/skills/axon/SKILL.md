@@ -107,37 +107,36 @@ through the gateway; do not suggest adding personal keys.
 ## Agent Safehouse
 
 Axon normally runs Pi and its tools inside **Safehouse**, a macOS Seatbelt sandbox
-(`PI_AXON_SAFEHOUSE=safehouse`). Pi itself (extensions, MCP servers) can read, write and delete
-everywhere. Agent tools (read, write, edit, grep, find, ls, bash) can read, write and delete freely
-**inside the project**; **outside it** each read, write or delete needs a saved rule or the user's
-approval in chat. Deleting outside the project asks even where read/write is allowed. Approvals are
-saved for the project. System and toolchain reads, Axon's storage, the private `TMPDIR`, Git/SSH config
-and devices never ask; shared `/tmp` and `/var` do. Paths the administrator protects and Axon's own
-permission store are always off limits, and macOS permissions (sealed system volume, root-owned paths)
-still apply. YOLO changes command approvals, **not** this sandbox boundary.
+(`PI_AXON_SAFEHOUSE=safehouse`). Safehouse keeps its process, launch-services and network-host rules,
+and grants **full filesystem access by default**: Pi itself and agent tools (read, write, edit, grep,
+find, ls, bash) can read, write and delete everywhere, inside and outside the project, without
+approval. Only the user's saved rules narrow this. Administrator-protected paths and Axon's
+permission store are not enforced. macOS permissions (sealed system volume, root-owned paths, privacy
+folders such as Desktop or Documents without Full Disk Access) still apply. YOLO changes command
+approvals, **not** this sandbox boundary.
 
 Users manage rules per project with `/safehouse` (`axon safehouse show` prints them):
 
-- Read-only: no changes inside the project; outside, agent tools read without asking.
-- Read/write: read and change without asking; deleting outside the project still asks.
-- Read/write/delete: read, change and delete without asking.
+- Read-only: the path (or a read-only project) can be read but not changed, by Pi and agent tools.
+- Read/write and read/write/delete: the default full access; a narrower one stays writable inside a
+  broader read-only path. These paths never ask.
 - Blocked: no access at all, for Pi too. The most specific rule wins, but nothing overrides a
   blocked path or a read-only project.
 - Block network hosts (best effort). Networking is otherwise unrestricted.
 
-For `Operation not permitted` / `EACCES` / `EPERM`, check the `/safehouse` rules first. Outside the
-project, a denial without a matching rule is Safehouse waiting for approval (or approval was declined
-or unavailable). Inside the project, or where a rule already allows the access, the cause is probably
-outside Safehouse: ordinary file permissions or macOS privacy settings (for example Full Disk Access for
-the terminal). Don't jump to `chmod`, `sudo` or a reinstall.
+For `Operation not permitted` / `EACCES` / `EPERM`, check the `/safehouse` rules first. A write to a
+read-only path is Safehouse waiting for approval (or approval was declined or unavailable). Anywhere
+else the cause is outside Safehouse: ordinary file permissions, the sealed system volume, or macOS
+privacy settings (for example Full Disk Access for the terminal). Don't jump to `chmod`, `sudo` or a
+reinstall.
 
-When an agent tool is blocked outside the project (or a read-only rule blocks a write), Axon asks for
-approval in chat (TUI or a supported RPC client).
-An approval is saved for the project and applies without restarting. If every blocked path is approved,
-Axon's file and shell tools rerun the whole operation **once**, so earlier changes may be repeated.
-After a partial approval or a second denial nothing is rerun: check for partial effects before
-continuing. Blocked and administrator-protected paths never offer an approval. If the user declines or
-approval is unavailable, explain the blocked step and continue with permitted work; never bypass a denial.
+When an agent tool is blocked by a read-only rule, Axon asks for approval in chat (TUI or a supported
+RPC client). An approval is saved for the project and applies without restarting. If every blocked
+path is approved, Axon's file and shell tools rerun the whole operation **once**, so earlier changes
+may be repeated. After a partial approval or a second denial nothing is rerun: check for partial
+effects before continuing. Blocked paths never offer an approval; change them in `/safehouse`. If the
+user declines or approval is unavailable, explain the blocked step and continue with permitted work;
+never bypass a denial.
 
 `gh` uses a private, session-only GitHub credential snapshot bridged by the launcher. Host/account
 scoping and explicit token precedence are preserved. Never print or read the snapshot's credential

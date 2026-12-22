@@ -21,16 +21,16 @@ test("omits the network blocklist and Git notes when no hosts are blocked", () =
   expect(output).toContain("Rules and safeguards");
 });
 
-test("explains approvals outside the project and lists read/write/delete rules", () => {
+test("explains the full-access default and lists read/write/delete rules", () => {
   const output = formatFilesystemPermissions("/tmp/project", {
     ...preferences([]),
     writePaths: ["/tmp/shared"],
     deletePaths: ["/tmp/scratch"],
   });
-  expect(output).toContain("Agent tools ask before using paths outside the project.");
+  expect(output).toContain("except read-only and blocked paths.");
   expect(output).toContain("Read/write/delete directories/files");
   expect(output).toContain("/tmp/scratch");
-  expect(output).toContain("deleting outside the project asks");
+  expect(output).toContain("Read-only: Pi and agent tools can read but not change it");
   expect(output).toContain("Safehouse cannot grant more than that");
 });
 

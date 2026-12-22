@@ -61,7 +61,7 @@ export function formatFilesystemPermissions(
   const lines = [
     `${colors.bold("Project")}      ${colors.cyan(formatHomePath(project))} (${formatFilesystemAccess(preferences.projectMode)})`,
     colors.dim(
-      "Pi can read, write and delete everywhere. Agent tools ask before using paths outside the project.",
+      "Pi and agent tools can read, write and delete everywhere, except read-only and blocked paths.",
     ),
     "",
   ];
@@ -104,20 +104,15 @@ export function formatFilesystemPermissions(
   }
   lines.push(
     colors.bold(colors.cyan("Rules and safeguards")),
-    colors.dim("Default: Inside the project the agent can read, write and delete without asking."),
     colors.dim(
-      "Outside the project, agent tools ask to read, write or delete; approvals are saved here.",
+      "Default: Pi and agent tools read, write and delete everywhere, inside and outside the project.",
     ),
-    colors.dim(
-      "Read-only: Inside the project, no changes. Outside, the agent reads without asking.",
-    ),
-    colors.dim("Read/write: Reads and changes without asking; deleting outside the project asks."),
-    colors.dim("Read/write/delete: Reads, changes and deletes without asking."),
+    colors.dim("Read-only: Pi and agent tools can read but not change it; writes ask first."),
+    colors.dim("Read/write and Read/write/delete: full access, the default; never asks."),
     colors.dim("Blocked: Nothing in Axon can read or change these files or folders."),
     colors.dim(
       "The most specific rule wins. Blocked paths and a read-only project cannot be overridden.",
     ),
-    colors.dim("Axon's permission settings and administrator-protected paths stay protected."),
     colors.dim(
       "macOS still decides what your user may change: Safehouse cannot grant more than that.",
     ),
@@ -246,12 +241,12 @@ export async function runAxonSafehouseMenu(
         {
           value: "allow-write",
           label: colors.yellow("Add read/write directories/files"),
-          hint: "changes without asking; deleting outside the project still asks",
+          hint: "full access without asking, also inside a read-only path",
         },
         {
           value: "allow-delete",
           label: colors.magenta("Add read/write/delete directories/files"),
-          hint: "changes and deletes without asking",
+          hint: "full access without asking, also inside a read-only path",
         },
         {
           value: "deny",
@@ -392,7 +387,7 @@ export async function runAxonSafehouseMenu(
               {
                 value: "revoke",
                 label: "Remove explicit rule",
-                hint: "parent rules and defaults still apply; outside the project, agent tools ask again",
+                hint: "parent rules and the full-access default apply again",
               },
               { value: "back", label: "← Back" },
             ],

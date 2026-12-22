@@ -110,7 +110,7 @@ test("permission errors without filesystem paths do not guess a scope", () => {
   ).toEqual([]);
 });
 
-test("an outside path without a rule asks for read, write or delete and saves the choice", async () => {
+test("an outside path without a rule never asks: everything is accessible by default", async () => {
   const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
   const project = join(root, "project");
   const outside = join(root, "shared");
@@ -118,6 +118,33 @@ test("an outside path without a rule asks for read, write or delete and saves th
   await mkdir(outside, { recursive: true });
   const file = join(outside, "notes.txt");
   await writeFile(file, "x");
+  for (const [tool, diagnostic] of [
+    ["shell", `cat: ${file}: Operation not permitted`],
+    ["write", `EPERM: operation not permitted, open '${file}'`],
+    ["shell", `rm: ${file}: Operation not permitted`],
+  ] as const)
+    expect(
+      await createFilesystemAccessRequest({
+        paths,
+        project,
+        cwd: project,
+        tool,
+        input: { path: file },
+        diagnostic,
+        authorize: async () => policy,
+      }),
+    ).toBeUndefined();
+});
+
+test("a write to a read-only path asks, and read and write is saved without asking again", async () => {
+  const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+  const project = join(root, "project");
+  const outside = join(root, "shared");
+  await mkdir(join(project, ".git"), { recursive: true });
+  await mkdir(outside, { recursive: true });
+  const file = join(outside, "notes.txt");
+  await writeFile(file, "x");
+  await restrict(paths, project, [["allow-read", outside]]);
   const authorize = async () => policy;
   const request = (tool: string, diagnostic: string) =>
     createFilesystemAccessRequest({
@@ -129,8 +156,10 @@ test("an outside path without a rule asks for read, write or delete and saves th
       diagnostic,
       authorize,
     });
-  const id = await request("shell", `cat: ${file}: Operation not permitted`);
-  if (!id) throw new Error("expected a reviewable access request");
+  // Reading a read-only path is allowed, so a read denial is not Safehouse's.
+  expect(await request("read", `EPERM: operation not permitted, open '${file}'`)).toBeUndefined();
+  const id = await request("write", `EPERM: operation not permitted, open '${file}'`);
+  if (!id) throw new Error("expected a reviewable write request");
   const shown: string[] = [];
   const offered: string[] = [];
   const decision = await runFilesystemAccessPrompt(
@@ -143,46 +172,31 @@ test("an outside path without a rule asks for read, write or delete and saves th
       outro() {},
       select: async (settings: { options: { label?: string; hint?: string }[] }) => {
         offered.push(...settings.options.map((option) => `${option.label} · ${option.hint}`));
-        return "allow-read";
+        return "allow-write";
       },
     } as unknown as AxonSafehouseMenuUI,
     { signal: new AbortController().signal, authorize, liveGrant: true },
   );
-  expect(shown.join("\n")).toContain("outside the project");
+  expect(shown.join("\n")).toContain("read-only in your Safehouse rules");
   expect(offered).toEqual([
     "No, keep it blocked · undefined",
-    "Allow read-only · view, no changes",
-    "Allow read and write · edit and create; deleting still asks",
-    "Allow read, write and delete · edit, create and delete",
+    "Allow read and write · edit, create and delete",
   ]);
   expect(decision).toMatchObject({ saved: true, retry: true });
-  // The next launch in this project loads the saved rule and does not ask again.
   const saved = await readFilesystemPreferences(paths, project);
-  expect(saved.readPaths).toEqual([file]);
-  expect(await request("read", `EPERM: operation not permitted, open '${file}'`)).toBeUndefined();
-  // Axon's file tools never delete, so a write denial does not offer delete access.
-  const writeId = await request("write", `EPERM: operation not permitted, open '${file}'`);
-  if (!writeId) throw new Error("expected a reviewable write request");
-  const writeChoices: string[] = [];
-  await runFilesystemAccessPrompt(
-    paths,
-    project,
-    writeId,
-    {
-      intro() {},
-      note() {},
-      outro() {},
-      select: async (settings: { options: { label?: string }[] }) => {
-        writeChoices.push(...settings.options.map((option) => option.label ?? ""));
-        return "no";
-      },
-    } as unknown as AxonSafehouseMenuUI,
-    { signal: new AbortController().signal, authorize, liveGrant: true },
-  );
-  expect(writeChoices).toEqual(["No, keep it blocked", "Allow read and write"]);
+  expect(saved.writePaths).toEqual([file]);
+  expect(projectPathAccess(project, saved, file)).toEqual({
+    read: true,
+    write: true,
+    delete: true,
+  });
+  // Only the approved path changed; the rest of the read-only folder stays read-only.
+  expect(projectPathAccess(project, saved, join(outside, "other")).write).toBe(false);
+  expect(await request("write", `EPERM: operation not permitted, open '${file}'`)).toBeUndefined();
+  expect(await request("shell", `rm: ${file}: Operation not permitted`)).toBeUndefined();
 });
 
-test("deleting outside the project asks even where read/write is saved", async () => {
+test("deleting from a read-only path offers read and write, which includes deleting", async () => {
   const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
   const project = join(root, "project");
   const outside = join(root, "shared");
@@ -190,21 +204,18 @@ test("deleting outside the project asks even where read/write is saved", async (
   await mkdir(outside, { recursive: true });
   const file = join(outside, "old.log");
   await writeFile(file, "x");
-  await restrict(paths, project, [["allow-write", outside]]);
+  await restrict(paths, project, [["allow-read", outside]]);
   const authorize = async () => policy;
-  const request = (diagnostic: string) =>
-    createFilesystemAccessRequest({
-      paths,
-      project,
-      cwd: project,
-      tool: "shell",
-      input: {},
-      diagnostic,
-      authorize,
-    });
-  const id = await request(`rm: ${file}: Operation not permitted`);
+  const id = await createFilesystemAccessRequest({
+    paths,
+    project,
+    cwd: project,
+    tool: "shell",
+    input: {},
+    diagnostic: `rm: ${file}: Operation not permitted`,
+    authorize,
+  });
   if (!id) throw new Error("expected a reviewable delete request");
-  const shown: string[] = [];
   const offered: string[] = [];
   const decision = await runFilesystemAccessPrompt(
     paths,
@@ -212,28 +223,20 @@ test("deleting outside the project asks even where read/write is saved", async (
     id,
     {
       intro() {},
-      note: (message: string) => shown.push(message),
+      note() {},
       outro() {},
       select: async (settings: { options: { label?: string }[] }) => {
         offered.push(...settings.options.map((option) => option.label ?? ""));
-        return "allow-delete";
+        return "allow-write";
       },
     } as unknown as AxonSafehouseMenuUI,
     { signal: new AbortController().signal, authorize, liveGrant: true },
   );
-  const text = shown.join("\n");
-  expect(text).toContain("that deletes");
-  expect(text).toContain("Deleting outside the project always needs approval");
-  // Only delete access can unblock a deletion.
-  expect(offered).toEqual(["No, keep it blocked", "Allow read, write and delete"]);
+  expect(offered).toEqual(["No, keep it blocked", "Allow read and write"]);
   expect(decision).toMatchObject({ saved: true, retry: true });
-  expect(decision.summary).toContain("read, write and delete for");
   const saved = await readFilesystemPreferences(paths, project);
-  expect(saved.writePaths).toEqual([outside]);
-  expect(saved.deletePaths).toEqual([file]);
   expect(projectPathAccess(project, saved, file).delete).toBe(true);
   expect(projectPathAccess(project, saved, join(outside, "other")).delete).toBe(false);
-  expect(await request(`rm: ${file}: Operation not permitted`)).toBeUndefined();
 });
 
 test.each([
