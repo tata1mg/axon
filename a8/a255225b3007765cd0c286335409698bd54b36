@@ -1,0 +1,27 @@
+apps/cli/src/launcher/contracts.ts
+  s_2b5f717634ce26::t_b870d4a1f462de 51-53
+apps/cli/src/axon-safehouse/session.ts
+  s_2b5f717634ce26::t_b78669f4b8194b 306-308,313,328,351
+  s_2b5f717634ce26::t_4c892da30a296d 268-269
+apps/cli/src/harnesses/pi/version.ts
+  s_2b5f717634ce26::t_8711865b3b5cef 85-86
+apps/cli/src/axon-safehouse/launch.ts
+  s_2b5f717634ce26::t_c6ca3fc82fbb51 666-668,678-680,692,698-700,703,772-774
+  s_2b5f717634ce26::t_242dcc732390fe 576,685-689
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a8a255225b3007765cd0c286335409698bd54b36",
+  "prompts": {},
+  "sessions": {
+    "s_2b5f717634ce26": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "519817",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": null
+    }
+  }
+}
