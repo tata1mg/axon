@@ -181,6 +181,13 @@ class LiteLLMIdentityClient:
                 return matched
         raise LiteLLMIdentityError("LiteLLM user email lookup exceeded its page limit")
 
+    async def native_user_id(self, user: AuthenticatedUser) -> str | None:
+        """Look up the native user bound to this Axon user; never creates or changes one."""
+        record = await self._user_by_email(user.user_email.strip().casefold())
+        if record is None or self._auth_user_reference(record) != str(user.user_id):
+            return None
+        return record["user_id"]
+
     async def _ensure_user(self, user: AuthenticatedUser, email: str, team_id: str) -> dict[str, Any]:
         """Resolve only by verified email; LiteLLM owns all native user IDs."""
         record = await self._user_by_email(email)

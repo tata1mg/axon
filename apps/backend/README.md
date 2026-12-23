@@ -71,7 +71,7 @@ queue, or scheduled retries are involved**; links are generated inline and shown
 | New user (no LiteLLM account) | Create the native user as `internal_user_viewer`, create an invite, record it, show the link. |
 | Existing LiteLLM user without a record | Bind/verify ownership, create an invite, record it, show the link. **The existing role is never changed.** |
 | User with a recorded, unaccepted invite | One `GET /invitation/info` call; if still pending and unexpired, the same link is shown again (never regenerated). |
-| Invite reported accepted | `invitation_accepted_at` is stored once; later startups make no LiteLLM calls and show a "dashboard active" card with commands. |
+| Invite reported accepted | `invitation_accepted_at` is stored once; later startups make no LiteLLM invitation calls and show no card. |
 | Recorded invite expired unused | No link; a card offers `/axon-litellm invite`. |
 | Previous automatic attempt failed (`status=failed`) | Retried on the next startup. |
 
@@ -96,6 +96,14 @@ fixture and skip when it is unavailable (set `SESSION_TEST_POSTGRES_URL` to poin
 ```sh
 uv run --frozen pytest -q tests/test_litellm_onboarding.py tests/test_litellm_onboarding_database.py
 ```
+
+### Today's usage in the Axon header
+
+`GET /api/v1/litellm/usage/today` returns the signed-in user's LiteLLM spend, tokens, and request
+count for the current **UTC** day (LiteLLM stores daily totals per UTC day). The backend calls
+LiteLLM's `/user/daily/activity/aggregated` with the admin key, always filtered by the native user
+ID resolved from the verified session, and caches the result for 30 seconds. `spend` is `null` when
+the user has no bound LiteLLM account or `IDENTITY_SYNC_ENABLED` is `false`; the CLI then shows nothing.
 
 ### LiteLLM browser dashboard (optional)
 

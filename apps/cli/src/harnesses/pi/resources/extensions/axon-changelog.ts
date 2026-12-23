@@ -23,8 +23,9 @@ export const AXON_RELEASES = [
 
 ### New Features
 - Your personal LiteLLM dashboard: when you first sign in, Axon creates your dashboard invite and shows it in a card above the editor. Open the link and set a password to see your model usage, spend, API keys, and budgets.
-- Until you accept, the card comes back at startup with the same link. Once accepted, it shows that your dashboard is active, with shortcuts to open it or create a new invite.
+- Until you accept, the card comes back at startup with the same link. Once accepted, the card goes away for good.
 - \`/axon-litellm\` shows every dashboard option. \`/axon-litellm dashboard\`, \`invite\`, \`open\`, \`copy\`, and \`dismiss\` go straight to an action.
+- The startup header shows what you spent on models today (UTC) and links to your LiteLLM dashboard.
 
 ### Changed
 - Existing LiteLLM accounts keep their role when they receive a dashboard invite.

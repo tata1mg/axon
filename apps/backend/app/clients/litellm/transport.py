@@ -21,6 +21,7 @@ _MANAGEMENT_PATHS = frozenset(
         "/user/list",
         "/user/new",
         "/user/update",
+        "/user/daily/activity/aggregated",
         "/invitation/new",
         "/invitation/info",
         "/team/info",
