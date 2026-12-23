@@ -224,7 +224,7 @@ test("returning-user cards list the dashboard and invite commands", async () => 
   );
   const { visibleWidth } = await import("@earendil-works/pi-tui");
   const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-  for (const status of ["accepted", "expired"] as const) {
+  for (const status of ["accepted", "expired", "invited", "other"] as const) {
     for (const width of [30, 60, 120]) {
       const lines = statusCard(theme as never, status, width);
       expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
@@ -234,6 +234,9 @@ test("returning-user cards list the dashboard and invite commands", async () => 
     }
   }
   expect(statusCard(theme as never, "accepted", 80).join(" ")).toContain("dashboard active");
+  const review = statusCard(theme as never, "attention_required", 80).join(" ");
+  expect(review).toContain("/axon-litellm dashboard");
+  expect(review).not.toContain("/axon-litellm invite");
   expect(subcommandCompletions("")?.map((item) => item.value)).toEqual([
     "dashboard",
     "invite",

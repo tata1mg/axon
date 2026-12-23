@@ -196,32 +196,48 @@ export function inviteCard(theme: Theme, invitation: Invitation, width: number):
   );
 }
 
-/** Returning-user card once the invite is accepted, or after an unused link expired. */
-export function statusCard(theme: Theme, status: "accepted" | "expired", width: number): string[] {
+export type CardStatus = "accepted" | "expired" | "invited" | "attention_required" | "other";
+
+/** Card for every state without a usable link, so the dashboard is always discoverable. */
+export function statusCard(theme: Theme, status: CardStatus, width: number): string[] {
   const dashboard: Command = [`${COMMAND} dashboard`, SUBCOMMANDS.dashboard];
   const invite: Command = [`${COMMAND} invite`, SUBCOMMANDS.invite];
   const menu: Command = [COMMAND, "All dashboard options"];
-  return status === "accepted"
-    ? card(
-        theme,
-        {
-          title: "✓ LiteLLM dashboard active",
-          intro: ["Your invite is accepted. Track your usage, spend, and keys anytime."],
-          commands: [dashboard, invite, menu, [`${COMMAND} dismiss`, SUBCOMMANDS.dismiss]],
-        },
-        width,
-      )
-    : card(
-        theme,
-        {
-          title: "✦ Activate your LiteLLM dashboard",
-          intro: [
-            "Your invite link expired before it was used. Get a fresh one to see your usage, spend, and keys.",
-          ],
-          commands: [invite, dashboard, menu, [`${COMMAND} dismiss`, SUBCOMMANDS.dismiss]],
-        },
-        width,
-      );
+  const dismiss: Command = [`${COMMAND} dismiss`, SUBCOMMANDS.dismiss];
+  const content: Record<CardStatus, CardContent> = {
+    accepted: {
+      title: "✓ LiteLLM dashboard active",
+      intro: ["Your invite is accepted. Track your usage, spend, and keys anytime."],
+      commands: [dashboard, invite, menu, dismiss],
+    },
+    expired: {
+      title: "✦ Activate your LiteLLM dashboard",
+      intro: [
+        "Your invite link expired before it was used. Get a fresh one to see your usage, spend, and keys.",
+      ],
+      commands: [invite, dashboard, menu, dismiss],
+    },
+    invited: {
+      title: "✦ Activate your LiteLLM dashboard",
+      intro: [
+        "Your dashboard invite is waiting. Create a fresh link to set your password and see your usage, spend, and keys.",
+      ],
+      commands: [invite, dashboard, menu, dismiss],
+    },
+    attention_required: {
+      title: "LiteLLM dashboard",
+      intro: [
+        "Invites for this account need administrator review. You can still open the dashboard if you already have access.",
+      ],
+      commands: [dashboard, menu, dismiss],
+    },
+    other: {
+      title: "✦ LiteLLM dashboard",
+      intro: ["See your model usage, spend, API keys, and budgets in your personal dashboard."],
+      commands: [invite, dashboard, menu, dismiss],
+    },
+  };
+  return card(theme, content[status], width);
 }
 
 function startSession(
@@ -296,12 +312,12 @@ function startSession(
       }
       return;
     }
-    if (view.status === "accepted" || view.status === "expired") {
-      const status = view.status;
-      widget((theme, width) => statusCard(theme, status, width));
-      return;
-    }
-    ctx.ui.setWidget(WIDGET_KEY, undefined);
+    // Always show the dashboard and its commands, whatever the invite state.
+    const status: CardStatus =
+      (["accepted", "expired", "invited", "attention_required"] as const).find(
+        (value) => value === view?.status,
+      ) ?? "other";
+    widget((theme, width) => statusCard(theme, status, width));
   };
 
   const read = async (action: "status" | "ensure" | "invitation"): Promise<void> => {
@@ -493,9 +509,7 @@ function startSession(
       ...(invitation ? ["Open invite link", "Copy invite link", "Show invite link"] : []),
       "Open LiteLLM dashboard",
       invitation || view.createdAt ? "Generate new invite link" : "Generate invite link",
-      ...(!memory.dismissed && (invitation || ["accepted", "expired"].includes(view.status))
-        ? ["Dismiss card"]
-        : []),
+      ...(!memory.dismissed ? ["Dismiss card"] : []),
       "Close",
     ];
     dialog = new AbortController();
