@@ -1,0 +1,44 @@
+apps/backend/README.md
+  h_dc688f708c4675 73-75,78-80,87
+apps/backend/app/models/litellm_onboarding.py
+  h_dc688f708c4675 19
+apps/backend/app/services/litellm_onboarding.py
+  h_dc688f708c4675 4-6,81-90,93,97-98,146-151,177,190,196,202,211-239,247,252
+apps/backend/db/migrations/20261215120000_create_litellm_dashboard_invitations.sql
+  h_dc688f708c4675 13-14,30-32
+apps/backend/pyproject.toml
+  h_dc688f708c4675 3
+apps/backend/tests/test_admin_audit_database.py
+  h_dc688f708c4675 116
+apps/backend/tests/test_litellm_onboarding.py
+  h_dc688f708c4675 59,67-69,114,117-120,126-156,192
+apps/backend/tests/test_litellm_onboarding_database.py
+  h_dc688f708c4675 48,65-66,69-76,81-82,153
+apps/backend/uv.lock
+  h_dc688f708c4675 73
+apps/cli/package.json
+  h_dc688f708c4675 3
+apps/cli/src/cli/auth/litellm-onboarding.ts
+  h_dc688f708c4675 15-16,40,52,56,70,226,234,236
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  h_dc688f708c4675 20-31
+apps/cli/src/harnesses/pi/resources/extensions/axon-litellm-onboarding.ts
+  h_dc688f708c4675 5,7-15,21-30,36,40,47,63,68,100,106-226,266-273,277-288,293,299-301,325-333,335-336,403-416,447-462,465-475,477-490,495-498,502,507,532-544,548-549,558-564,588-589,591-593,596,598-601
+apps/cli/tests/axon-changelog.test.ts
+  h_dc688f708c4675 41,232,241,248,323,333
+apps/cli/tests/litellm-onboarding-relay.test.ts
+  h_dc688f708c4675 178-246
+bun.lock
+  h_dc688f708c4675 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "86c4c3acb1611ef759ae465c4c522f33832d741a",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}

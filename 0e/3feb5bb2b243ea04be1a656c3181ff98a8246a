@@ -1,0 +1,21 @@
+apps/cli/tests/custom-run.test.ts
+  s_b45fc84235dbd9::t_65b8b9d7307ca5 499-502,524-525,537,614-616
+apps/cli/tests/custom-run-e2e.test.ts
+  s_b45fc84235dbd9::t_87e76283d44328 394-396,409-410,412,417,615-616
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0e3feb5bb2b243ea04be1a656c3181ff98a8246a",
+  "prompts": {},
+  "sessions": {
+    "s_b45fc84235dbd9": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "519995",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
