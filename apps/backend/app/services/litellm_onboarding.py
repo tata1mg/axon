@@ -1,8 +1,9 @@
 """Request-driven LiteLLM dashboard invite links shown in the TUI.
 
 The first authenticated TUI startup of every Axon user (new or pre-existing LiteLLM
-account) generates one invite link and records it. Later startups do nothing once a
-link has been recorded, but users may explicitly generate a fresh link at any time.
+account) generates one invite link and records it. Later startups never generate links;
+they only check (until it happens) whether LiteLLM reports the latest invite accepted.
+Users may explicitly generate a fresh link at any time.
 """
 
 import asyncio
@@ -77,13 +78,24 @@ def normalized_email(value: str) -> str:
 
 class OnboardingView(BaseModel):
     enabled: bool
-    status: Literal["disabled", "not_started", "preparing", "invited", "attention_required", "unavailable"]
+    status: Literal[
+        "disabled",
+        "not_started",
+        "preparing",
+        "invited",
+        "expired",
+        "accepted",
+        "attention_required",
+        "unavailable",
+    ]
     owner_id: str | None = None
     dashboard_url: str | None = None
-    # Present only in the response of the request that generated the link.
+    # Only from POST requests, and only for an unaccepted, unexpired invitation.
     invitation_url: str | None = Field(default=None, repr=False)
     invitation_created_at: datetime | None = None
     invitation_expires_at: datetime | None = None
+    invitation_accepted_at: datetime | None = None
+    # True only in the response of the request that generated the link.
     created: bool = False
     processing: bool = False
     retry_after_seconds: int | None = None
@@ -131,6 +143,12 @@ class OnboardingStore:
         )
         return await LiteLLMDashboardInvitation.get(id=row_id)
 
+    async def accept(self, row: LiteLLMDashboardInvitation) -> LiteLLMDashboardInvitation:
+        await LiteLLMDashboardInvitation.filter(id=row.id, invitation_accepted_at__isnull=True).update(
+            invitation_accepted_at=datetime.now(UTC), updated_at=datetime.now(UTC)
+        )
+        return await LiteLLMDashboardInvitation.get(id=row.id)
+
     async def fail(self, row_id: int, code: str) -> LiteLLMDashboardInvitation:
         # A failed regeneration keeps an earlier 'created' record intact.
         await connections.get("default").execute_query(_FAIL_SQL, [row_id, code])
@@ -156,6 +174,7 @@ class OnboardingService:
         invitation: LiteLLMInvitation | None = None,
         *,
         error_code: str | None = None,
+        include_link: bool = False,
     ) -> OnboardingView:
         if not self.settings.enabled:
             return OnboardingView(enabled=False, status="disabled")
@@ -168,23 +187,19 @@ class OnboardingService:
         if row is not None:
             view.invitation_created_at = row.invitation_created_at
             view.invitation_expires_at = row.invitation_expires_at
+            view.invitation_accepted_at = row.invitation_accepted_at
         if invitation is not None:
             view.status = "invited"
             view.created = True
             view.invitation_created_at = invitation.created_at
             view.invitation_expires_at = invitation.expires_at
-            # LiteLLM's native UI requires this exact query parameter for signup.
-            view.invitation_url = (
-                self.settings.public_ui_base_url
-                + "/ui/onboarding?"
-                + urlencode({"invitation_id": invitation.invitation_id})
-            )
+            view.invitation_url = self._link(invitation.invitation_id)
         elif error_code is not None:
             view.status, view.reason = _reason(error_code)
         elif row is None:
             pass
         elif row.status == "created":
-            view.status = "invited"
+            self._recorded(view, row, include_link=include_link)
         elif row.status == "failed":
             view.status, view.reason = _reason(row.last_error_code)
         elif row.updated_at >= self.store.stale_before():
@@ -193,6 +208,35 @@ class OnboardingService:
             view.retry_after_seconds = 3
         return view
 
+    def _recorded(self, view: OnboardingView, row: LiteLLMDashboardInvitation, *, include_link: bool) -> None:
+        if row.invitation_accepted_at is not None:
+            view.status = "accepted"
+        elif row.invitation_expires_at is None or row.invitation_expires_at <= datetime.now(UTC):
+            view.status = "expired"
+        else:
+            view.status = "invited"
+            if include_link and row.invitation_id:
+                view.invitation_url = self._link(row.invitation_id)
+
+    def _link(self, invitation_id: str) -> str:
+        # LiteLLM's native UI requires this exact query parameter for signup.
+        return self.settings.public_ui_base_url + "/ui/onboarding?" + urlencode({"invitation_id": invitation_id})
+
+    async def _reconcile(self, user: AuthenticatedUser, row: LiteLLMDashboardInvitation) -> OnboardingView:
+        """Ask LiteLLM once per startup whether the latest invite was accepted, until it is."""
+        if row.invitation_accepted_at is not None or not row.invitation_id or not row.litellm_user_id:
+            return self.view(user, row)
+        try:
+            async with asyncio.timeout(self.settings.request_timeout_seconds):
+                invitation = await self.invitations.info(row.litellm_user_id, row.invitation_id)
+        except (LiteLLMOnboardingError, TimeoutError):
+            # Unknown acceptance: keep offering the recorded, unexpired link.
+            return self.view(user, row, include_link=True)
+        if invitation.is_accepted:
+            logger.info("onboarding.invitation_accepted axon_user_id=%s", user.user_id)
+            return self.view(user, await self.store.accept(row))
+        return self.view(user, row, include_link=True)
+
     async def status(self, user: AuthenticatedUser) -> OnboardingView:
         """Local state only: no LiteLLM requests and never an invite link."""
         if not self.settings.enabled:
@@ -200,12 +244,12 @@ class OnboardingService:
         return self.view(user, await self.store.get(user.user_id))
 
     async def ensure(self, user: AuthenticatedUser) -> OnboardingView:
-        """Generate the automatic invite once per user; a recorded link is never repeated."""
+        """Generate the automatic invite once per user; afterwards only reconcile acceptance."""
         if not self.settings.enabled:
             return self.view(user, None)
         row = await self.store.get(user.user_id)
         if row is not None and row.status == "created":
-            return self.view(user, row)
+            return await self._reconcile(user, row)
         claim = await self.store.claim(user.user_id, normalized_email(user.user_email))
         if claim is None:
             # Recorded meanwhile, or another live request is generating it.

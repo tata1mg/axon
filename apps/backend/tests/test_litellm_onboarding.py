@@ -56,6 +56,7 @@ def service(row: LiteLLMDashboardInvitation | None = None) -> OnboardingService:
     identity.onboarding_user = AsyncMock(return_value={"user_id": "native-user"})
     invitations = MagicMock()
     invitations.create = AsyncMock(return_value=invitation_info())
+    invitations.info = AsyncMock(return_value=invitation_info())
     onboarding = OnboardingService(SETTINGS, identity, invitations)
     onboarding.store = MagicMock(spec=OnboardingStore)
     onboarding.store.stale_before.return_value = datetime.now(UTC) - timedelta(minutes=2)
@@ -63,6 +64,9 @@ def service(row: LiteLLMDashboardInvitation | None = None) -> OnboardingService:
     onboarding.store.claim = AsyncMock(return_value=(1, None))
     onboarding.store.reserve = AsyncMock(return_value=(1, "native-user"))
     onboarding.store.record = AsyncMock(side_effect=lambda *_args: invitation_row())
+    onboarding.store.accept = AsyncMock(
+        side_effect=lambda record: invitation_row(invitation_accepted_at=datetime.now(UTC))
+    )
     onboarding.store.fail = AsyncMock(
         side_effect=lambda _row_id, code: invitation_row(
             status="failed", last_error_code=code, invitation_id=None, invitation_created_at=None
@@ -107,16 +111,47 @@ def test_previous_failure_is_claimed_again_with_known_native_user() -> None:
     onboarding.identity.onboarding_user.assert_awaited_once_with(USER, "native-user")
 
 
-def test_recorded_link_is_never_generated_again_automatically() -> None:
+def test_recorded_pending_invite_is_reoffered_but_never_regenerated() -> None:
     onboarding = service(row=invitation_row())
     view = asyncio.run(onboarding.ensure(USER))
-    assert view.status == "invited"
-    assert view.created is False
-    assert view.invitation_url is None
-    assert view.invitation_created_at is not None
+    assert (view.status, view.created) == ("invited", False)
+    assert view.invitation_url.endswith("invitation_id=private-invitation-token")
+    onboarding.invitations.info.assert_awaited_once_with("native-user", "private-invitation-token")
+    onboarding.store.accept.assert_not_awaited()
     onboarding.store.claim.assert_not_awaited()
     onboarding.identity.onboarding_user.assert_not_awaited()
     onboarding.invitations.create.assert_not_awaited()
+
+
+def test_acceptance_is_detected_once_and_recorded() -> None:
+    onboarding = service(row=invitation_row())
+    onboarding.invitations.info.return_value = invitation_info(is_accepted=True)
+    view = asyncio.run(onboarding.ensure(USER))
+    assert (view.status, view.invitation_url) == ("accepted", None)
+    assert view.invitation_accepted_at is not None
+    onboarding.store.accept.assert_awaited_once()
+
+    onboarding = service(row=invitation_row(invitation_accepted_at=datetime.now(UTC)))
+    assert asyncio.run(onboarding.ensure(USER)).status == "accepted"
+    onboarding.invitations.info.assert_not_awaited()
+    assert asyncio.run(onboarding.status(USER)).status == "accepted"
+
+
+def test_expired_unaccepted_invite_offers_no_link() -> None:
+    expired = invitation_row(invitation_expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    onboarding = service(row=expired)
+    view = asyncio.run(onboarding.ensure(USER))
+    assert (view.status, view.invitation_url) == ("expired", None)
+    onboarding.invitations.create.assert_not_awaited()
+
+
+def test_unknown_acceptance_keeps_offering_the_recorded_link() -> None:
+    onboarding = service(row=invitation_row())
+    onboarding.invitations.info.side_effect = LiteLLMOnboardingError("invitation_status_unavailable")
+    view = asyncio.run(onboarding.ensure(USER))
+    assert view.status == "invited"
+    assert view.invitation_url is not None
+    onboarding.store.accept.assert_not_awaited()
 
 
 def test_concurrent_claim_reports_progress_without_generating() -> None:
@@ -154,6 +189,7 @@ def test_status_is_local_and_never_returns_a_link() -> None:
     onboarding = service(row=invitation_row())
     view = asyncio.run(onboarding.status(USER))
     assert (view.status, view.invitation_url) == ("invited", None)
+    onboarding.invitations.info.assert_not_awaited()
     onboarding.identity.onboarding_user.assert_not_awaited()
     onboarding.invitations.create.assert_not_awaited()
     onboarding.store.get.return_value = None

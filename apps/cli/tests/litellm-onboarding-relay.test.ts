@@ -175,3 +175,72 @@ test("disabled onboarding exposes nothing", async () => {
   const { body } = await relay().call("POST", "/_axon/litellm-onboarding/ensure");
   expect(body).toMatchObject({ enabled: false, status: "disabled", invitationUrl: null });
 });
+
+test("the invite card shows the whole link and actions at every width", async () => {
+  const { inviteCard } = await import(
+    "../src/harnesses/pi/resources/extensions/axon-litellm-onboarding.ts"
+  );
+  const { visibleWidth } = await import("@earendil-works/pi-tui");
+  const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+  const invitation = { accountBinding: "binding", url: INVITE, expiresAt: LATER };
+  for (const width of [30, 44, 60, 120]) {
+    const lines = inviteCard(theme as never, invitation, width);
+    expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
+    expect(lines.join("").replaceAll(/[│ ]/g, "")).toContain(INVITE);
+    expect(lines.join(" ")).toContain("/axon-litellm");
+    expect(lines.join(" ")).toContain("LiteLLM dashboard is ready");
+  }
+});
+
+test("a recorded pending invite is re-offered and acceptance is reported", async () => {
+  const pending = { ...created, created: false };
+  const accepted = {
+    ...recorded,
+    status: "accepted",
+    invitation_accepted_at: LATER,
+    invitation_url: INVITE,
+  };
+  backend({ "POST /api/v1/litellm/onboarding/ensure": pending });
+  const { call } = relay();
+  const reoffered = await call("POST", "/_axon/litellm-onboarding/ensure");
+  expect(reoffered.body).toMatchObject({
+    status: "invited",
+    created: false,
+    invitationUrl: INVITE,
+  });
+
+  backend({ "POST /api/v1/litellm/onboarding/ensure": accepted });
+  const active = await call("POST", "/_axon/litellm-onboarding/ensure");
+  // An accepted invite never exposes a link, even if one were sent.
+  expect(active.body).toMatchObject({ status: "accepted", acceptedAt: LATER, invitationUrl: null });
+
+  backend({ "POST /api/v1/litellm/onboarding/ensure": { ...recorded, status: "expired" } });
+  expect((await call("POST", "/_axon/litellm-onboarding/ensure")).body.status).toBe("expired");
+});
+
+test("returning-user cards list the dashboard and invite commands", async () => {
+  const { statusCard, subcommandCompletions } = await import(
+    "../src/harnesses/pi/resources/extensions/axon-litellm-onboarding.ts"
+  );
+  const { visibleWidth } = await import("@earendil-works/pi-tui");
+  const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+  for (const status of ["accepted", "expired"] as const) {
+    for (const width of [30, 60, 120]) {
+      const lines = statusCard(theme as never, status, width);
+      expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
+      const text = lines.join(" ");
+      expect(text).toContain("/axon-litellm dashboard");
+      expect(text).toContain("/axon-litellm invite");
+    }
+  }
+  expect(statusCard(theme as never, "accepted", 80).join(" ")).toContain("dashboard active");
+  expect(subcommandCompletions("")?.map((item) => item.value)).toEqual([
+    "dashboard",
+    "invite",
+    "open",
+    "copy",
+    "dismiss",
+  ]);
+  expect(subcommandCompletions("d")?.map((item) => item.value)).toEqual(["dashboard", "dismiss"]);
+  expect(subcommandCompletions("zzz")).toBeNull();
+});

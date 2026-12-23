@@ -16,6 +16,7 @@ class LiteLLMDashboardInvitation(BaseModel):
     invitation_id = fields.CharField(max_length=256, null=True)
     invitation_created_at = fields.DatetimeField(null=True)
     invitation_expires_at = fields.DatetimeField(null=True)
+    invitation_accepted_at = fields.DatetimeField(null=True)
     invitations_created = fields.IntField(default=0)
     last_error_code = fields.CharField(max_length=64, null=True)
     created_at = fields.DatetimeField(auto_now_add=True)

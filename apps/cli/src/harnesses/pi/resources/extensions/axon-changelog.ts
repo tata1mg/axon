@@ -18,6 +18,18 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.4.0",
+    markdown: `## 1.4.0
+
+### New Features
+- Your personal LiteLLM dashboard: when you first sign in, Axon creates your dashboard invite and shows it in a card above the editor. Open the link and set a password to see your model usage, spend, API keys, and budgets.
+- Until you accept, the card comes back at startup with the same link. Once accepted, it shows that your dashboard is active, with shortcuts to open it or create a new invite.
+- \`/axon-litellm\` shows every dashboard option. \`/axon-litellm dashboard\`, \`invite\`, \`open\`, \`copy\`, and \`dismiss\` go straight to an action.
+
+### Changed
+- Existing LiteLLM accounts keep their role when they receive a dashboard invite.`,
+  },
+  {
     version: "1.3.1",
     markdown: `## 1.3.1
 

@@ -45,6 +45,7 @@ def onboarding(**create: object) -> OnboardingService:
     identity.onboarding_user = AsyncMock(return_value={"user_id": "native-user"})
     invitations = MagicMock()
     invitations.create = AsyncMock(**({"return_value": invitation_info()} | create))
+    invitations.info = AsyncMock(return_value=invitation_info())
     return OnboardingService(SETTINGS, identity, invitations)
 
 
@@ -61,13 +62,24 @@ def test_first_startup_records_link_and_later_startups_do_nothing(disposable_db:
             assert row.invitation_created_at is not None
 
             again = await service.ensure(USER)
-            assert (again.status, again.created, again.invitation_url) == ("invited", False, None)
+            assert (again.status, again.created) == ("invited", False)
+            assert again.invitation_url == first.invitation_url
             service.invitations.create.assert_awaited_once()
+
+            service.invitations.info.return_value = invitation_info(is_accepted=True)
+            assert (await service.ensure(USER)).status == "accepted"
+            accepted_at = (await LiteLLMDashboardInvitation.get(axon_user_id=42)).invitation_accepted_at
+            assert accepted_at is not None
+            service.invitations.info.reset_mock()
+            assert (await service.ensure(USER)).status == "accepted"
+            service.invitations.info.assert_not_awaited()
 
             fresh = await service.regenerate(USER)
             assert fresh.created is True
             row = await LiteLLMDashboardInvitation.get(axon_user_id=42)
             assert row.invitations_created == 2
+            # A new link does not forget that the account was already activated.
+            assert row.invitation_accepted_at == accepted_at
             assert await LiteLLMDashboardInvitation.all().count() == 1
         finally:
             await Tortoise.close_connections()
@@ -138,6 +150,7 @@ def test_failed_regeneration_keeps_the_recorded_link(disposable_db: str) -> None
         {"status": "created"},
         {"status": "sent"},
         {"invitation_id": "token"},
+        {"invitation_accepted_at": datetime.now(UTC)},
     ],
 )
 def test_constraints_reject_inconsistent_records(disposable_db: str, values: dict) -> None:

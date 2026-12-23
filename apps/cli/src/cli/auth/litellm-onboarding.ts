@@ -12,6 +12,8 @@ const STATUSES = new Set([
   "not_started",
   "preparing",
   "invited",
+  "expired",
+  "accepted",
   "attention_required",
   "unavailable",
 ]);
@@ -35,6 +37,7 @@ interface BackendView {
   invitation_url?: unknown;
   invitation_created_at?: unknown;
   invitation_expires_at?: unknown;
+  invitation_accepted_at?: unknown;
   dashboard_url?: unknown;
   created?: unknown;
   processing?: unknown;
@@ -46,10 +49,11 @@ interface OnboardingView {
   enabled: boolean;
   status: string;
   accountBinding: string | null;
-  /** Only present in the response of the request that generated the link. */
+  /** Only from ensure/invitation, and only for an unaccepted, unexpired invite. */
   invitationUrl: string | null;
   createdAt: string | null;
   expiresAt: string | null;
+  acceptedAt: string | null;
   dashboardUrl: string | null;
   created: boolean;
   processing: boolean;
@@ -63,6 +67,7 @@ const DISABLED: OnboardingView = Object.freeze({
   invitationUrl: null,
   createdAt: null,
   expiresAt: null,
+  acceptedAt: null,
   dashboardUrl: null,
   created: false,
   processing: false,
@@ -218,10 +223,7 @@ export function createOnboardingRelay(
     protectSecret(invitation);
     const expiresAt = timestamp(payload.invitation_expires_at);
     const usable =
-      payload.status === "invited" &&
-      payload.created === true &&
-      expiresAt !== null &&
-      Date.parse(expiresAt) > Date.now();
+      payload.status === "invited" && expiresAt !== null && Date.parse(expiresAt) > Date.now();
     return {
       enabled: true,
       status: payload.status,
@@ -229,8 +231,9 @@ export function createOnboardingRelay(
       invitationUrl: usable ? invitation : null,
       createdAt: timestamp(payload.invitation_created_at),
       expiresAt,
+      acceptedAt: timestamp(payload.invitation_accepted_at),
       dashboardUrl: dashboard.toString(),
-      created: usable && invitation !== null,
+      created: usable && invitation !== null && payload.created === true,
       processing: payload.processing === true,
       reason:
         typeof payload.reason === "string" && REASONS.has(payload.reason) ? payload.reason : null,

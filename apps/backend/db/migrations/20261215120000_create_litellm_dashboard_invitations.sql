@@ -10,6 +10,8 @@ CREATE TABLE "META_HARNESS_litellm_dashboard_invitations" (
     invitation_id VARCHAR(256),
     invitation_created_at TIMESTAMPTZ,
     invitation_expires_at TIMESTAMPTZ,
+    -- Set once LiteLLM reports an invitation accepted; never re-checked afterwards.
+    invitation_accepted_at TIMESTAMPTZ,
     invitations_created INTEGER NOT NULL DEFAULT 0 CHECK (invitations_created >= 0),
     last_error_code VARCHAR(64),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -24,6 +26,9 @@ CREATE TABLE "META_HARNESS_litellm_dashboard_invitations" (
             AND invitation_expires_at IS NOT NULL
             AND invitations_created > 0
         )
+    ),
+    CONSTRAINT "META_HARNESS_dashboard_invitation_accepted" CHECK (
+        invitation_accepted_at IS NULL OR status = 'created'
     ),
     CONSTRAINT "META_HARNESS_dashboard_invitation_binding" CHECK (
         invitation_id IS NULL OR (

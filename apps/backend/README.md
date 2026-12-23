@@ -70,18 +70,21 @@ queue, or scheduled retries are involved**; links are generated inline and shown
 | --- | --- |
 | New user (no LiteLLM account) | Create the native user as `internal_user_viewer`, create an invite, record it, show the link. |
 | Existing LiteLLM user without a record | Bind/verify ownership, create an invite, record it, show the link. **The existing role is never changed.** |
-| User with a recorded invite (`status=created`) | Nothing: no LiteLLM calls and no link. |
+| User with a recorded, unaccepted invite | One `GET /invitation/info` call; if still pending and unexpired, the same link is shown again (never regenerated). |
+| Invite reported accepted | `invitation_accepted_at` is stored once; later startups make no LiteLLM calls and show a "dashboard active" card with commands. |
+| Recorded invite expired unused | No link; a card offers `/axon-litellm invite`. |
 | Previous automatic attempt failed (`status=failed`) | Retried on the next startup. |
 
-Users can always generate a fresh link with `/axon-litellm` → **Generate new invite link**
-(`POST /api/v1/litellm/onboarding/invitation`). `GET /api/v1/litellm/onboarding` reads only the
+Users can always generate a fresh link with `/axon-litellm invite` (or the `/axon-litellm` menu),
+which calls `POST /api/v1/litellm/onboarding/invitation`. Other TUI commands: `/axon-litellm dashboard`,
+`/axon-litellm open`, `/axon-litellm copy`, and `/axon-litellm dismiss`. `GET /api/v1/litellm/onboarding` reads only the
 local record and never returns a link. Blocked, privileged (`proxy_admin`, ...), or foreign-owned
 LiteLLM accounts are never changed and report `attention_required`. Only users created by
 onboarding get `internal_user_viewer`; invitations never send `user_role` for an existing account.
 
 The per-user record lives in `META_HARNESS_litellm_dashboard_invitations` (migration
 `20261215120000_create_litellm_dashboard_invitations.sql`): `status` (`creating`/`created`/`failed`),
-the native LiteLLM user ID, the latest invitation ID/created/expiry timestamps,
+the native LiteLLM user ID, the latest invitation ID/created/expiry timestamps, `invitation_accepted_at`,
 `invitations_created`, and a sanitized `last_error_code`. An atomic upsert claim ensures concurrent
 startups generate a single automatic link; a claim older than `REQUEST_TIMEOUT_SECONDS + 30` seconds
 is treated as abandoned. Configure `ENABLED`, `PUBLIC_UI_BASE_URL`, and optionally
