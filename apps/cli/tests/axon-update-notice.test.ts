@@ -186,7 +186,9 @@ describe("update notice extension", () => {
     expect(session.notifications).toEqual([]);
 
     await recordUpdateStatus(paths, "1.2.1", "1.2.2");
-    await Bun.sleep(50);
+    // Wait for the poll itself: file reads can be slow while other tests run in parallel.
+    const deadline = Date.now() + 10_000;
+    while (session.notifications.length === 0 && Date.now() < deadline) await Bun.sleep(5);
     expect(session.statuses.at(-1)).toBe("Axon 1.2.2 available · run axon update");
     expect(session.notifications.map(({ type }) => type)).toEqual(["warning"]);
     await session.emit("session_shutdown");

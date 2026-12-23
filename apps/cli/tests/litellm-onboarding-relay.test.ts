@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
 
+import { BUILD_INFO } from "../src/build-info.ts";
 import type { SessionRecovery } from "../src/cli/auth/session-recovery.ts";
 
 const opened: string[] = [];
@@ -26,10 +27,17 @@ const LATER = new Date(Date.now() + 86_400_000).toISOString();
 const actualFetch = globalThis.fetch;
 const calls: { method: string; path: string }[] = [];
 
+/** Service paths are relative to the configured origin, which may have a mount path such as /axon. */
+function requestPath(url: string): string {
+  const base = BUILD_INFO.serviceOrigin.replace(/\/+$/, "");
+  return new URL(url.startsWith(`${base}/`) ? url.slice(base.length) : url, "http://service")
+    .pathname;
+}
+
 function backend(views: Record<string, unknown>): void {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input.toString(), init);
-    const path = new URL(request.url).pathname;
+    const path = requestPath(request.url);
     calls.push({ method: request.method, path });
     return Response.json(views[`${request.method} ${path}`] ?? {}, {
       status: views[`${request.method} ${path}`] ? 200 : 404,
