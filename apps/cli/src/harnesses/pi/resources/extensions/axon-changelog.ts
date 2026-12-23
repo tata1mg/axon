@@ -27,7 +27,19 @@ export const AXON_RELEASES = [
 - \`/axon-litellm\` shows every dashboard option. \`/axon-litellm dashboard\`, \`invite\`, \`open\`, \`copy\`, and \`dismiss\` go straight to an action.
 
 ### Changed
-- Existing LiteLLM accounts keep their role when they receive a dashboard invite.`,
+- Existing LiteLLM accounts keep their role when they receive a dashboard invite.
+- Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0.
+- Long sessions redraw and resize faster, and editing a long prompt no longer lags.
+- \`@\` file completion inserts plain paths, without the \`@\`.
+- Markdown links to existing files open from the terminal.
+- Codemode scripts look up tools with \`api()\`, and the tools they can call, MCP servers included, are listed for the model up front. A slow MCP server holds up only the scripts that use it, not every script.
+
+### Fixed
+- Pi no longer hangs on exit, \`/reload\`, or turning off an MCP server whose process left its output open.
+- After a model switch, the system prompt names the new model instead of the previous one.
+- Exported and shared sessions count the same token and cost usage as \`/session\`.
+- File tools open paths that start with \`@\` or contain Unicode spaces.
+- \`/model\` lists only the LiteLLM routing groups your key can call.`,
   },
   {
     version: "1.3.1",
