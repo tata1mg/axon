@@ -1,0 +1,21 @@
+apps/cli/tests/axon-update-notice.test.ts
+  s_8504e4fac721ae::t_20b652f104f8ba 189-191
+apps/cli/tests/litellm-onboarding-relay.test.ts
+  s_8504e4fac721ae::t_8db36e839a9257 3,30-36,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f511c5f280c07eceee4b3ca04572cced10abb077",
+  "prompts": {},
+  "sessions": {
+    "s_8504e4fac721ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "382f3829-722b-44e0-885d-18f9cbe82500",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
