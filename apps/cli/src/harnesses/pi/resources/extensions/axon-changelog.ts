@@ -35,6 +35,18 @@ export const AXON_RELEASES = [
 - \`/model\` lists only the LiteLLM models your key can call.`,
   },
   {
+    version: "1.4.0-beta.6",
+    markdown: `## 1.4.0-beta.6
+
+### Changed
+- Safehouse gives Pi and agent tools full read, write and delete access by default, inside and outside the project. Only your saved blocked and read-only rules narrow filesystem access; administrator-protected paths and Axon's permission store are no longer enforced by the sandbox. macOS permissions still apply.
+- Safehouse's read-and-write approval includes creating, editing and deleting files. Approval prompts explain when a blocked operation deletes a path or accesses a read-only path outside the project.
+
+### Fixed
+- Safehouse resolves denied paths relative to directories selected with \`cd\` or \`git -C\`, and recognizes delete and rename failures.
+- Access prompts offer only permissions the tool needs and macOS permits. Approved operations retry once only when the saved permissions cover every blocked step.`,
+  },
+  {
     version: "1.3.1",
     markdown: `## 1.3.1
 

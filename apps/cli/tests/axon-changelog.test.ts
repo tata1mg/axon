@@ -341,6 +341,7 @@ test("latest applicable changelog entry matches the CLI release version", async 
 test("skipped releases include all unseen entries, newest first", () => {
   const versions = [
     "1.4.0",
+    "1.4.0-beta.6",
     "1.3.1",
     "1.3.0",
     "1.2.0",
