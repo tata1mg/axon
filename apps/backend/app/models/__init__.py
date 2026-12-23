@@ -3,7 +3,7 @@
 from app.models.admin import AdminAuditEvent
 from app.models.base import BaseModel
 from app.models.catalog import CatalogItem, CatalogItemRevision
-from app.models.litellm_onboarding import LiteLLMUserOnboarding
+from app.models.litellm_onboarding import LiteLLMDashboardInvitation
 from app.models.session_backup import SessionBackup
 
 __all__ = [
@@ -11,6 +11,6 @@ __all__ = [
     "BaseModel",
     "CatalogItem",
     "CatalogItemRevision",
-    "LiteLLMUserOnboarding",
+    "LiteLLMDashboardInvitation",
     "SessionBackup",
 ]

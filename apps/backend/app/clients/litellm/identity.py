@@ -217,7 +217,10 @@ class LiteLLMIdentityClient:
         return await self._ensure_user_metadata(record, email, str(user.user_id))
 
     async def onboarding_user(self, user: AuthenticatedUser, native_user_id: str | None = None) -> dict[str, Any]:
-        """Resolve verified users and confirm viewer-only access before issuing invitations."""
+        """Resolve or create the verified user for an invitation without changing an existing role.
+
+        Only users created here receive ``internal_user_viewer``; existing accounts keep their role.
+        """
         email = user.user_email.strip().casefold()
         async with self._lock:
             record = (
@@ -229,7 +232,7 @@ class LiteLLMIdentityClient:
                 raise LiteLLMOnboardingError("mapped_user_missing")
             if record is not None:
                 self._check_onboarding_owner(record, user)
-                if record.get("user_email", "").strip().casefold() != email:
+                if str(record.get("user_email") or "").strip().casefold() != email:
                     if native_user_id is None:
                         raise LiteLLMOnboardingError("identity_conflict")
                     conflict = await self._user_by_email(email)
@@ -244,27 +247,24 @@ class LiteLLMIdentityClient:
             if native_user_id is not None and record["user_id"] != native_user_id:
                 raise LiteLLMOnboardingError("identity_conflict")
             await self._ensure_membership(team, record["user_id"], self.settings.team_id)
-            return await self._ensure_onboarding_viewer(record, user)
+            return await self._verify_onboarding_user(record, user)
 
-    async def _ensure_onboarding_viewer(self, record: dict[str, Any], user: AuthenticatedUser) -> dict[str, Any]:
+    async def _verify_onboarding_user(self, record: dict[str, Any], user: AuthenticatedUser) -> dict[str, Any]:
         # Invitations inherit the native user's role; there is no role on the
-        # invitation itself. Change only the role, preserving budgets and metadata.
-        if record["user_role"] != "internal_user_viewer":
-            await self._request(
-                "POST", "/user/update", payload={"user_id": record["user_id"], "user_role": "internal_user_viewer"}
-            )
+        # invitation itself. Never send user_role here: existing roles are preserved.
         updated = await self._lookup(
             "/user/info", {"user_id": record["user_id"]}, "user_info", {"user_id": record["user_id"]}
         )
         if updated is None:
             raise LiteLLMOnboardingError("mapped_user_missing")
         self._check_onboarding_owner(updated, user)
-        email_matches = updated.get("user_email", "").strip().casefold() == user.user_email.strip().casefold()
+        email_matches = str(updated.get("user_email") or "").strip().casefold() == user.user_email.strip().casefold()
         owner_matches = self._auth_user_reference(updated) == str(user.user_id)
         if not email_matches or not owner_matches:
             raise LiteLLMOnboardingError("identity_conflict")
-        if updated.get("user_role") != "internal_user_viewer":
-            raise LiteLLMOnboardingError("viewer_role_not_persisted")
+        if updated.get("user_role") != record.get("user_role"):
+            # Changed concurrently (e.g. by an operator); re-resolve on the next request.
+            raise LiteLLMOnboardingError("user_role_changed")
         return updated
 
     def _check_onboarding_owner(self, record: dict[str, Any], user: AuthenticatedUser) -> None:

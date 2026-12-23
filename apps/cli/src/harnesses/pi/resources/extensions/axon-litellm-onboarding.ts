@@ -14,11 +14,27 @@ interface OnboardingView {
   readonly enabled: boolean;
   readonly status: string;
   readonly accountBinding: string | null;
+  /** Only present in the response of the request that generated the link. */
   readonly invitationUrl: string | null;
+  readonly createdAt: string | null;
   readonly expiresAt: string | null;
   readonly dashboardUrl: string | null;
+  readonly created: boolean;
   readonly processing: boolean;
   readonly reason: string | null;
+}
+
+/** The most recently generated link, kept in process memory only. */
+interface Invitation {
+  readonly accountBinding: string;
+  readonly url: string;
+  readonly expiresAt: string;
+}
+
+interface InvitationMemory {
+  latest: Invitation | undefined;
+  dismissed: boolean;
+  readonly announced: Set<string>;
 }
 
 interface OnboardingSession {
@@ -26,6 +42,8 @@ interface OnboardingSession {
   show(): Promise<void>;
   stop(): void;
 }
+
+type RelayAction = "status" | "ensure" | "invitation" | "open";
 
 function relayConfiguration(): { origin: string; capability: string } | undefined {
   const origin = process.env["PI_AXON_AUTH_RELAY_URL"];
@@ -49,9 +67,22 @@ function relayConfiguration(): { origin: string; capability: string } | undefine
   }
 }
 
+function formatTime(value: string | null): string {
+  return value ? new Date(value).toLocaleString() : "unknown";
+}
+
+function usable(invitation: Invitation | undefined, view: OnboardingView | undefined): boolean {
+  return (
+    invitation !== undefined &&
+    view?.enabled === true &&
+    invitation.accountBinding === view.accountBinding &&
+    Date.parse(invitation.expiresAt) > Date.now()
+  );
+}
+
 function startSession(
   ctx: ExtensionContext,
-  announced: Set<string>,
+  memory: InvitationMemory,
 ): OnboardingSession | undefined {
   const relay = relayConfiguration();
   if (!ctx.hasUI || ctx.mode !== "tui" || process.env["CI"] || !relay) return undefined;
@@ -63,10 +94,7 @@ function startSession(
   let dialog: AbortController | undefined;
   let closeSensitiveView: (() => void) | undefined;
 
-  const request = async (
-    action: "status" | "ensure" | "open",
-    body?: unknown,
-  ): Promise<Response> => {
+  const request = async (action: RelayAction, body?: unknown): Promise<Response> => {
     const path = action === "status" ? CONTROL_PATH : `${CONTROL_PATH}/${action}`;
     return fetch(new URL(path, relay.origin), {
       method: action === "status" ? "GET" : "POST",
@@ -79,7 +107,7 @@ function startSession(
       redirect: "error",
       signal: AbortSignal.any([
         lifetime.signal,
-        AbortSignal.timeout(action === "ensure" ? 150_000 : 15_000),
+        AbortSignal.timeout(action === "ensure" || action === "invitation" ? 150_000 : 15_000),
       ]),
     });
   };
@@ -93,38 +121,49 @@ function startSession(
 
   const present = (): void => {
     if (!ctx.isIdle() || lifetime.signal.aborted) return;
-    if (!view?.enabled || view.status === "complete") {
-      ctx.ui.setWidget(WIDGET_KEY, undefined);
-      return;
-    }
-    let text = `LiteLLM dashboard: preparing access… · ${COMMAND}`;
-    if (view.status === "pending") {
-      const expires = view.expiresAt ? new Date(view.expiresAt).toLocaleString() : "unknown";
-      text = `LiteLLM setup pending · expires ${expires} · ${COMMAND}`;
-    } else if (view.status === "expired") {
-      text = `LiteLLM setup link expired · ${view.processing ? "renewing…" : COMMAND}`;
-    } else if (view.status === "attention_required") {
-      text = `LiteLLM dashboard setup needs administrator review · ${COMMAND}`;
-    } else if (view.status === "unavailable" || view.reason === "temporarily_unavailable") {
-      text = `LiteLLM dashboard setup status unavailable · ${COMMAND}`;
-    }
-    ctx.ui.setWidget(WIDGET_KEY, [ctx.ui.theme.fg("dim", text)]);
-    // No URL in a toast, session entry, assistant message, or event payload.
-    if (view.status === "pending" && view.invitationUrl) {
-      const key = `${view.accountBinding}:${view.expiresAt}`;
-      if (!announced.has(key)) {
-        announced.add(key);
+    const invitation = memory.latest;
+    if (invitation && usable(invitation, view) && !memory.dismissed) {
+      // Transient UI only: never a session entry, assistant message, or event payload.
+      ctx.ui.setWidget(
+        WIDGET_KEY,
+        (_tui, theme) =>
+          new Text(
+            [
+              theme.fg("accent", "LiteLLM dashboard invite link") +
+                theme.fg("dim", ` · expires ${formatTime(invitation.expiresAt)}`),
+              invitation.url,
+              theme.fg(
+                "dim",
+                `Open it to set your dashboard password. ${COMMAND} to open, copy, or dismiss.`,
+              ),
+            ].join("\n"),
+            0,
+            0,
+          ),
+      );
+      const key = `${invitation.accountBinding}:${invitation.url}`;
+      if (!memory.announced.has(key)) {
+        memory.announced.add(key);
         ctx.ui.notify(
-          `Your LiteLLM dashboard invitation is ready. Run ${COMMAND} to open setup.`,
+          `Your LiteLLM dashboard invite link is ready. Run ${COMMAND} to open it.`,
           "info",
         );
       }
+      return;
     }
+    if (view?.enabled && view.processing) {
+      ctx.ui.setWidget(WIDGET_KEY, [
+        ctx.ui.theme.fg("dim", `LiteLLM dashboard: preparing your invite link… · ${COMMAND}`),
+      ]);
+      return;
+    }
+    ctx.ui.setWidget(WIDGET_KEY, undefined);
   };
 
-  const read = async (ensure: boolean): Promise<void> => {
-    const response = await request(ensure ? "ensure" : "status");
+  const read = async (action: "status" | "ensure" | "invitation"): Promise<void> => {
+    const response = await request(action);
     if (!response.ok) {
+      await response.body?.cancel();
       invalidate();
       return;
     }
@@ -135,47 +174,54 @@ function startSession(
       return;
     }
     if (view?.accountBinding !== next.accountBinding) invalidate();
+    if (memory.latest && memory.latest.accountBinding !== next.accountBinding) {
+      // Never keep another account's link usable.
+      memory.latest = undefined;
+    }
     view = next;
-    if (!ensure && next.enabled && next.status === "not_started") {
-      await read(true);
-      return;
+    if (next.created && next.invitationUrl && next.accountBinding && next.expiresAt) {
+      memory.latest = {
+        accountBinding: next.accountBinding,
+        url: next.invitationUrl,
+        expiresAt: next.expiresAt,
+      };
+      memory.dismissed = false;
     }
     present();
   };
 
-  const refresh = (ensure = false): Promise<void> => {
+  const settle = (action: "status" | "ensure" | "invitation"): Promise<void> =>
+    read(action).catch(() => {
+      // Connectivity failures must not leave a previous account's setup URL usable.
+      invalidate();
+    });
+
+  const refresh = (action: "status" | "ensure" = "status"): Promise<void> => {
     if (timer !== undefined) {
       clearTimeout(timer);
       timer = undefined;
     }
-    checking ??= read(ensure)
-      .catch(() => {
-        // Connectivity failures must not leave a previous account's setup URL usable.
-        invalidate();
-      })
-      .finally(() => {
-        checking = undefined;
-        // Only an in-flight send gets background refreshes. Ordinary pending
-        // invitations are checked at startup or through an explicit user action.
-        if (!lifetime.signal.aborted && view?.enabled && view.processing) {
-          timer = setTimeout(() => {
-            timer = undefined;
-            void refresh();
-          }, 3_000);
-          timer.unref?.();
-        }
-      });
+    checking ??= settle(action).finally(() => {
+      checking = undefined;
+      // Another session is generating the first link; follow it until it settles.
+      if (!lifetime.signal.aborted && view?.enabled && view.processing) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          void refresh();
+        }, 3_000);
+        timer.unref?.();
+      }
+    });
     return checking;
   };
 
-  const showLink = async (url: string, expiresAt: string | null): Promise<void> => {
+  const showLink = async (invitation: Invitation): Promise<void> => {
     // Custom transient rendering avoids Pi's persisted message/session APIs.
     await ctx.ui.custom<void>((_tui, _theme, _keys, done) => {
       const finish = () => done();
       closeSensitiveView = finish;
-      const expiry = expiresAt ? new Date(expiresAt).toLocaleString() : "unknown";
       const text = new Text(
-        `LiteLLM setup link\nExpires: ${expiry}\n\n${url}\n\nPress Enter or Escape to close.`,
+        `LiteLLM dashboard invite link\nExpires: ${formatTime(invitation.expiresAt)}\n\n${invitation.url}\n\nPress Enter or Escape to close.`,
         1,
         1,
       );
@@ -192,79 +238,105 @@ function startSession(
     });
   };
 
+  const unavailable = (): void => {
+    ctx.ui.notify(
+      view?.status === "attention_required"
+        ? "LiteLLM dashboard access needs administrator review for this account."
+        : "LiteLLM dashboard setup is unavailable right now. Try again shortly.",
+      "warning",
+    );
+  };
+
+  const open = async (target: "invitation" | "dashboard", invitation?: Invitation) => {
+    // The relay re-checks the live account and validates the link's origin itself.
+    const response = await request("open", {
+      accountBinding: invitation?.accountBinding ?? view?.accountBinding,
+      target,
+      ...(invitation ? { url: invitation.url } : {}),
+    });
+    await response.body?.cancel();
+    ctx.ui.notify(
+      response.ok
+        ? "Opened LiteLLM in your browser."
+        : "Could not open the browser. Copy the link and open it manually.",
+      response.ok ? "info" : "warning",
+    );
+  };
+
+  const generate = async (): Promise<void> => {
+    const before = memory.latest;
+    // Explicit generation always reaches the backend, after any in-flight read.
+    await checking;
+    await settle("invitation");
+    const invitation = memory.latest;
+    if (!invitation || invitation === before || !usable(invitation, view)) {
+      unavailable();
+      return;
+    }
+    ctx.ui.notify("Generated a new LiteLLM dashboard invite link.", "info");
+    await showLink(invitation);
+  };
+
   const show = async (): Promise<void> => {
     if (!ctx.isIdle()) {
       ctx.ui.notify("Open dashboard setup after the current turn finishes.", "info");
       return;
     }
-    await refresh(true);
+    await refresh();
     if (!view?.enabled || lifetime.signal.aborted) {
       ctx.ui.notify(
-        "Dashboard setup is unavailable here. Check your Axon login and try again.",
+        "LiteLLM dashboard setup is unavailable here. Check your Axon login and try again.",
         "warning",
       );
       return;
     }
-    const expectedBinding = view.accountBinding;
+    const invitation = usable(memory.latest, view) ? memory.latest : undefined;
     const choices = [
-      ...(view.invitationUrl ? ["Open setup", "Copy link", "Show link"] : []),
-      ...(view.status === "complete" ? ["Open LiteLLM dashboard"] : []),
-      "Check status",
-      "Dismiss",
+      ...(invitation ? ["Open invite link", "Copy invite link", "Show invite link"] : []),
+      invitation || view.createdAt ? "Generate new invite link" : "Generate invite link",
+      "Open LiteLLM dashboard",
+      ...(invitation && !memory.dismissed ? ["Dismiss"] : []),
+      "Close",
     ];
+    const title =
+      view.status === "attention_required"
+        ? "LiteLLM dashboard · needs administrator review"
+        : view.createdAt
+          ? `LiteLLM dashboard · last invite created ${formatTime(view.createdAt)}`
+          : "LiteLLM dashboard";
     dialog = new AbortController();
-    const choice = await ctx.ui.select("LiteLLM dashboard setup", choices, {
+    const choice = await ctx.ui.select(title, choices, {
       signal: AbortSignal.any([lifetime.signal, dialog.signal]),
     });
     dialog = undefined;
-    if (!choice || choice === "Dismiss" || lifetime.signal.aborted) return;
-    if (choice === "Check status") {
-      await refresh(true);
-      const unavailable = !view || view.status === "unavailable";
-      ctx.ui.notify(
-        unavailable
-          ? "LiteLLM dashboard setup status is unavailable. Try again when ready."
-          : view.status === "complete"
-            ? "LiteLLM dashboard setup is complete."
-            : "Dashboard setup status refreshed.",
-        unavailable ? "warning" : "info",
-      );
+    if (!choice || choice === "Close" || lifetime.signal.aborted) return;
+    if (choice === "Dismiss") {
+      memory.dismissed = true;
+      present();
       return;
     }
-    if (choice === "Open setup" || choice === "Open LiteLLM dashboard") {
-      // The relay's open handler checks the live account and invitation itself.
-      // Avoid a second status lookup immediately before that authoritative read.
-      const response = await request("open", {
-        accountBinding: expectedBinding,
-        target: choice === "Open setup" ? "setup" : "dashboard",
-      });
-      ctx.ui.notify(
-        response.ok
-          ? "Opened LiteLLM in your browser."
-          : "Could not open setup. Check status, or copy the link to another browser.",
-        response.ok ? "info" : "warning",
-      );
+    if (choice === "Generate invite link" || choice === "Generate new invite link") {
+      await generate();
       return;
     }
-    // Copy/show actions need the same live validation after an unanswered menu.
-    await refresh();
-    if (!view || view.accountBinding !== expectedBinding) {
-      ctx.ui.notify("Your Axon account changed. Open dashboard setup again.", "warning");
+    if (choice === "Open LiteLLM dashboard") {
+      await open("dashboard");
       return;
     }
-    if (view.invitationUrl && view.expiresAt && Date.parse(view.expiresAt) > Date.now()) {
-      if (choice === "Copy link") {
-        await copyToClipboard(view.invitationUrl);
-        ctx.ui.notify("Setup link copied. Treat it as private.", "info");
-      } else if (choice === "Show link") {
-        await showLink(view.invitationUrl, view.expiresAt);
-      }
-    } else {
-      ctx.ui.notify("The setup link is no longer available. Check status again.", "warning");
+    // Link actions need a live, same-account link after an unanswered menu.
+    if (!invitation || !usable(invitation, view) || memory.latest !== invitation) {
+      ctx.ui.notify("The invite link is no longer available. Generate a new one.", "warning");
+      return;
     }
+    if (choice === "Open invite link") await open("invitation", invitation);
+    else if (choice === "Copy invite link") {
+      await copyToClipboard(invitation.url);
+      ctx.ui.notify("Invite link copied. Treat it as private.", "info");
+    } else if (choice === "Show invite link") await showLink(invitation);
   };
 
-  void refresh(true);
+  // Generates the link only when none was ever recorded for this user.
+  void refresh("ensure");
   return {
     present,
     show() {
@@ -287,13 +359,13 @@ function startSession(
 }
 
 export default function axonLiteLLMOnboarding(pi: ExtensionAPI): void {
-  const announced = new Set<string>();
+  const memory: InvitationMemory = { latest: undefined, dismissed: false, announced: new Set() };
   let session: OnboardingSession | undefined;
   let context: ExtensionContext | undefined;
   const start = (ctx: ExtensionContext) => {
     session?.stop();
     context = ctx;
-    session = startSession(ctx, announced);
+    session = startSession(ctx, memory);
   };
   pi.on("session_start", (_event, ctx) => start(ctx));
   pi.on("agent_settled", () => {
@@ -309,7 +381,7 @@ export default function axonLiteLLMOnboarding(pi: ExtensionAPI): void {
     context = undefined;
   });
   pi.registerCommand("axon-litellm", {
-    description: "View LiteLLM dashboard setup, open an invitation, or check its status",
+    description: "Open, copy, or generate your LiteLLM dashboard invite link",
     handler: async (args, ctx) => {
       if (args.trim()) {
         ctx.ui.notify(`Usage: ${COMMAND}`, "warning");

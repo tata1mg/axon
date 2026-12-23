@@ -88,7 +88,7 @@ def test_full_migration_chain_applies_and_rolls_back_in_order(disposable_db: str
     catalog_table = 'public."META_HARNESS_catalog_items"'
     audit_table = 'public."META_HARNESS_admin_audit_events"'
     sessions_table = 'public."META_HARNESS_sessions"'
-    onboarding_table = 'public."META_HARNESS_litellm_invitation_emails"'
+    onboarding_table = 'public."META_HARNESS_litellm_dashboard_invitations"'
     tables = (onboarding_table, catalog_table, audit_table, sessions_table)
 
     async def check() -> None:
@@ -105,15 +105,15 @@ def test_full_migration_chain_applies_and_rolls_back_in_order(disposable_db: str
                 "20261002140000",
                 "20261117120000",
                 "20261117160000",
-                "20261214190000",
+                "20261215120000",
             ]
             assert [await exists(table) for table in tables] == [True] * 4
             assert (
                 await db.fetchval(
                     "SELECT count(*) FROM information_schema.columns "
-                    "WHERE table_name = 'META_HARNESS_litellm_invitation_emails'"
+                    "WHERE table_name = 'META_HARNESS_litellm_dashboard_invitations'"
                 )
-                == 10
+                == 12
             )
             # Each rollback removes only the newest migration's tables.
             for expected in ([False, True, True, True], [False, False, True, True], [False, False, False, True]):

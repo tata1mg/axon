@@ -38,6 +38,7 @@ export const SERVICE_ENDPOINTS = Object.freeze({
   litellm: Object.freeze({
     onboarding: defineEndpoint("/api/v1/litellm/onboarding"),
     onboardingEnsure: defineEndpoint("/api/v1/litellm/onboarding/ensure"),
+    onboardingInvitation: defineEndpoint("/api/v1/litellm/onboarding/invitation"),
   }),
   models: Object.freeze({
     recommendations: defineEndpoint("/api/v1/model-recommendations"),

@@ -60,90 +60,39 @@ For a backend running inside Docker on macOS, use `http://host.docker.internal:4
 
 Use stock LiteLLM with a PostgreSQL database and set `API_KEY` to its master key for native user/team synchronization. With `IDENTITY_SYNC_ENABLED: true`, the backend provisions verified users, memberships in the configured LiteLLM team, and backend-only virtual keys through LiteLLM's management APIs. No custom authentication hook or shared identity-signing secret is needed. With synchronization disabled, the proxy uses `API_KEY` directly; it may be empty for a private deployment without upstream key authentication. The CLI continues to authenticate through Axon's backend using a saved Axon session, not the LiteLLM master key.
 
-### Gmail SMTP invitation delivery (required for onboarding)
+### LiteLLM dashboard invite links (TUI onboarding)
 
-Invitation delivery runs inside `POST /api/v1/litellm/onboarding/ensure`, which the TUI calls
-automatically after sign-in/session startup. **No worker, queue, or scheduled retries are required.**
+With `LITELLM.ONBOARDING.ENABLED`, the TUI shows each user a LiteLLM dashboard invite link
+(LiteLLM's native `/ui/onboarding?invitation_id=...` password-setup page). **No email, worker,
+queue, or scheduled retries are involved**; links are generated inline and shown only in the TUI.
 
-1. Check the per-user record in `META_HARNESS_litellm_invitation_emails`.
-2. If `email_sent_at` exists, return the existing invitation without sending again.
-3. Otherwise resolve/create the verified user's native LiteLLM account, create or reuse its
-   unexpired invitation, send it through Gmail, and persist `status=sent` plus `email_sent_at`.
+| Situation at TUI startup (`POST /api/v1/litellm/onboarding/ensure`) | Result |
+| --- | --- |
+| New user (no LiteLLM account) | Create the native user as `internal_user_viewer`, create an invite, record it, show the link. |
+| Existing LiteLLM user without a record | Bind/verify ownership, create an invite, record it, show the link. **The existing role is never changed.** |
+| User with a recorded invite (`status=created`) | Nothing: no LiteLLM calls and no link. |
+| Previous automatic attempt failed (`status=failed`) | Retried on the next startup. |
 
-Existing ordinary LiteLLM users follow the same path without an approval list; their roles are
-preserved. Conflicting ownership, blocked accounts, and privileged accounts still fail safely.
-New native users receive `internal_user_viewer`. No invitation is sent to a caller-supplied address.
+Users can always generate a fresh link with `/axon-litellm` → **Generate new invite link**
+(`POST /api/v1/litellm/onboarding/invitation`). `GET /api/v1/litellm/onboarding` reads only the
+local record and never returns a link. Blocked, privileged (`proxy_admin`, ...), or foreign-owned
+LiteLLM accounts are never changed and report `attention_required`. Only users created by
+onboarding get `internal_user_viewer`; invitations never send `user_role` for an existing account.
 
-The table has only identity, invitation, delivery status/error, and timestamp fields. A short
-transaction reserves a send before external calls, so concurrent requests cannot duplicate it.
-Known failures can be retried by a later explicit ensure request, reusing a valid invitation.
-Interrupted/uncertain sends are marked `ambiguous` for review, never blindly retried. SMTP cannot
-guarantee exactly-once delivery; `sent` means Gmail accepted the message, not guaranteed inbox arrival.
-A previously sent invitation is not automatically renewed or emailed again after expiry.
+The per-user record lives in `META_HARNESS_litellm_dashboard_invitations` (migration
+`20261215120000_create_litellm_dashboard_invitations.sql`): `status` (`creating`/`created`/`failed`),
+the native LiteLLM user ID, the latest invitation ID/created/expiry timestamps,
+`invitations_created`, and a sanitized `last_error_code`. An atomic upsert claim ensures concurrent
+startups generate a single automatic link; a claim older than `REQUEST_TIMEOUT_SECONDS + 30` seconds
+is treated as abandoned. Configure `ENABLED`, `PUBLIC_UI_BASE_URL`, and optionally
+`REQUEST_TIMEOUT_SECONDS` (default/maximum 120). LiteLLM's own `send_invite_email` stays `false`.
 
-SMTP remains mandatory whenever `LITELLM.ONBOARDING.ENABLED` is true. Configure `ENABLED`,
-`PUBLIC_UI_BASE_URL`, and optionally `REQUEST_TIMEOUT_SECONDS` (default/maximum 120) in that section.
-Keep LiteLLM's own `send_invite_email=false` to avoid sending through two email providers.
-
-Configure the backend using environment variables injected by your deployment secret manager:
-
-```env
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=your-account@gmail.com
-SMTP_APP_PASSWORD=your-google-app-password
-SMTP_FROM_EMAIL=your-account@gmail.com
-SMTP_FROM_NAME=Axon Team
-SMTP_ENABLED=true
-SMTP_TIMEOUT_SECONDS=15
-```
-
-Enable Google 2-Step Verification and create a **Google App Password**, not your normal Gmail
-password. Google Workspace addresses are supported when your administrator permits App Passwords.
-Use the authenticated mailbox as `SMTP_FROM_EMAIL`, or an alias already verified in Gmail.
-Credentials are never checked into the template. Environment variables override the private
-`SMTP` object in `config.json`; either mechanism is supported, but prefer injected secrets.
-Python does **not** automatically load `.env` files: export variables or inject them into the backend.
-STARTTLS with certificate/hostname verification is mandatory; only Gmail port 587 is accepted.
-`SMTP_TIMEOUT_SECONDS` bounds socket operations (1–30 seconds); the complete inline request is
-bounded by `REQUEST_TIMEOUT_SECONDS`. Restart the backend after configuration changes.
-
-For a fresh local database, apply `20261214190000_create_litellm_invitation_emails.sql` through the
-normal dbmate migration workflow. The earlier development-only worker migrations were replaced;
-reset only your disposable/local Axon database before applying this revised migration chain.
-Do not apply this development reset procedure to a deployed database with data to preserve.
-
-Emails include HTML and plain text, the actual LiteLLM expiry, and a setup link using the native
-`/ui/onboarding?invitation_id=...` parameter. Never log message objects, App Passwords, invitation
-IDs, onboarding tokens, or links. The SMTP diagnostic below is still available; it is not a worker.
-
-#### SMTP verification
-
-Automated tests mock SMTP and never authenticate against Gmail:
+Never log invitation IDs or links. Tests mock LiteLLM; database tests use the disposable-PostgreSQL
+fixture and skip when it is unavailable (set `SESSION_TEST_POSTGRES_URL` to point at a local server):
 
 ```sh
-uv run --frozen pytest -q tests/test_smtp_config.py tests/test_email_service.py tests/test_onboarding_email.py
-uv run --frozen pytest -q tests/test_onboarding_email_database.py
+uv run --frozen pytest -q tests/test_litellm_onboarding.py tests/test_litellm_onboarding_database.py
 ```
-
-Database tests reuse the disposable-PostgreSQL fixture, create/drop a random test database, and
-skip if unavailable. Optionally set `SESSION_TEST_POSTGRES_URL` to a local test server where your
-role can create disposable databases; they never use the application's configured database.
-They verify migration up/down/up, competing requests, sent-record deduplication, and uncertain sends.
-
-After injecting real SMTP secrets, verify TLS/authentication **without sending**, then explicitly
-send harmless diagnostic emails to mailboxes you control:
-
-```sh
-uv run --frozen python -m app.workers.smtp_check
-uv run --frozen python -m app.workers.smtp_check --to you@example.com colleague@example.com
-```
-
-Check inbox/spam and the visible sender. These commands contain no invitation links and do not
-alter onboarding records. For an end-to-end pilot, authenticate one eligible Axon test user, request
-onboarding using the normal TUI, and verify one email, a working password-setup link, authoritative
-expiry, and no second email on repeated ensure requests. Real Gmail delivery requires network access and valid
-credentials and is intentionally never part of automated tests.
 
 ### LiteLLM browser dashboard (optional)
 

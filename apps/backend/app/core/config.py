@@ -36,7 +36,6 @@ from app.core.cli_config import (
 )
 from app.core.s3 import S3StorageSettings, parse_s3_storage
 from app.core.session_storage import SessionStorageSettings, parse_session_storage
-from app.core.smtp import SMTPSettings, parse_smtp
 from app.core.terminal_permissions import TerminalPermissionsSettings, parse_terminal_permissions
 from app.core.web_search import WebSearchSettings, parse_web_search
 from app.telemetry import BackendTelemetrySettings, parse_backend_telemetry
@@ -93,7 +92,7 @@ class DatabaseSettings:
 
 @dataclass(frozen=True, slots=True)
 class LiteLLMOnboardingSettings:
-    """Inline invitation delivery policy; no worker or retry queue."""
+    """Request-driven LiteLLM dashboard invitation links shown in the TUI; no email or worker."""
 
     enabled: bool = False
     public_ui_base_url: str = ""
@@ -237,7 +236,6 @@ class Settings:
     terminal_permissions: TerminalPermissionsSettings | None = None
     axon_safehouse: AxonSafehouseSettings = field(default_factory=AxonSafehouseSettings)
     admin_dashboard: AdminDashboardSettings = field(default_factory=AdminDashboardSettings)
-    smtp: SMTPSettings = field(default_factory=SMTPSettings)
 
 
 def _cli_pi_settings(raw_config: dict[str, Any]) -> CliPiConfig | None:
@@ -608,17 +606,6 @@ def _session_backups(raw: dict) -> SessionStorageSettings | None:
         raise ConfigurationError("config.SESSION_BACKUPS contains invalid settings") from None
 
 
-def _smtp(raw: dict[str, Any], *, onboarding_enabled: bool) -> SMTPSettings:
-    try:
-        settings = parse_smtp(raw)
-    except (ValueError, TypeError) as exc:
-        # SMTP parser errors name keys only, never credential values.
-        raise ConfigurationError(str(exc)) from None
-    if onboarding_enabled and not settings.enabled:
-        raise ConfigurationError("SMTP_ENABLED must be true when LiteLLM onboarding is enabled")
-    return settings
-
-
 def _web_search(raw: dict[str, Any]) -> WebSearchSettings:
     try:
         return parse_web_search(raw)
@@ -921,7 +908,6 @@ def get_settings() -> Settings:
         admin_dashboard=_admin_dashboard(raw_config, auth_service_configured=auth_service is not None),
         backend_telemetry=backend_telemetry,
         sentry=_sentry_settings(raw_config),
-        smtp=_smtp(raw_config, onboarding_enabled=litellm.onboarding.enabled),
         log_level=log_level,
         log_format=log_format,
     )
