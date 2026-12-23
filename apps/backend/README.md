@@ -60,6 +60,51 @@ For a backend running inside Docker on macOS, use `http://host.docker.internal:4
 
 Use stock LiteLLM with a PostgreSQL database and set `API_KEY` to its master key for native user/team synchronization. With `IDENTITY_SYNC_ENABLED: true`, the backend provisions verified users, memberships in the configured LiteLLM team, and backend-only virtual keys through LiteLLM's management APIs. No custom authentication hook or shared identity-signing secret is needed. With synchronization disabled, the proxy uses `API_KEY` directly; it may be empty for a private deployment without upstream key authentication. The CLI continues to authenticate through Axon's backend using a saved Axon session, not the LiteLLM master key.
 
+### LiteLLM dashboard invite links (TUI onboarding)
+
+With `LITELLM.ONBOARDING.ENABLED`, the TUI shows each user a LiteLLM dashboard invite link
+(LiteLLM's native `/ui/onboarding?invitation_id=...` password-setup page). **No email, worker,
+queue, or scheduled retries are involved**; links are generated inline and shown only in the TUI.
+
+| Situation at TUI startup (`POST /api/v1/litellm/onboarding/ensure`) | Result |
+| --- | --- |
+| New user (no LiteLLM account) | Create the native user as `internal_user_viewer`, create an invite, record it, show the link. |
+| Existing LiteLLM user without a record | Bind/verify ownership, create an invite, record it, show the link. **The existing role is never changed.** |
+| User with a recorded, unaccepted invite | One `GET /invitation/info` call; if still pending and unexpired, the same link is shown again (never regenerated). |
+| Invite reported accepted | `invitation_accepted_at` is stored once; later startups make no LiteLLM invitation calls and show no card. |
+| Recorded invite expired unused | No link; a card offers `/axon-litellm invite`. |
+| Previous automatic attempt failed (`status=failed`) | Retried on the next startup. |
+
+Users can always generate a fresh link with `/axon-litellm invite` (or the `/axon-litellm` menu),
+which calls `POST /api/v1/litellm/onboarding/invitation`. Other TUI commands: `/axon-litellm dashboard`,
+`/axon-litellm open`, `/axon-litellm copy`, and `/axon-litellm dismiss`. `GET /api/v1/litellm/onboarding` reads only the
+local record and never returns a link. Blocked, privileged (`proxy_admin`, ...), or foreign-owned
+LiteLLM accounts are never changed and report `attention_required`. Only users created by
+onboarding get `internal_user_viewer`; invitations never send `user_role` for an existing account.
+
+The per-user record lives in `META_HARNESS_litellm_dashboard_invitations` (migration
+`20261215120000_create_litellm_dashboard_invitations.sql`): `status` (`creating`/`created`/`failed`),
+the native LiteLLM user ID, the latest invitation ID/created/expiry timestamps, `invitation_accepted_at`,
+`invitations_created`, and a sanitized `last_error_code`. An atomic upsert claim ensures concurrent
+startups generate a single automatic link; a claim older than `REQUEST_TIMEOUT_SECONDS + 30` seconds
+is treated as abandoned. Configure `ENABLED`, `PUBLIC_UI_BASE_URL`, and optionally
+`REQUEST_TIMEOUT_SECONDS` (default/maximum 120). LiteLLM's own `send_invite_email` stays `false`.
+
+Never log invitation IDs or links. Tests mock LiteLLM; database tests use the disposable-PostgreSQL
+fixture and skip when it is unavailable (set `SESSION_TEST_POSTGRES_URL` to point at a local server):
+
+```sh
+uv run --frozen pytest -q tests/test_litellm_onboarding.py tests/test_litellm_onboarding_database.py
+```
+
+### Today's usage in the Axon header
+
+`GET /api/v1/litellm/usage/today` returns the signed-in user's LiteLLM spend, tokens, and request
+count for the current **UTC** day (LiteLLM stores daily totals per UTC day). The backend calls
+LiteLLM's `/user/daily/activity/aggregated` with the admin key, always filtered by the native user
+ID resolved from the verified session, and caches the result for 30 seconds. `spend` is `null` when
+the user has no bound LiteLLM account or `IDENTITY_SYNC_ENABLED` is `false`; the CLI then shows nothing.
+
 ### LiteLLM browser dashboard (optional)
 
 The CLI/API proxy at `/litellm/*` always requires an Axon session. To expose LiteLLM's

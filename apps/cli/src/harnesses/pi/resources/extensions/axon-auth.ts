@@ -111,6 +111,7 @@ const unavailableSession = (ctx: ExtensionContext): AuthSession => ({
 function startAuthSession(
   ctx: ExtensionContext,
   settings: { readonly pollIntervalMs: number; readonly clientDropsCards: boolean },
+  onAuthenticated: () => void,
 ): AuthSession {
   const relay = authRelayConfiguration();
   if (!ctx.hasUI || relay === undefined) return unavailableSession(ctx);
@@ -156,6 +157,8 @@ function startAuthSession(
     } | null;
     const authenticated = response.ok && payload?.authenticated === true;
     if (authenticated) {
+      // UI-only consumers refresh through the relay; never emit a session or setup link.
+      onAuthenticated();
       // Catalog refreshes refused while signed out left the cached models hidden;
       // the new login may also see a different catalog.
       void ctx.modelRegistry
@@ -397,7 +400,7 @@ export function createAxonAuth(options: AxonAuthOptions = {}): (pi: ExtensionAPI
 
     pi.on("session_start", (_event, ctx) => {
       session?.stop();
-      session = startAuthSession(ctx, settings());
+      session = startAuthSession(ctx, settings(), () => pi.events?.emit("axon:auth-changed", {}));
     });
     pi.on("agent_end", (event) => {
       const last = event.messages.findLast((message) => message.role === "assistant");

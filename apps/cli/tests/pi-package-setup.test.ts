@@ -207,9 +207,9 @@ describe("Pi package manifest", () => {
       },
       {
         id: "pi-provider-litellm",
-        installTarget: "npm:pi-provider-litellm@4.10.0",
+        installTarget: "npm:pi-provider-litellm@5.1.0",
         updateOwner: "axon",
-        versionPolicy: { kind: "exact", version: "4.10.0" },
+        versionPolicy: { kind: "exact", version: "5.1.0" },
       },
       {
         id: "pi-review",
@@ -979,6 +979,7 @@ describe("package and resource locks", () => {
       "axon-changelog.ts",
       "axon-update-notice.ts",
       "axon-auth.ts",
+      "axon-litellm-onboarding.ts",
       "pi-org-telemetry.mjs",
       "model-recommender.ts",
       "session-naming.ts",

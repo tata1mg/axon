@@ -91,6 +91,15 @@ class DatabaseSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class LiteLLMOnboardingSettings:
+    """Request-driven LiteLLM dashboard invitation links shown in the TUI; no email or worker."""
+
+    enabled: bool = False
+    public_ui_base_url: str = ""
+    request_timeout_seconds: int = 120
+
+
+@dataclass(frozen=True, slots=True)
 class LiteLLMSettings:
     """Private LiteLLM upstream and reverse-proxy connection-pool settings."""
 
@@ -113,6 +122,7 @@ class LiteLLMSettings:
     identity_sync_cache_max_entries: int = 1000
     team_id: str = ""
     team_role: str = "user"
+    onboarding: LiteLLMOnboardingSettings = field(default_factory=LiteLLMOnboardingSettings)
     decision_timeout_seconds: int = 120
     decision_max_concurrency: int = 10
     read_timeout_seconds: int = 360
@@ -638,6 +648,56 @@ def _admin_dashboard(raw: dict[str, Any], *, auth_service_configured: bool) -> A
         raise ConfigurationError("config.ADMIN_DASHBOARD contains invalid settings") from None
 
 
+def _litellm_onboarding(source: dict[str, Any]) -> LiteLLMOnboardingSettings:
+    path = "config.LITELLM.ONBOARDING"
+    config = source.get("ONBOARDING", {})
+    if not isinstance(config, dict):
+        raise ConfigurationError(f"{path} must be an object")
+    enabled = _boolean(config, "ENABLED", path, default=False)
+    public_url = _optional_string(config, "PUBLIC_UI_BASE_URL", path).rstrip("/")
+    if public_url:
+        try:
+            parsed = urlsplit(public_url)
+            valid_port = parsed.port is None or 1 <= parsed.port <= 65535
+        except ValueError:
+            raise ConfigurationError(f"{path}.PUBLIC_UI_BASE_URL is invalid") from None
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or not valid_port
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or any(ord(char) <= 32 or ord(char) >= 127 for char in public_url)
+            or "\\" in public_url
+            or "%" in parsed.path
+            or any(part in {".", ".."} for part in parsed.path.split("/"))
+            or (parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"})
+        ):
+            raise ConfigurationError(
+                f"{path}.PUBLIC_UI_BASE_URL must be HTTPS (or loopback HTTP) without credentials, query, or fragment"
+            )
+    if enabled and not public_url:
+        raise ConfigurationError(f"{path}.PUBLIC_UI_BASE_URL is required when enabled")
+    return LiteLLMOnboardingSettings(
+        enabled=enabled,
+        public_ui_base_url=public_url,
+        request_timeout_seconds=_integer(config, "REQUEST_TIMEOUT_SECONDS", path, default=120, maximum=120),
+    )
+
+
+def _validate_litellm_onboarding(litellm: LiteLLMSettings, auth_service: AuthServiceSettings | None) -> None:
+    if not litellm.onboarding.enabled:
+        return
+    if not litellm.api_key or not litellm.identity_sync_enabled or auth_service is None:
+        raise ConfigurationError("LiteLLM onboarding requires API_KEY, identity synchronization, and AUTH_SERVICE")
+    if litellm.team_role != "user":
+        raise ConfigurationError("LiteLLM viewer onboarding requires TEAM_ROLE=user")
+    if litellm.identity_sync_timeout_seconds >= litellm.onboarding.request_timeout_seconds:
+        raise ConfigurationError("LiteLLM onboarding REQUEST_TIMEOUT_SECONDS must exceed IDENTITY_SYNC_TIMEOUT_SECONDS")
+
+
 @cache
 def get_settings() -> Settings:
     """Parse and cache the backend configuration from its project directory."""
@@ -708,6 +768,7 @@ def get_settings() -> Settings:
         team_id=litellm_team_id,
         team_role=litellm_team_role,
         identity_sync_enabled=litellm_identity_sync,
+        onboarding=_litellm_onboarding(litellm_config),
         ui_enabled=_boolean(litellm_config, "UI_ENABLED", "config.LITELLM", default=False),
         ui_body_idle_timeout_seconds=_integer(
             litellm_config, "UI_BODY_IDLE_TIMEOUT_SECONDS", "config.LITELLM", default=30
@@ -772,6 +833,8 @@ def get_settings() -> Settings:
     # Decisions hold buffered connections for minutes; identity sync needs the remainder.
     if litellm.decision_max_concurrency >= litellm.management_max_connections:
         raise ConfigurationError("config.LITELLM.DECISION_MAX_CONCURRENCY must be less than MANAGEMENT_MAX_CONNECTIONS")
+
+    _validate_litellm_onboarding(litellm, auth_service)
 
     database = DatabaseSettings(
         name=_string(database_config, "DB_NAME", f"config.DATABASE.{DATABASE_CONFIG_NAME}"),
