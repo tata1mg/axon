@@ -224,7 +224,7 @@ test("returning-user cards list the dashboard and invite commands", async () => 
   );
   const { visibleWidth } = await import("@earendil-works/pi-tui");
   const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-  for (const status of ["accepted", "expired", "invited", "other"] as const) {
+  for (const status of ["expired", "invited", "other"] as const) {
     for (const width of [30, 60, 120]) {
       const lines = statusCard(theme as never, status, width);
       expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
@@ -233,7 +233,6 @@ test("returning-user cards list the dashboard and invite commands", async () => 
       expect(text).toContain("/axon-litellm invite");
     }
   }
-  expect(statusCard(theme as never, "accepted", 80).join(" ")).toContain("dashboard active");
   const review = statusCard(theme as never, "attention_required", 80).join(" ");
   expect(review).toContain("/axon-litellm dashboard");
   expect(review).not.toContain("/axon-litellm invite");
@@ -246,4 +245,97 @@ test("returning-user cards list the dashboard and invite commands", async () => 
   ]);
   expect(subcommandCompletions("d")?.map((item) => item.value)).toEqual(["dashboard", "dismiss"]);
   expect(subcommandCompletions("zzz")).toBeNull();
+});
+
+test("the extension publishes only the dashboard address to the header", async () => {
+  const { default: onboarding } = await import(
+    "../src/harnesses/pi/resources/extensions/axon-litellm-onboarding.ts"
+  );
+  const keys = ["PI_AXON_AUTH_RELAY_URL", "PI_AXON_AUTH_RELAY_KEY", "CI"] as const;
+  const saved = keys.map((key) => [key, process.env[key]] as const);
+  process.env["PI_AXON_AUTH_RELAY_URL"] = "http://127.0.0.1:4100";
+  process.env["PI_AXON_AUTH_RELAY_KEY"] = "capability";
+  delete process.env["CI"];
+  try {
+    backend({
+      "POST /_axon/litellm-onboarding/ensure": {
+        enabled: true,
+        status: "invited",
+        accountBinding: "binding",
+        invitationUrl: INVITE,
+        expiresAt: LATER,
+        dashboardUrl: DASHBOARD,
+        processing: false,
+      },
+    });
+    const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+    const published: unknown[][] = [];
+    onboarding({
+      on: (name: string, handler: (event: unknown, ctx: unknown) => void) =>
+        handlers.set(name, handler),
+      events: { on: () => {}, emit: (...event: unknown[]) => published.push(event) },
+      registerCommand: () => {},
+    } as never);
+    handlers.get("session_start")?.(
+      {},
+      { hasUI: true, mode: "tui", isIdle: () => true, ui: { setWidget() {}, notify() {} } },
+    );
+    await Bun.sleep(20);
+    expect(published.at(-1)).toEqual(["axon:litellm-dashboard", DASHBOARD]);
+    handlers.get("session_shutdown")?.({}, {});
+    expect(published.at(-1)).toEqual(["axon:litellm-dashboard", undefined]);
+    expect(JSON.stringify(published)).not.toContain("invitation_id");
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("the card shows until the invite is accepted, then never again", async () => {
+  const { default: onboarding } = await import(
+    "../src/harnesses/pi/resources/extensions/axon-litellm-onboarding.ts"
+  );
+  const keys = ["PI_AXON_AUTH_RELAY_URL", "PI_AXON_AUTH_RELAY_KEY", "CI"] as const;
+  const saved = keys.map((key) => [key, process.env[key]] as const);
+  process.env["PI_AXON_AUTH_RELAY_URL"] = "http://127.0.0.1:4100";
+  process.env["PI_AXON_AUTH_RELAY_KEY"] = "capability";
+  delete process.env["CI"];
+  try {
+    const start = async (status: string) => {
+      backend({
+        "POST /_axon/litellm-onboarding/ensure": {
+          enabled: true,
+          status,
+          accountBinding: "binding",
+          invitationUrl: null,
+          dashboardUrl: DASHBOARD,
+          processing: false,
+        },
+      });
+      const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+      onboarding({
+        on: (name: string, handler: (event: unknown, ctx: unknown) => void) =>
+          handlers.set(name, handler),
+        events: { on: () => {}, emit: () => {} },
+        registerCommand: () => {},
+      } as never);
+      let card: unknown;
+      const ui = { setWidget: (_key: string, content: unknown) => (card = content), notify() {} };
+      handlers.get("session_start")?.({}, { hasUI: true, mode: "tui", isIdle: () => true, ui });
+      await Bun.sleep(20);
+      handlers.get("agent_settled")?.({}, {});
+      const shown = card !== undefined;
+      handlers.get("session_shutdown")?.({}, {});
+      return shown;
+    };
+    expect(await start("expired")).toBe(true);
+    expect(await start("accepted")).toBe(false);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });

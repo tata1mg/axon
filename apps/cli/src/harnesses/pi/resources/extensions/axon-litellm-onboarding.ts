@@ -17,6 +17,8 @@ import {
 const CONTROL_PATH = "/_axon/litellm-onboarding";
 const WIDGET_KEY = "axon-litellm-onboarding";
 const COMMAND = "/axon-litellm";
+// Keep this bus contract in sync with axon.ts. Carries the dashboard address, never an invite link.
+const DASHBOARD_HEADER_CHANNEL = "axon:litellm-dashboard";
 
 /** `/axon-litellm <subcommand>` shortcuts; no argument opens the full menu. */
 export const SUBCOMMANDS = Object.freeze({
@@ -196,20 +198,15 @@ export function inviteCard(theme: Theme, invitation: Invitation, width: number):
   );
 }
 
-export type CardStatus = "accepted" | "expired" | "invited" | "attention_required" | "other";
+export type CardStatus = "expired" | "invited" | "attention_required" | "other";
 
-/** Card for every state without a usable link, so the dashboard is always discoverable. */
+/** Card for unfinished setup without a usable link; an accepted invite needs no card. */
 export function statusCard(theme: Theme, status: CardStatus, width: number): string[] {
   const dashboard: Command = [`${COMMAND} dashboard`, SUBCOMMANDS.dashboard];
   const invite: Command = [`${COMMAND} invite`, SUBCOMMANDS.invite];
   const menu: Command = [COMMAND, "All dashboard options"];
   const dismiss: Command = [`${COMMAND} dismiss`, SUBCOMMANDS.dismiss];
   const content: Record<CardStatus, CardContent> = {
-    accepted: {
-      title: "✓ LiteLLM dashboard active",
-      intro: ["Your invite is accepted. Track your usage, spend, and keys anytime."],
-      commands: [dashboard, invite, menu, dismiss],
-    },
     expired: {
       title: "✦ Activate your LiteLLM dashboard",
       intro: [
@@ -243,6 +240,7 @@ export function statusCard(theme: Theme, status: CardStatus, width: number): str
 function startSession(
   ctx: ExtensionContext,
   memory: InvitationMemory,
+  publishDashboard: (url: string | undefined) => void,
 ): OnboardingSession | undefined {
   const relay = relayConfiguration();
   if (!ctx.hasUI || ctx.mode !== "tui" || process.env["CI"] || !relay) return undefined;
@@ -274,6 +272,7 @@ function startSession(
 
   const invalidate = (): void => {
     view = undefined;
+    publishDashboard(undefined);
     dialog?.abort();
     closeSensitiveView?.();
     ctx.ui.setWidget(WIDGET_KEY, undefined);
@@ -296,7 +295,8 @@ function startSession(
       ]);
       return;
     }
-    if (memory.dismissed || !view?.enabled) {
+    // Setup is done once accepted: the header link and /axon-litellm remain.
+    if (memory.dismissed || !view?.enabled || view.status === "accepted") {
       ctx.ui.setWidget(WIDGET_KEY, undefined);
       return;
     }
@@ -312,9 +312,8 @@ function startSession(
       }
       return;
     }
-    // Always show the dashboard and its commands, whatever the invite state.
     const status: CardStatus =
-      (["accepted", "expired", "invited", "attention_required"] as const).find(
+      (["expired", "invited", "attention_required"] as const).find(
         (value) => value === view?.status,
       ) ?? "other";
     widget((theme, width) => statusCard(theme, status, width));
@@ -348,6 +347,7 @@ function startSession(
       );
     }
     view = next;
+    publishDashboard((next.enabled && next.dashboardUrl) || undefined);
     if (next.invitationUrl && next.accountBinding && next.expiresAt) {
       if (memory.latest?.url !== next.invitationUrl) memory.dismissed = false;
       memory.latest = {
@@ -509,7 +509,7 @@ function startSession(
       ...(invitation ? ["Open invite link", "Copy invite link", "Show invite link"] : []),
       "Open LiteLLM dashboard",
       invitation || view.createdAt ? "Generate new invite link" : "Generate invite link",
-      ...(!memory.dismissed ? ["Dismiss card"] : []),
+      ...(!memory.dismissed && view.status !== "accepted" ? ["Dismiss card"] : []),
       "Close",
     ];
     dialog = new AbortController();
@@ -583,7 +583,7 @@ export default function axonLiteLLMOnboarding(pi: ExtensionAPI): void {
   const start = (ctx: ExtensionContext) => {
     session?.stop();
     context = ctx;
-    session = startSession(ctx, memory);
+    session = startSession(ctx, memory, (url) => pi.events.emit(DASHBOARD_HEADER_CHANNEL, url));
   };
   pi.on("session_start", (_event, ctx) => start(ctx));
   pi.on("agent_settled", () => {

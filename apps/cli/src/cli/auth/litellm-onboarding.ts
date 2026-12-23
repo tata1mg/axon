@@ -1,12 +1,11 @@
 import { createHmac } from "node:crypto";
 
-import { BUILD_INFO } from "../../build-info.ts";
 import { openBrowser } from "../../launcher/browser.ts";
-import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../../product/endpoints.ts";
+import { SERVICE_ENDPOINTS } from "../../product/endpoints.ts";
+import { type AccountSession, reply, requestAccountJson } from "./account-request.ts";
 import type { SessionRecovery } from "./session-recovery.ts";
 
 const CONTROL_PATH = "/_axon/litellm-onboarding";
-const HEADERS = { "Cache-Control": "no-store" };
 const STATUSES = new Set([
   "disabled",
   "not_started",
@@ -20,15 +19,6 @@ const STATUSES = new Set([
 const REASONS = new Set(["administrator_review_required", "temporarily_unavailable"]);
 
 type BackendAction = "status" | "ensure" | "invitation";
-
-interface OnboardingSession {
-  load(signal: AbortSignal): Promise<string | undefined>;
-  refresh(
-    expected: string,
-    refreshed: string,
-    source: "relay",
-  ): Promise<"saved" | "superseded" | "account_changed">;
-}
 
 interface BackendView {
   enabled?: unknown;
@@ -73,10 +63,6 @@ const DISABLED: OnboardingView = Object.freeze({
   processing: false,
   reason: null,
 });
-
-function reply(payload: unknown, status = 200): Response {
-  return Response.json(payload, { status, headers: HEADERS });
-}
 
 function unsafeUrlCharacters(value: string): boolean {
   return /[^!-~]/u.test(value) || value.includes("\\");
@@ -135,7 +121,7 @@ function timestamp(value: unknown): string | null {
 
 /** Narrow, non-logging controls. Neither private Axon sessions nor arbitrary URLs reach Pi. */
 export function createOnboardingRelay(
-  session: OnboardingSession,
+  session: AccountSession,
   recovery: SessionRecovery,
   capability: string,
   protectSecret: (value: string | null | undefined) => void,
@@ -147,65 +133,21 @@ export function createOnboardingRelay(
     request: Request,
     action: BackendAction,
   ): Promise<OnboardingView | Response> => {
-    let credential = await session.load(request.signal);
-    if (!credential || recovery.isSignedOut(credential))
-      return reply({ detail: "Sign in to Axon first" }, 401);
     const endpoint =
       action === "status"
         ? SERVICE_ENDPOINTS.litellm.onboarding
         : action === "ensure"
           ? SERVICE_ENDPOINTS.litellm.onboardingEnsure
           : SERVICE_ENDPOINTS.litellm.onboardingInvitation;
-    const upstream = await fetch(resolveServiceUrl(BUILD_INFO.serviceOrigin, endpoint), {
+    const result = await requestAccountJson(request, session, recovery, protectSecret, {
+      endpoint,
       method: action === "status" ? "GET" : "POST",
-      headers: { Authorization: `Bearer ${credential}` },
-      redirect: "error",
-      cache: "no-store",
       // Invite generation finishes inside the request; status is a short local read.
-      signal: AbortSignal.any([
-        request.signal,
-        AbortSignal.timeout(action === "status" ? 10_000 : 135_000),
-      ]),
+      timeoutMs: action === "status" ? 10_000 : 135_000,
+      unavailable: "Dashboard setup is unavailable",
     });
-    const rotated = upstream.headers.get("x-session-refresh-token");
-    protectSecret(rotated);
-    if (rotated) {
-      if ((await session.refresh(credential, rotated, "relay")) !== "saved") {
-        await upstream.body?.cancel();
-        return reply({ detail: "Axon account changed; check setup again" }, 409);
-      }
-      credential = rotated;
-    }
-    if (!upstream.ok) {
-      await upstream.body?.cancel();
-      return reply(
-        { detail: "Dashboard setup is unavailable" },
-        [401, 403, 404].includes(upstream.status) ? upstream.status : 503,
-      );
-    }
-    // Only our own small schema is returned; never forward an upstream body or headers verbatim.
-    const reader = upstream.body?.getReader();
-    if (!reader) return reply({ detail: "Dashboard setup is unavailable" }, 503);
-    const chunks: Uint8Array[] = [];
-    let bytes = 0;
-    try {
-      while (true) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        bytes += chunk.value.byteLength;
-        if (bytes > 16_384) {
-          await reader.cancel();
-          return reply({ detail: "Dashboard setup is unavailable" }, 503);
-        }
-        chunks.push(chunk.value);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    if ((await session.load(request.signal)) !== credential || recovery.isSignedOut(credential)) {
-      return reply({ detail: "Axon account changed; check setup again" }, 409);
-    }
-    const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as BackendView | null;
+    if (result instanceof Response) return result;
+    const payload = result.payload as BackendView | null;
     if (
       !payload ||
       typeof payload.enabled !== "boolean" ||

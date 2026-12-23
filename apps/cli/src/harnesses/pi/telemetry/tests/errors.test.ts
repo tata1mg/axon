@@ -73,6 +73,14 @@ test("tool failures map to bounded kinds", () => {
   assert.equal(classifyToolError("x", "Tool x not found", undefined), "tool_not_found");
   assert.equal(
     classifyToolError(
+      "mcp__jira__get_issue",
+      "Tool mcp__jira__get_issue is not available as a direct tool call: call it from a codemode script, as `await tools.mcp__jira__get_issue(args)`",
+      undefined,
+    ),
+    "tool_not_found",
+  );
+  assert.equal(
+    classifyToolError(
       "read",
       'Tool call "read" was not executed: the response hit the output token limit',
       undefined,
