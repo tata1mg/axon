@@ -1,0 +1,27 @@
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_b30c65ba2fa488::t_d2762e8d0573db 21-27
+  s_b30c65ba2fa488::t_478d337b391ad1 20
+apps/cli/src/harnesses/pi/resources/extensions/axon-litellm-onboarding.ts
+  s_b30c65ba2fa488::t_2f8b23ec66d22f 247
+  s_b30c65ba2fa488::t_21607362bc5aa5 246,279,294,302-319,407-411,512-514,535-537,639
+apps/cli/tests/axon-changelog.test.ts
+  s_b30c65ba2fa488::t_181e39646e4b7c 41,232,241,248,323,334
+apps/cli/package.json
+  s_b30c65ba2fa488::t_b086df5c88b74c 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9099dde3bb7e7edb256be888c7d9dfd8a50fa753",
+  "prompts": {},
+  "sessions": {
+    "s_b30c65ba2fa488": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "520770",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
