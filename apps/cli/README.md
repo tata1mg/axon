@@ -191,13 +191,6 @@ private sibling `config.json.axon-backup.<timestamp>.<id>` file before changing 
 Restart Paseo after setup and select **Axon** when starting a new chat. Setup does not choose
 a model or create an agent profile, and it never restarts Paseo or interrupts running agents.
 
-In an Axon chat, use `/custom-agent` to create, edit, or run saved agents and
-`/custom-workflow` to create, inspect, or run saved workflows. Definitions are shared with
-terminal Axon sessions. Paseo shows model, thinking, tool access, workflow input, and
-approval choices as chat dialogs. When Paseo cannot prefill an editor, choose the text
-shown in the card or enter replacement text. Use `/workflow` for the run picker; the
-full `/agents` workspace requires the terminal UI.
-
 ### T3 Code integration
 
 If you use [T3 Code](https://github.com/pingdotgg/t3code), add Axon as a provider with:

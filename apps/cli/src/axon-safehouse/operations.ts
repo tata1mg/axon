@@ -162,7 +162,7 @@ export function createAxonSafehouseOperations(
           if (!node)
             throw axonSafehouseFailure("Node.js is required for Axon Safehouse file operations");
           // Compiled launchers cannot reliably resolve bare packages from Pi's bundle.
-          // Use the same managed SDK entry as restore/custom-run, never project dependencies.
+          // Use the same managed SDK entry as restore, never project dependencies.
           toolsModule ??= realpath(
             join(
               managedPiDirectory(paths, resolveConfiguredPiVersion(specification.environment)),

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -298,12 +298,6 @@ describe("Axon Safehouse filesystem access", () => {
     ]) {
       expect(await launch("operation", policy)).toContain(FULL_ACCESS);
     }
-  });
-
-  test("sessions create the workflow engine's store", async () => {
-    const store = join(await realpath(homedir()), ".pi", "workflows");
-    await launch("session", {}, brokered);
-    expect((await stat(store)).isDirectory()).toBe(true);
   });
 
   test("Node starts in every sandbox", async () => {

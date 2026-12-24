@@ -23,8 +23,6 @@ export const AXON_RELEASES = [
 
 ### New Features
 - **Agent Safehouse:** Pi and its tools run inside a macOS sandbox. Nothing is blocked by default; use \`/safehouse\` to block paths, make them read-only, or block hosts for a project. If a read-only rule stops a write, Axon asks in chat and retries once you approve.
-- **Custom subagents:** Save and reuse your own agents with \`/custom-agent\`, or run one from a script with \`axon pi run agent <name>\`.
-- **Custom workflows:** Chain agents into sequential and parallel steps with \`/custom-workflow\`, or run one from a script with \`axon pi run workflow <name>\`.
 
 ### Changed
 - Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0, with faster redraws in long sessions and smoother editing of long prompts.
