@@ -33,6 +33,156 @@ type MenuAction =
   | "save"
   | "discard";
 
+/** Headless rule lists, with the editor operation and saved list each one maps to. */
+export const HEADLESS_SAFEHOUSE_POLICIES = {
+  read: { operation: "allow-read", key: "readPaths", label: "Read-only" },
+  "read-write": { operation: "allow-write", key: "writePaths", label: "Read/write" },
+  blocked: { operation: "deny", key: "denyPaths", label: "Blocked" },
+} as const satisfies Record<
+  string,
+  {
+    readonly operation: Exclude<FilesystemOperation, "mode" | "revoke">;
+    readonly key: "readPaths" | "writePaths" | "denyPaths";
+    readonly label: string;
+  }
+>;
+export type HeadlessSafehousePolicy = keyof typeof HEADLESS_SAFEHOUSE_POLICIES;
+
+/** Each argument may hold several colon-separated paths, like PATH; empty segments are ignored. */
+export function splitSafehousePaths(values: readonly string[]): string[] {
+  return values.flatMap((value) => value.split(":")).filter((path) => path !== "");
+}
+
+export interface HeadlessSafehouseOptions {
+  /** Directory whose project rules to use; defaults to the invocation directory. */
+  readonly project?: string;
+  /** Relative paths resolve from here, not from the (possibly enclosing) project. */
+  readonly cwd?: string;
+  readonly json?: boolean;
+  readonly environment?: NodeJS.ProcessEnv;
+  /** Fresh backend restrictions; every save is validated against them. */
+  readonly authorize?: (paths: AxonPaths) => Promise<AxonSafehousePolicy>;
+  readonly write?: (text: string) => void;
+  readonly notice?: (text: string) => void;
+}
+
+function headlessUsage(message: string, remediation: string): LauncherError {
+  return new LauncherError(message, LAUNCHER_EXIT_STATUS.usage, { remediation });
+}
+
+/**
+ * Lists, adds (`policy` with paths) or removes (`revoke`) saved project rules without a UI.
+ * Saves use the same validation as /safehouse: backend limits, protected and essential paths,
+ * one rule per path, and a lock that refuses concurrent edits.
+ */
+export async function runHeadlessSafehouse(
+  paths: AxonPaths,
+  policy: HeadlessSafehousePolicy | "revoke",
+  values: readonly string[],
+  options: HeadlessSafehouseOptions = {},
+): Promise<void> {
+  const environment = options.environment ?? process.env;
+  const write = options.write ?? ((text: string) => process.stdout.write(text));
+  const notice = options.notice ?? ((text: string) => process.stderr.write(text));
+  const cwd = options.cwd ?? process.cwd();
+  const entries = splitSafehousePaths(values);
+  if (values.length > 0 && entries.length === 0)
+    throw headlessUsage(
+      "No paths were given",
+      "Pass one or more paths, separated by colons, for example ./docs:./README.md.",
+    );
+  if (policy === "revoke" && entries.length === 0)
+    throw headlessUsage(
+      "axon safehouse revoke needs the paths whose rules to remove",
+      "For example: axon safehouse revoke ./docs:./secrets",
+    );
+  // Agent tools inside the sandbox must not rewrite the rules that confine them.
+  if (entries.length > 0 && environment["PI_AXON_SAFEHOUSE"] === "safehouse")
+    throw headlessUsage(
+      "Safehouse permissions cannot be changed from inside an Axon Safehouse session",
+      "Run this command in your own terminal, or use /safehouse in the Axon chat.",
+    );
+  const project = await validateFilesystemProject(
+    paths,
+    await canonicalPath(options.project ?? cwd, cwd),
+  );
+  const original = await readFilesystemPreferences(paths, project);
+  let preferences = original;
+  let changed = false;
+  if (entries.length > 0) {
+    const resolved = await Promise.all(entries.map((entry) => canonicalPath(entry, cwd)));
+    let currentPolicy: AxonSafehousePolicy;
+    try {
+      currentPolicy = await (
+        options.authorize ??
+        (async (axonPaths) => (await authorizeAxonSafehouse(axonPaths)).policy)
+      )(paths);
+    } catch (error) {
+      // Nothing is saved without the administrator's current limits.
+      throw new LauncherError(
+        error instanceof Error ? error.message : "Axon Safehouse policy is unavailable",
+        error instanceof LauncherError ? error.exitStatus : LAUNCHER_EXIT_STATUS.profileFailure,
+        {
+          remediation:
+            "Saving checks your administrator's Safehouse policy: sign in with axon auth login, check your connection, then retry. No rules were changed.",
+          cause: error,
+        },
+      );
+    }
+    const draft = await editFilesystemPreferences(
+      paths,
+      project,
+      original,
+      policy === "revoke" ? "revoke" : HEADLESS_SAFEHOUSE_POLICIES[policy].operation,
+      resolved,
+      currentPolicy,
+    );
+    changed = JSON.stringify(draft) !== JSON.stringify(original);
+    if (changed) {
+      try {
+        preferences = await saveFilesystemPreferences(
+          paths,
+          project,
+          draft,
+          original,
+          currentPolicy,
+        );
+      } catch (error) {
+        recordSafehouseSettingsChanges(original, draft, "cli", "failed", "unavailable");
+        throw error;
+      }
+      recordSafehouseSettingsChanges(original, preferences, "cli", "success");
+      notice(
+        `axon: saved Safehouse rules for ${project}; they apply to Axon sessions started from now on.\n`,
+      );
+    } else {
+      notice("axon: no change; these paths already have that rule.\n");
+    }
+  }
+  const listed: readonly HeadlessSafehousePolicy[] =
+    policy === "revoke" ? ["read", "read-write", "blocked"] : [policy];
+  if (options.json) {
+    const lists = listed.map((name) => ({
+      policy: name,
+      project,
+      paths: [...preferences[HEADLESS_SAFEHOUSE_POLICIES[name].key]],
+    }));
+    write(
+      `${JSON.stringify(policy === "revoke" ? { project, changed, rules: lists } : lists[0])}\n`,
+    );
+    return;
+  }
+  const width = Math.max(...listed.map((name) => HEADLESS_SAFEHOUSE_POLICIES[name].label.length));
+  const lines = listed.flatMap((name) => {
+    const { key, label } = HEADLESS_SAFEHOUSE_POLICIES[name];
+    const column = label.padEnd(width);
+    return preferences[key].length
+      ? preferences[key].map((path) => `${column}  ${path}`)
+      : [`${column}  (none)`];
+  });
+  write(`${lines.join("\n")}\n`);
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Could not update Safehouse settings";
 }

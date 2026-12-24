@@ -5263,7 +5263,7 @@
         {
           "type": "bargauge",
           "title": "Safehouse settings changes",
-          "description": "Saved, failed and discarded Safehouse settings edits by kind. Source menu is /safehouse or axon safehouse; access_grant is an approved access prompt.",
+          "description": "Saved, failed and discarded Safehouse settings edits by kind. Source menu is /safehouse; cli is axon safehouse read, read-write, blocked or revoke; access_grant is an approved access prompt.",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"

@@ -115,7 +115,11 @@ permission store are not enforced. macOS permissions (sealed system volume, root
 folders such as Desktop or Documents without Full Disk Access) still apply. YOLO changes command
 approvals, **not** this sandbox boundary.
 
-Users manage rules per project with `/safehouse` (`axon safehouse show` prints them):
+Users manage rules per project with `/safehouse` (`axon safehouse show` prints them). Headless, in
+the user's own terminal: `axon safehouse read|read-write|blocked <a:b:c>` adds colon-separated paths
+to that rule (no paths lists it, `--json` for scripts) and `axon safehouse revoke <paths>` removes
+rules. Saving needs an Axon sign-in and applies to sessions started afterwards. These commands refuse
+to change rules inside a Safehouse session, so suggest the command to the user rather than running it.
 
 - Read-only: the path (or a read-only project) can be read but not changed, by Pi and agent tools.
 - Read/write and read/write/delete: the default full access; a narrower one stays writable inside a

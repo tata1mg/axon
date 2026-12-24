@@ -34,7 +34,7 @@ export const PRODUCT_STAGES = {
 export type ProductCategory = keyof typeof PRODUCT_STAGES;
 export type CompactionTrigger = "manual" | "threshold" | "overflow" | "extension_threshold";
 /** Where a Safehouse permission decision or settings change came from. */
-export type SafehouseSource = "menu" | "access_grant" | "tui" | "rpc";
+export type SafehouseSource = "menu" | "cli" | "access_grant" | "tui" | "rpc";
 /** One kind of saved Safehouse settings change; never the path or host itself. */
 export type SafehouseChange =
   | "mode"
@@ -165,7 +165,7 @@ const reasons = new Set([
   "not_permitted",
   "discarded",
 ]);
-const safehouseSources = new Set<SafehouseSource>(["menu", "access_grant", "tui", "rpc"]);
+const safehouseSources = new Set<SafehouseSource>(["menu", "cli", "access_grant", "tui", "rpc"]);
 const safehouseChanges = new Set<SafehouseChange>([
   "mode",
   "rule_read",

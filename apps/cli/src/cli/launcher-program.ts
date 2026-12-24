@@ -23,7 +23,7 @@ import {
   runAuthLogout,
   runAuthStatus,
 } from "./commands/auth.ts";
-import { formatFilesystemPermissions } from "./commands/axon-safehouse.ts";
+import { formatFilesystemPermissions, runHeadlessSafehouse } from "./commands/axon-safehouse.ts";
 import { runDoctor } from "./commands/doctor.ts";
 import { printHarnesses } from "./commands/harnesses.ts";
 import { runHub } from "./commands/hub.ts";
@@ -70,6 +70,8 @@ function createLauncherProgram(): Command {
       printPaths(resolveAxonPaths());
     });
 
+  const optionalProject = (project: string | undefined): { project?: string } =>
+    project === undefined ? {} : { project };
   const configureSafehouse = (): never => {
     throw new LauncherError(
       "Axon Safehouse permissions must be reviewed and saved in the active Axon process",
@@ -108,14 +110,41 @@ function createLauncherProgram(): Command {
       );
       console.log(formatFilesystemPermissions(project, preferences));
     });
-  for (const operation of [
-    "allow-read",
-    "allow-write",
-    "allow-delete",
-    "deny",
-    "revoke",
-    "mode",
+  // Headless rule lists: no paths lists the policy; paths (colon-separated) add to it.
+  const headlessProject = (command: Command): string | undefined =>
+    command.opts<{ project?: string }>().project ?? safehouse.opts<{ project?: string }>().project;
+  for (const [name, alias, description] of [
+    ["read", "allow-read", "read-only paths: Pi and agent tools may read but not change them"],
+    ["read-write", "allow-write", "read/write paths: full access, also inside a read-only path"],
+    ["blocked", "deny", "blocked paths: nothing in Axon can read or change them"],
   ] as const) {
+    safehouse
+      .command(name)
+      .alias(alias)
+      .description(`list or add ${description}`)
+      .argument("[paths...]", "paths, separated by colons or spaces; none lists the rule")
+      .option("--project <directory>", "project whose saved permissions to use")
+      .option("--json", "print the resulting list as JSON for scripts")
+      .action(async (values: string[], options: { json?: boolean }, command: Command) => {
+        await runHeadlessSafehouse(resolveAxonPaths(), name, values, {
+          ...optionalProject(headlessProject(command)),
+          ...(options.json ? { json: true } : {}),
+        });
+      });
+  }
+  safehouse
+    .command("revoke")
+    .description("remove the saved rule from paths, so parent rules and the defaults apply")
+    .argument("<paths...>", "paths, separated by colons or spaces")
+    .option("--project <directory>", "project whose saved permissions to use")
+    .option("--json", "print the resulting read, read-write and blocked lists as JSON")
+    .action(async (values: string[], options: { json?: boolean }, command: Command) => {
+      await runHeadlessSafehouse(resolveAxonPaths(), "revoke", values, {
+        ...optionalProject(headlessProject(command)),
+        ...(options.json ? { json: true } : {}),
+      });
+    });
+  for (const operation of ["allow-delete", "mode"] as const) {
     safehouse
       .command(operation)
       .description(

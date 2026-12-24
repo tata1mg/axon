@@ -48,6 +48,9 @@ export const AXON_RELEASES = [
     version: "1.4.0-beta.6",
     markdown: `## 1.4.0-beta.6
 
+### Added
+- Headless Safehouse rules: \`axon safehouse read\`, \`read-write\` and \`blocked\` add colon-separated paths (for example \`axon safehouse blocked ./secrets:.env\`) to the project's saved rules, and list them when given no paths. \`axon safehouse revoke\` removes rules. Add \`--json\` for scripts. Saves are checked against your administrator's policy and apply to sessions started afterwards. They are refused from inside a Safehouse session.
+
 ### Changed
 - Safehouse gives Pi and agent tools full read, write and delete access by default, inside and outside the project. Only your saved blocked and read-only rules narrow filesystem access; administrator-protected paths and Axon's permission store are no longer enforced by the sandbox. macOS permissions still apply.
 - Safehouse's read-and-write approval includes creating, editing and deleting files. Approval prompts explain when a blocked operation deletes a path or accesses a read-only path outside the project.

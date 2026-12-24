@@ -39,8 +39,8 @@ ERROR status with the bounded reason as both `error.type` and the status message
 and automatic exception recording are deliberately excluded.
 
 Dimensions are allowlisted: component, stage, outcome, bounded reason, model, selected rank,
-policy version, CLI version, and for `safehouse` events the fixed `safehouse_source` and
-`safehouse_change` enums. Verified user identity is attached through the existing managed
+policy version, CLI version, and for `safehouse` events the fixed `safehouse_source` (`menu`,
+`cli`, `access_grant`, `tui`, `rpc`) and `safehouse_change` enums. Verified user identity is attached through the existing managed
 proxy. Session/recommendation IDs and repository identity stay on product traces/logs, not product
 metric labels. Numeric complexity/confidence/reasoning/speed/candidate counts are histogram values,
 not dimensions. Histograms use explicit boundaries appropriate to seconds, bytes and scores.

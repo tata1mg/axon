@@ -115,6 +115,18 @@ If Safehouse cannot inspect a protected path while preparing `axon pi`, an inter
 
 During a chat, when an agent tool reads, writes or deletes something outside the project without a matching rule (or a read-only rule inside the project blocks a write), Axon asks whether to allow it. This is on by default in the TUI and in RPC clients that support approval dialogs. Axon shows the scope and offers **read-only**, **read and write** or **read, write and delete** before saving the grant for the project; a deletion only offers delete access. The grant is narrow (the blocked file or folder, not its whole parent) and takes effect without restarting the chat. Paths are found even when a command first switches directory with `cd` or `git -C` (for example `git -C ../other status` or `cd ../other && rm old.log`), including Git's "Unable to read current working directory" errors, which name no path. The next launch in the same project loads the saved rules, so the same access does not ask again. When every blocked path is approved, Axon's file and shell tools retry the operation once. Declining or dismissing the prompt keeps the rule unchanged and lets the chat continue. Blocked and protected paths, OS-level denials (for example macOS privacy permissions or root-owned files) and paths Axon cannot identify safely do not offer an override. Use `/safehouse` to review or change project rules, or `axon safehouse show` to print them.
 
+To manage rules without a UI (scripts, CI, setup), use the headless commands. Each one takes paths separated by colons (like `PATH`) or spaces, relative to the current directory, and adds them to the project's saved rules. A path that already has another rule moves to the new one. With no paths, the command lists that rule's paths. After a change, it prints the resulting list.
+
+```bash
+axon safehouse read ./docs:./README.md          # read-only
+axon safehouse read-write ./src:./tests         # read/write
+axon safehouse blocked ./secrets:.env           # blocked (paths need not exist)
+axon safehouse blocked --json                   # {"policy":"blocked","project":"…","paths":[…]}
+axon safehouse revoke ./docs:.env               # remove the rule; parent rules and defaults apply
+```
+
+`--project <dir>` selects another project's rules. `allow-read`, `allow-write` and `deny` are aliases. Saving requires an Axon sign-in, because every change is first checked against your administrator's current Safehouse policy, as `/safehouse` does. Nothing is saved if that check fails (exit 123), and invalid paths exit 120. Saved rules apply to Axon sessions started afterwards; a running chat keeps its rules until it restarts. These commands refuse to change rules from inside a Safehouse session (`PI_AXON_SAFEHOUSE=safehouse`), so agent tools cannot use them to widen their own access. Listing still works there. Project access mode and read/write/delete rules are still set with `/safehouse`.
+
 Set `AXON_DEBUG=1` for a redacted launch preview on stderr. `AXON_PI_BIN` is rejected. A different `AXON_PI_VERSION` is allowed only when running the CLI from source, not in any compiled CLI.
 
 Set `AXON_WORKFLOW=<name>` when an automated workflow launches Axon (for example `AXON_WORKFLOW=pr-review axon pi -p "..."`). The value is trimmed, lowercased, and attached as `axon.workflow.name` to every Pi and launcher telemetry span, log, and metric point, so Grafana's **Workflow** filter can split usage and cost by workflow. Only `[a-z0-9._-]`, starting with a letter or digit, up to 64 characters, is accepted; anything else is dropped silently. Use a stable name per workflow, not a run ID. Unset is the normal case: those sessions have no workflow label and still appear under **All**. Pi subagents inherit the tag.
