@@ -14,6 +14,15 @@ import axonUpdateNoticeExtensionAsset from "../harnesses/pi/resources/extensions
 import compactionExtensionAsset from "../harnesses/pi/resources/extensions/compaction.ts" with {
   type: "file",
 };
+import customAgentsExtensionAsset from "../harnesses/pi/resources/extensions/custom-agents.ts" with {
+  type: "file",
+};
+import customRunExtensionAsset from "../harnesses/pi/resources/extensions/custom-run.mjs" with {
+  type: "file",
+};
+import customWorkflowsExtensionAsset from "../harnesses/pi/resources/extensions/custom-workflows.ts" with {
+  type: "file",
+};
 import managedConfigExtensionAsset from "../harnesses/pi/resources/extensions/managed-config.ts" with {
   type: "file",
 };
@@ -30,6 +39,9 @@ import sessionBackupExtensionAsset from "../harnesses/pi/resources/extensions/se
   type: "file",
 };
 import sessionNamingExtensionAsset from "../harnesses/pi/resources/extensions/session-naming.ts" with {
+  type: "file",
+};
+import subagentProviderExtensionAsset from "../harnesses/pi/resources/extensions/subagent-provider.ts" with {
   type: "file",
 };
 import t3CodemodeExposureExtensionAsset from "../harnesses/pi/resources/extensions/t3-codemode-exposure.ts" with {
@@ -130,6 +142,30 @@ const COMPACTION_RESOURCE = Object.freeze({
   destination: "pi/extensions/compaction.ts",
 }) satisfies PiResourceManifestEntry;
 
+const CUSTOM_AGENTS_RESOURCE = Object.freeze({
+  id: "custom-agents",
+  type: "extension",
+  destination: "pi/extensions/custom-agents.ts",
+}) satisfies PiResourceManifestEntry;
+
+const CUSTOM_WORKFLOWS_RESOURCE = Object.freeze({
+  id: "custom-workflows",
+  type: "extension",
+  destination: "pi/extensions/custom-workflows.ts",
+}) satisfies PiResourceManifestEntry;
+
+const CUSTOM_RUN_RESOURCE = Object.freeze({
+  id: "custom-run",
+  type: "extension",
+  destination: "pi/extensions/custom-run.mjs",
+}) satisfies PiResourceManifestEntry;
+
+const SUBAGENT_PROVIDER_RESOURCE = Object.freeze({
+  id: "subagent-provider",
+  type: "extension",
+  destination: "pi/extensions/subagent-provider.ts",
+}) satisfies PiResourceManifestEntry;
+
 const REQUEST_CONTEXT_RESOURCE = Object.freeze({
   id: "request-context",
   type: "extension",
@@ -176,7 +212,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "36",
+  revision: "37",
   pi: {
     packages: [
       {
@@ -191,6 +227,13 @@ export const AXON_MANIFEST = parseAxonManifest({
         source: "npm:pi-provider-litellm",
         required: true,
         versionPolicy: { kind: "exact", version: "5.1.0" },
+        install: { action: "pi.install" },
+      },
+      {
+        id: "pi-extensible-workflows",
+        source: "npm:pi-extensible-workflows",
+        required: true,
+        versionPolicy: { kind: "exact", version: "6.4.0" },
         install: { action: "pi.install" },
       },
       {
@@ -213,6 +256,10 @@ export const AXON_MANIFEST = parseAxonManifest({
       AXON_UPDATE_NOTICE_RESOURCE,
       AXON_AUTH_RESOURCE,
       AXON_LITELLM_ONBOARDING_RESOURCE,
+      CUSTOM_AGENTS_RESOURCE,
+      CUSTOM_WORKFLOWS_RESOURCE,
+      CUSTOM_RUN_RESOURCE,
+      SUBAGENT_PROVIDER_RESOURCE,
       MODEL_RECOMMENDER_RESOURCE,
       SESSION_NAMING_RESOURCE,
       SESSION_BACKUP_RESOURCE,
@@ -270,6 +317,22 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
     sourcePath: piOrgTelemetryExtensionAsset as unknown as string,
   }),
   Object.freeze({
+    ...CUSTOM_AGENTS_RESOURCE,
+    sourcePath: customAgentsExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...CUSTOM_WORKFLOWS_RESOURCE,
+    sourcePath: customWorkflowsExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...CUSTOM_RUN_RESOURCE,
+    sourcePath: customRunExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
+    ...SUBAGENT_PROVIDER_RESOURCE,
+    sourcePath: subagentProviderExtensionAsset as unknown as string,
+  }),
+  Object.freeze({
     ...MODEL_RECOMMENDER_RESOURCE,
     sourcePath: modelRecommenderExtensionAsset as unknown as string,
   }),
@@ -299,7 +362,7 @@ export const EMBEDDED_PI_RESOURCES = Object.freeze([
   }),
   Object.freeze({
     ...TERMINAL_PERMISSIONS_RESOURCE,
-    sourcePath: terminalPermissionsExtensionAsset,
+    sourcePath: terminalPermissionsExtensionAsset as unknown as string,
   }),
   Object.freeze({
     ...AXON_SKILL_RESOURCE,

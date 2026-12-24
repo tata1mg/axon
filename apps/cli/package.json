@@ -70,6 +70,7 @@
     "@types/proper-lockfile": "4.1.4",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "pi-extensible-workflows": "6.4.0",
     "pi-provider-litellm": "5.1.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
