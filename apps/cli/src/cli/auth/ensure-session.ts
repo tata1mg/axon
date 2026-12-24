@@ -17,8 +17,6 @@ export interface EnsureSessionOptions {
    * which render Pi's standard dialogs themselves.
    */
   readonly deferLogin?: boolean;
-  /** Abandons online verification (including its lock wait) when aborted. */
-  readonly signal?: AbortSignal;
 }
 
 /**
@@ -69,11 +67,7 @@ export async function ensureAuthenticatedSession(
   }
 
   if (encryptedSession !== undefined) {
-    const verification = await verifyEncryptedSessionDetailed(
-      encryptedSession,
-      paths,
-      options.signal === undefined ? {} : { signal: options.signal },
-    );
+    const verification = await verifyEncryptedSessionDetailed(encryptedSession, paths);
     if (verification.status === "VERIFIED") return "verified";
     console.error(rejectedSessionMessage(verification));
   } else {
