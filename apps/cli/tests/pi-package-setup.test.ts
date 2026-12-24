@@ -212,6 +212,12 @@ describe("Pi package manifest", () => {
         versionPolicy: { kind: "exact", version: "5.1.0" },
       },
       {
+        id: "pi-extensible-workflows",
+        installTarget: "npm:pi-extensible-workflows@6.4.0",
+        updateOwner: "axon",
+        versionPolicy: { kind: "exact", version: "6.4.0" },
+      },
+      {
         id: "pi-review",
         installTarget:
           "git:github.com/earendil-works/pi-review@f1de050504936046c0f85b21fec0e0a93ef394eb",
@@ -981,6 +987,10 @@ describe("package and resource locks", () => {
       "axon-auth.ts",
       "axon-litellm-onboarding.ts",
       "pi-org-telemetry.mjs",
+      "custom-agents.ts",
+      "custom-workflows.ts",
+      "custom-run.mjs",
+      "subagent-provider.ts",
       "model-recommender.ts",
       "session-naming.ts",
       "session-backup.mjs",

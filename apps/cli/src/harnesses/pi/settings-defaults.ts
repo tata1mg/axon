@@ -56,6 +56,19 @@ export async function applyPiDefaults(
         tools = ((current as string[] | undefined) ?? []).filter(
           (entry) => entry !== "+codemode" && entry !== "-codemode",
         );
+        // Saved agents inherit the parent's tool ceiling. Include their read-only
+        // search tools in ordinary defaults, without widening an explicit allowlist
+        // or overriding a user's negative modifier.
+        const usesDefaultTools =
+          current === undefined ||
+          (current as string[]).every((entry) => entry.startsWith("+") || entry.startsWith("-"));
+        if (usesDefaultTools) {
+          for (const tool of ["grep", "find", "ls"]) {
+            if (!tools.includes(`+${tool}`) && !tools.includes(`-${tool}`)) {
+              tools.push(`+${tool}`);
+            }
+          }
+        }
         if (!defaults.codemodeEnabled || !tools.includes("codemode")) {
           tools.push(defaults.codemodeEnabled ? "+codemode" : "-codemode");
         }

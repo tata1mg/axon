@@ -26,6 +26,8 @@ export const AXON_RELEASES = [
 - Until you accept, the card comes back at startup with the same link. Once accepted, the card goes away for good.
 - \`/axon-litellm\` shows every dashboard option. \`/axon-litellm dashboard\`, \`invite\`, \`open\`, \`copy\`, and \`dismiss\` go straight to an action.
 - The startup header shows what you spent on models today (UTC) and links to your LiteLLM dashboard.
+- **Custom subagents:** Save and reuse your own agents with \`/custom-agent\`, or run one from a script with \`axon pi run agent <name>\`.
+- **Custom workflows:** Chain agents into sequential and parallel steps with \`/custom-workflow\`, or run one from a script with \`axon pi run workflow <name>\`.
 
 ### Changed
 - Existing LiteLLM accounts keep their role when they receive a dashboard invite.

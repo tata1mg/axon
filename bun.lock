@@ -46,6 +46,7 @@
         "@types/proper-lockfile": "4.1.4",
         "@types/react": "19.3.0",
         "@types/react-dom": "19.3.0",
+        "pi-extensible-workflows": "6.4.0",
         "pi-provider-litellm": "5.1.0",
         "react": "19.3.1",
         "react-dom": "19.3.1",
@@ -266,6 +267,8 @@
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
+    "acorn": ["acorn@8.19.2", "", { "bin": { "acorn": "bin/acorn" } }, "sha512-UlXz1bm+5jr58+6wbIbp2doUeFW8j+aQzLQjdP5o3jymYJ4GzQcYgqEKrMXG+4GSaQ3UB6pF6TmtxQwLmLq6gA=="],
+
     "agent-base": ["agent-base@9.0.0", "", {}, "sha512-TQf59BsZnytt8GdJKLPfUZ54g/iaUL2OWDSFCCvMOhsHduDQxO8xC4PNeyIkVcA5KwL2phPSv0douC0fgWzmnA=="],
 
     "ansi-regex": ["ansi-regex@5.0.1", "", {}, "sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ=="],
@@ -395,6 +398,8 @@
     "partial-json": ["partial-json@0.1.7", "", {}, "sha512-Njv/59hHaokb/hRUjce3Hdv12wd60MtM9Z5Olmn+nehe0QDAsRtRbJPvJ0Z91TusF0SuZRIvnM+S4l6EIP8leA=="],
 
     "path-key": ["path-key@3.1.1", "", {}, "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q=="],
+
+    "pi-extensible-workflows": ["pi-extensible-workflows@6.4.0", "", { "dependencies": { "acorn": "^8.17.0", "minimatch": "^11.0.8" }, "peerDependencies": { "@earendil-works/pi-ai": "*", "@earendil-works/pi-coding-agent": ">=0.99.0", "@earendil-works/pi-tui": "*", "typebox": "*" } }, "sha512-OfGDB9ok5YhzjhERUqbrr2Tnm2P0eLucoUFrIdKtHk4T/bQlgy0ZDWt17eKOBJuD31nebkADcLVyMFEuTGF2fA=="],
 
     "pi-provider-litellm": ["pi-provider-litellm@5.1.0", "", { "peerDependencies": { "@earendil-works/pi-ai": ">=1.9.1", "@earendil-works/pi-coding-agent": ">=1.9.1" }, "optionalPeers": ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"] }, "sha512-v/CRU85qVPDrkB8pX+/TjxgCo+OeIv/xjgicBbBvDDk+sYfvlkacId5yRnhnLAoAOIK71iv3tj/okSpyuv3dAQ=="],
 
