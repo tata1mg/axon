@@ -137,6 +137,8 @@ class OnboardingStore:
             invitation_id=invitation.invitation_id,
             invitation_created_at=invitation.created_at,
             invitation_expires_at=invitation.expires_at,
+            # Acceptance belongs to the latest invite, not a previously accepted one.
+            invitation_accepted_at=None,
             invitations_created=F("invitations_created") + 1,
             last_error_code=None,
             updated_at=datetime.now(UTC),

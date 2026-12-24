@@ -1,10 +1,12 @@
 import { intro } from "@clack/prompts";
 
+import { resolveConfiguredPiVersion } from "../harnesses/pi/installation.ts";
 import {
   classifyPiInvocation,
   currentPiInvocationEnvironment,
   ignoreOfflineRequest,
   isPiOffline,
+  isPiPackageUpdate,
   isPiRpcMode,
 } from "../harnesses/pi/setup/packages/invocation.ts";
 import { resolveHarnessRegistration } from "../harnesses/registry.ts";
@@ -45,7 +47,9 @@ export function prepareLaunchArguments(
   environment: NodeJS.ProcessEnv = process.env,
 ): readonly string[] {
   const [head, ...harnessArguments] = argumentsVector;
-  if (head === undefined || resolveHarnessRegistration(head) === undefined) return argumentsVector;
+  if (head === undefined || (head !== "--no-safehouse" && !resolveHarnessRegistration(head))) {
+    return argumentsVector;
+  }
   return [head, ...ignoreOfflineRequest(environment, harnessArguments)];
 }
 
@@ -57,8 +61,22 @@ async function refreshPiWrapper(): Promise<void> {
   } catch {}
 }
 
-export async function dispatch(argumentsVector: readonly string[]): Promise<void> {
-  const [head, ...harnessArguments] = argumentsVector;
+export async function dispatch(
+  argumentsVector: readonly string[],
+  options: { readonly safehouseDisabled?: boolean } = {},
+): Promise<void> {
+  const [head, ...remainingArguments] = argumentsVector;
+  // Reserve the leading launcher flag; never scan prompt text or tokens after `--`.
+  if (head === "--no-safehouse") {
+    await dispatch(
+      remainingArguments[0] === "pi" ? remainingArguments : ["pi", ...remainingArguments],
+      { safehouseDisabled: true },
+    );
+    return;
+  }
+  const inlineOptOut = head === "pi" && remainingArguments[0] === "--no-safehouse";
+  const safehouseDisabled = options.safehouseDisabled === true || inlineOptOut;
+  const harnessArguments = inlineOptOut ? remainingArguments.slice(1) : remainingArguments;
   if (head === undefined) {
     await runDefaultHarness();
     return;
@@ -70,20 +88,34 @@ export async function dispatch(argumentsVector: readonly string[]): Promise<void
   const registration = resolveHarnessRegistration(head);
 
   if (registration !== undefined) {
-    if (registration.id === "pi" && harnessArguments[0] === "update") {
+    // Provider diagnostics need the managed version before login. Reading the pin
+    // never resolves, installs or executes Pi, so no Axon Safehouse authorization is bypassed.
+    if (
+      registration.id === "pi" &&
+      harnessArguments.length === 1 &&
+      ["--version", "-v"].includes(harnessArguments[0] ?? "")
+    ) {
+      console.log(resolveConfiguredPiVersion(process.env));
+      return;
+    }
+    if (
+      registration.id === "pi" &&
+      harnessArguments[0] === "update" &&
+      !isPiPackageUpdate(harnessArguments)
+    ) {
       throw new LauncherError(
         "axon pi update is disabled: Axon pins its own Pi executable",
         LAUNCHER_EXIT_STATUS.usage,
         {
           remediation:
-            "Upgrade axon for a reviewed Pi version change; use pi directly for your separate global installation.",
+            "Use axon pi update --extensions or axon pi update <source> for packages. Upgrade axon for a reviewed Pi version change.",
         },
       );
     }
     await refreshPiWrapper();
     // Interactive launches update in the foreground; RPC/JSON/scripted ones in a
     // detached, throttled worker that takes effect on the next launch.
-    await runStartupUpdate(harnessArguments);
+    await runStartupUpdate(harnessArguments, safehouseDisabled ? { safehouseDisabled } : {});
     await scheduleBackgroundUpdate(harnessArguments);
     // Long interactive sessions keep installing releases in the background for Pi to announce.
     // The unref'd timer ends with this launcher, which waits for Pi to exit.
@@ -101,6 +133,7 @@ export async function dispatch(argumentsVector: readonly string[]): Promise<void
     if (authentication === "cancelled") return;
     await launchRegisteredHarness(registration, harnessArguments, {
       authenticationDeferred: authentication === "deferred",
+      ...(safehouseDisabled ? { safehouseDisabled: true } : {}),
     });
     return;
   }

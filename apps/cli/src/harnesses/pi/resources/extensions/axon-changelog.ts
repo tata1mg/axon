@@ -18,6 +18,21 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.5.0",
+    markdown: `## 1.5.0
+
+### New Features
+- Headless Safehouse rules: \`axon safehouse read\`, \`read-write\` and \`blocked\` add colon-separated paths (for example \`axon safehouse blocked ./secrets:.env\`) to the project's saved rules, and list them when given no paths. \`axon safehouse revoke\` removes rules. Add \`--json\` for scripts. Saves are checked against your administrator's policy and apply to sessions started afterwards. They are refused from inside a Safehouse session.
+
+### Changed
+- Safehouse gives Pi and agent tools full read, write and delete access by default, inside and outside the project. Only your saved blocked and read-only rules narrow filesystem access; administrator-protected paths and Axon's permission store are no longer enforced by the sandbox. macOS permissions still apply.
+- Safehouse's read-and-write approval includes creating, editing and deleting files. Approval prompts explain when a blocked operation deletes a path or accesses a read-only path outside the project.
+
+### Fixed
+- Safehouse resolves denied paths relative to directories selected with \`cd\` or \`git -C\`, and recognizes delete and rename failures.
+- Access prompts offer only permissions the tool needs and macOS permits. Approved operations retry once only when the saved permissions cover every blocked step.`,
+  },
+  {
     version: "1.4.1",
     markdown: `## 1.4.1
 
@@ -30,6 +45,7 @@ export const AXON_RELEASES = [
     markdown: `## 1.4.0
 
 ### New Features
+- **Agent Safehouse:** Pi and its tools run inside a macOS sandbox. Nothing is blocked by default; use \`/safehouse\` to block paths, make them read-only, or block hosts for a project. If a read-only rule stops a write, Axon asks in chat and retries once you approve.
 - Your personal LiteLLM dashboard: when you first sign in, Axon creates your dashboard invite and shows it in a card above the editor. Open the link and set a password to see your model usage, spend, API keys, and budgets.
 - Until you accept, the card comes back at startup with the same link. Once accepted, the card goes away for good.
 - \`/axon-litellm\` shows every dashboard option. \`/axon-litellm dashboard\`, \`invite\`, \`open\`, \`copy\`, and \`dismiss\` go straight to an action.
@@ -38,6 +54,7 @@ export const AXON_RELEASES = [
 ### Changed
 - Existing LiteLLM accounts keep their role when they receive a dashboard invite.
 - Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0.
+- MCP servers and their sign-ins are shared across release channels.
 - Long sessions redraw and resize faster, and editing a long prompt no longer lags.
 - \`@\` file completion inserts plain paths, without the \`@\`.
 - Markdown links to existing files open from the terminal.
@@ -67,7 +84,6 @@ export const AXON_RELEASES = [
 
 ### New Features
 - Open sessions show when an Axon update is ready, with a footer hint to restart.
-- Try beta with \`axon update --channel beta\`; return with \`axon update --channel stable\`.
 
 ### Changed
 - Updated Pi to 1.8.0 and the managed LiteLLM provider to 4.10.0.
@@ -211,6 +227,7 @@ export function newReleaseNotes(lastSeen: string, current: string): string {
     ({ version }) =>
       compareVersions(version, lastSeen) > 0 && compareVersions(version, current) <= 0,
   )
+    .sort((left, right) => compareVersions(right.version, left.version))
     .map(({ markdown }) => markdown)
     .join("\n\n");
 }

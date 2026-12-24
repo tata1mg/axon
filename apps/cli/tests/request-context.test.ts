@@ -330,13 +330,21 @@ test.each([
   { code: 0, killed: true },
   { code: 0, truncated: true },
 ])(
-  "unexpected initial Git failure is surfaced and a later prompt can recover: %j",
+  "initial Git failure omits unavailable Git metadata and a later prompt can recover: %j",
   async (failure) => {
     const fixture = setup();
     fixture.failures.set("rev-parse --show-prefix", failure);
     await fixture.fire("session_start");
-    await expect(fixture.request()).rejects.toThrow("Could not read Git request context");
-    expect(fixture.published).toHaveLength(0);
+    const headers = await fixture.request();
+    expect(fixture.metadata(headers)).toEqual({
+      axon_version: "1.0.4",
+      pi_version: VERSION,
+      axon_workflow: "pr-review",
+      pi_mode: "print",
+      launch_host: "direct",
+      call_kind: "main",
+    });
+    expect(fixture.published).toHaveLength(1);
     const callsAfterFailure = fixture.gitCalls.length;
 
     fixture.failures.clear();
@@ -348,14 +356,28 @@ test.each([
   },
 );
 
-test("background Git failures are surfaced instead of sending stale context, then recover", async () => {
+test("background Git failures omit stale Git context, preserve tracing, then recover", async () => {
   const fixture = setup();
   await fixture.fire("session_start");
   await fixture.request();
+  await fixture.fire("before_agent_start");
+  await settle();
+  const beforeFailure = await fixture.request();
   fixture.failures.set("symbolic-ref --quiet --short HEAD", { code: 128 });
   await fixture.fire("agent_end");
   await settle();
-  await expect(fixture.request()).rejects.toThrow("Could not read Git request context");
+  const headers = await fixture.request();
+  expect(fixture.metadata(headers)).toEqual({
+    axon_version: "1.0.4",
+    pi_version: VERSION,
+    axon_workflow: "pr-review",
+    pi_mode: "print",
+    launch_host: "direct",
+    call_kind: "main",
+  });
+  expect(headers["langfuse_trace_id"]).toBe(beforeFailure["langfuse_trace_id"]);
+  const published = fixture.published.at(-1) as RequestContext;
+  expect(published.metadata("main")).toEqual(fixture.metadata(headers));
 
   fixture.failures.clear();
   fixture.repo.branch = "feat/recovered";
@@ -369,11 +391,14 @@ test.each([
   ["remote get-url origin", 128],
   ["symbolic-ref --quiet --short HEAD", 2],
   ["rev-parse --verify --quiet --short HEAD", 128],
-])("unexpected exit from %s is not absence", async (command, code) => {
+])("unexpected exit from %s omits Git fields without failing requests", async (command, code) => {
   const fixture = setup();
   fixture.failures.set(command, { code });
   await fixture.fire("session_start");
-  await expect(fixture.request()).rejects.toThrow("Could not read Git request context");
+  const metadata = fixture.metadata(await fixture.request());
+  expect(metadata["repo_dir"]).toBeUndefined();
+  expect(metadata["branch"]).toBeUndefined();
+  expect(metadata["call_kind"]).toBe("main");
 });
 
 test("missing origin and unborn HEAD omit only unavailable metadata", async () => {
@@ -441,14 +466,21 @@ test("real Git distinguishes unborn/detached HEAD and a missing origin from corr
 
   await writeFile(join(fixture.cwd, ".git/config"), "[broken");
   await fixture.fire("session_start");
-  await expect(fixture.request()).rejects.toThrow("Could not read Git request context");
+  const corrupted = fixture.metadata(await fixture.request());
+  expect(corrupted["repo_dir"]).toBeUndefined();
+  expect(corrupted["branch"]).toBeUndefined();
+  expect(corrupted["commit"]).toBeUndefined();
+  expect(corrupted["call_kind"]).toBe("main");
 });
 
-test("filesystem discovery failures are not treated as absence", async () => {
+test("filesystem discovery failures omit Git metadata without failing the request", async () => {
   const fixture = setup();
   await rm(fixture.cwd, { recursive: true, force: true });
   await fixture.fire("session_start");
-  await expect(fixture.request()).rejects.toThrow("Could not read Git request context");
+  const metadata = fixture.metadata(await fixture.request());
+  expect(metadata["repo_dir"]).toBeUndefined();
+  expect(metadata["branch"]).toBeUndefined();
+  expect(metadata["call_kind"]).toBe("main");
 });
 
 test("native compaction requests are tagged until the compaction ends", async () => {

@@ -122,12 +122,21 @@ async function launchSpec(
     disabled?: boolean;
     searchDisabled?: boolean;
     admin?: boolean;
+    safehouseDisabled?: boolean;
     providerOffline?: boolean;
     discoveryDisabled?: boolean;
     piOfflineEnvironment?: string;
     userArguments?: readonly string[];
     environment?: NodeJS.ProcessEnv;
     lifecycle?: boolean;
+    catalogOnly?: boolean;
+    relayStatuses?: {
+      hub: number;
+      safehouse: number;
+      access: number;
+      configure: number;
+      telemetry: number;
+    };
   } = {},
 ) {
   const script = [
@@ -140,7 +149,9 @@ async function launchSpec(
     'Object.defineProperty(process.stdout, "isTTY", { value: ' +
       (options.interactive !== false) +
       " });",
-    'const context = { cwd: process.env.HOME, environment: process.env, paths: resolveAxonPaths(), registration: resolveHarnessRegistration("pi"), executable: "/unused" };',
+    // These adapter-only tests inspect launch specs; no process may run through this stub.
+    `const axonSafehouse = { disabled: ${options.safehouseDisabled === true}, clientConfig() {}, async configurationPolicy() { throw new Error("Unexpected fixture policy review"); }, async wrap() { throw new Error("Unexpected fixture wrap"); }, async run() { throw new Error("Unexpected fixture process"); }, dispose() {} };`,
+    `const context = { cwd: process.env.HOME, environment: process.env, paths: resolveAxonPaths(), registration: resolveHarnessRegistration("pi"), executable: "/unused", axonSafehouse, catalogOnly: ${options.catalogOnly === true}, prepareAxonSafehouseRestart() { throw new Error("Unexpected fixture restart"); } };`,
     'import { flushProductTelemetry } from "./src/telemetry/client.ts";',
     'import { emitProductEvent } from "./src/telemetry/product-events.ts";',
     ...(options.lifecycle
@@ -155,7 +166,27 @@ async function launchSpec(
       ";",
     "await adapter.prepare(context, args);",
     "const spec = await adapter.buildLaunchSpec(context, args);",
-    "console.log(JSON.stringify({ environment: spec.environment, arguments: spec.arguments }));",
+    ...(options.relayStatuses === undefined
+      ? []
+      : [
+          'const headers = { Authorization: "Bearer " + spec.environment.PI_AXON_AUTH_RELAY_KEY };',
+          "const request = async (path, options) => {",
+          "  const response = await fetch(new URL(path, spec.environment.PI_AXON_AUTH_RELAY_URL), options);",
+          "  await response.body?.cancel();",
+          "  return response.status;",
+          "};",
+          'const hub = await request("/_axon/hub/open", { method: "POST", headers: { ...headers, Origin: "null" } });',
+          'const safehouseRequest = (route, body) => request("/_axon/axon-safehouse/" + route, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });',
+          'const safehouse = await safehouseRequest("execute", {});',
+          'const access = await safehouseRequest("access", { accessRequest: crypto.randomUUID() });',
+          'const configure = await safehouseRequest("configure", {});',
+          'const telemetry = await request("/api/v1/otel/v1/traces", { method: "POST", headers });',
+        ]),
+    "console.log(JSON.stringify({ environment: spec.environment, arguments: spec.arguments" +
+      (options.relayStatuses === undefined
+        ? ""
+        : ", relayStatuses: { hub, safehouse, access, configure, telemetry }") +
+      " }));",
     ...(options.lifecycle
       ? [
           'emitProductEvent({ category: "startup", stage: "spawn", outcome: "success" });',
@@ -197,6 +228,13 @@ async function launchSpec(
       PI_MODEL_RECOMMENDER_TIMEOUT_MS: "1",
       PI_MODEL_RECOMMENDER_AUTO_SELECT_MS: "1",
       LITELLM_DEFAULT_CONTEXT_WINDOW: "9999",
+      // Do not let an enclosing Axon session supply these startup preferences.
+      LITELLM_ENABLE_MCP: undefined,
+      LITELLM_ENABLE_SKILLS: undefined,
+      LITELLM_ENABLE_BUDGET: undefined,
+      PI_AXON_TUI_MODEL_PROVIDER: undefined,
+      PI_AXON_TUI_MODEL: undefined,
+      PI_AXON_TUI_THINKING_LEVEL: undefined,
       ...options.environment,
     },
     stdin: "ignore",
@@ -210,7 +248,13 @@ async function launchSpec(
   ]);
   expect(status).toBe(0);
   expect(stderr).not.toContain("token");
-  const spec = JSON.parse(stdout) as { environment: Record<string, string>; arguments: string[] };
+  const spec = JSON.parse(stdout) as {
+    environment: Record<string, string>;
+    arguments: string[];
+    relayStatuses?: typeof options.relayStatuses;
+  };
+  if (options.relayStatuses !== undefined)
+    expect(spec.relayStatuses).toEqual(options.relayStatuses);
   if (options.userArguments) {
     expect(spec.arguments.slice(-options.userArguments.length)).toEqual([...options.userArguments]);
   }
@@ -226,7 +270,9 @@ describe("real Pi adapter client config integration", () => {
     expect(JSON.parse(environment["PI_TERMINAL_MANAGED_CONFIG"] ?? "null")).toEqual(terminalPolicy);
     expect(environment["OTEL_EXPORTER_OTLP_ENDPOINT"]).toBeUndefined();
     expect(environment["OTEL_EXPORTER_OTLP_PROTOCOL"]).toBe("http/protobuf");
-    expect(environment["PI_ORG_OTEL_MANAGED_ENDPOINT"]).toBe(`${server.url.origin}/api/v1/otel`);
+    expect(environment["PI_ORG_OTEL_MANAGED_ENDPOINT"]).toBe(
+      `${environment["PI_AXON_AUTH_RELAY_URL"]}/api/v1/otel`,
+    );
     expect(environment["PI_ORG_OTEL_MANAGED_HOME"]).toBe(root);
     for (const processor of ["BSP", "BLRP"]) {
       expect(environment[`OTEL_${processor}_SCHEDULE_DELAY`]).toBe("30000");
@@ -273,6 +319,27 @@ describe("real Pi adapter client config integration", () => {
     );
   });
 
+  test("one launch capability serves Hub, Safehouse and telemetry without opening a browser", async () => {
+    // An unknown approval ID should reach the access relay (410), not a disabled route (404).
+    await launchSpec({
+      relayStatuses: { hub: 403, safehouse: 400, access: 410, configure: 503, telemetry: 200 },
+    });
+    await launchSpec({
+      userArguments: ["--mode", "rpc"],
+      environment: { PASEO_AGENT_ID: "paseo-fixture" },
+      relayStatuses: { hub: 403, safehouse: 400, access: 410, configure: 404, telemetry: 200 },
+    });
+    await launchSpec({
+      userArguments: ["--mode", "rpc"],
+      catalogOnly: true,
+      relayStatuses: { hub: 403, safehouse: 400, access: 404, configure: 404, telemetry: 200 },
+    });
+    await launchSpec({
+      userArguments: ["-p", "hello"],
+      relayStatuses: { hub: 404, safehouse: 400, access: 404, configure: 404, telemetry: 200 },
+    });
+  });
+
   test("config outage preserves env fallback without breaking the launch", async () => {
     mode = "failed";
     const settingsPath = join(root, "pi", "settings.json");
@@ -306,8 +373,12 @@ describe("real Pi adapter client config integration", () => {
       expect(environment["PI_AXON_CONFIG_REFRESH_ENABLED"]).toBe(
         options.admin ? undefined : options.offline ? "false" : "true",
       );
-      expect(environment["PI_ORG_OTEL_ENABLED"]).toBe(options.offline ? "false" : "true");
-      expect(environment["PI_WEB_SEARCH_ENABLED"]).toBe(options.offline ? "false" : "true");
+      expect(environment["PI_ORG_OTEL_ENABLED"]).toBe(
+        options.offline || options.admin ? "false" : "true",
+      );
+      expect(environment["PI_WEB_SEARCH_ENABLED"]).toBe(
+        options.offline || options.admin ? "false" : "true",
+      );
       expect(environment["PI_COMPACTION_MODEL"]).toBe(
         options.offline || options.admin ? "litellm/local" : "litellm/team/summary",
       );
@@ -374,6 +445,33 @@ describe("real Pi adapter client config integration", () => {
       expect(await Bun.file(settingsPath).text()).toBe(settings);
     }
     codemodeEnabled = true;
+  });
+
+  test("administrative launches never receive a relay capability", async () => {
+    const capabilities = [
+      "PI_AXON_AUTH_RELAY_KEY",
+      "LITELLM_API_KEY",
+      "LITELLM_BASE_URL",
+      "PI_MODEL_RECOMMENDER_API_KEY",
+      "PI_WEB_SEARCH_API_KEY",
+    ];
+    const cases = [
+      { userArguments: ["--help"], relay: true },
+      { userArguments: ["mcp", "list"], relay: true },
+      { userArguments: ["install", "npm:third-party"], relay: false },
+      { userArguments: ["--help"], safehouseDisabled: true, relay: false },
+      { userArguments: ["install", "npm:third-party"], safehouseDisabled: true, relay: false },
+    ];
+    // Ambient shell credentials must not reach administration either.
+    const ambient = Object.fromEntries(capabilities.map((name) => [name, "ambient-secret"]));
+    for (const { relay, ...options } of cases) {
+      const environment = await launchSpec({ admin: true, environment: ambient, ...options });
+      for (const name of capabilities) expect(environment[name]).toBeUndefined();
+      // Safehouse's session profile needs a loopback origin for non-package administration.
+      expect(environment["PI_AXON_AUTH_RELAY_URL"] !== undefined).toBe(relay);
+      expect(environment["PI_WEB_SEARCH_ENABLED"]).toBe("false");
+      expect(environment["PI_ORG_OTEL_ENABLED"]).toBe("false");
+    }
   });
 
   test("does not persist defaults fetched for an account that changed during the request", async () => {
@@ -495,16 +593,7 @@ describe("real Pi adapter client config integration", () => {
     }
   });
 
-  test("the TUI default model reaches interactive launches without model flags only", async () => {
-    const original = launchPreferences;
-    const settingsPath = join(root, "pi", "settings.json");
-    const tui = (environment: Record<string, string>) => [
-      environment["PI_AXON_TUI_MODEL_MANAGED"],
-      environment["PI_AXON_TUI_MODEL_PROVIDER"],
-      environment["PI_AXON_TUI_MODEL"],
-      environment["PI_AXON_TUI_THINKING_LEVEL"],
-    ];
-    const none = [undefined, undefined, undefined, undefined];
+  describe("TUI default model launch preferences", () => {
     // An inherited marker never makes exported values look backend-managed.
     const marker = { PI_AXON_TUI_MODEL_MANAGED: "model,thinkingLevel" };
     const exported = {
@@ -512,53 +601,101 @@ describe("real Pi adapter client config integration", () => {
       PI_AXON_TUI_MODEL: "anthropic/claude-opus-5.5",
       PI_AXON_TUI_THINKING_LEVEL: "high",
     };
-    try {
-      launchPreferences = {
-        ...original,
-        tuiDefaultModel: { provider: "litellm", model: "z-ai/glm-5.3", thinkingLevel: "max" },
-      };
-      const settings = await Bun.file(settingsPath).text();
-      expect(tui(await launchSpec({ environment: marker }))).toEqual([
-        "model,thinkingLevel",
-        "litellm",
-        "z-ai/glm-5.3",
-        "max",
-      ]);
-      expect(await Bun.file(settingsPath).text()).toBe(settings);
-      // Values the user exported win over the backend's.
-      expect(tui(await launchSpec({ environment: { ...marker, ...exported } }))).toEqual([
-        undefined,
-        "litellm",
-        "anthropic/claude-opus-5.5",
-        "high",
-      ]);
-      expect(tui(await launchSpec({ environment: { PI_AXON_TUI_THINKING_LEVEL: "low" } }))).toEqual(
-        ["model", "litellm", "z-ai/glm-5.3", "low"],
-      );
-      for (const options of [
-        { interactive: false },
-        { userArguments: ["--mode", "rpc"] },
-        { userArguments: ["-p", "hello"] },
-        { userArguments: ["--model", "litellm/other"] },
-        { userArguments: ["--models=litellm/*"] },
-        { userArguments: ["--provider", "litellm", "--model", "other"] },
-        { userArguments: ["--thinking", "low"] },
-      ]) {
-        expect(
-          tui(await launchSpec({ ...options, environment: { ...marker, ...exported } })),
-        ).toEqual(none);
+    const none = [undefined, undefined, undefined, undefined];
+    const cases: {
+      name: string;
+      options: NonNullable<Parameters<typeof launchSpec>[0]>;
+      expected: (string | undefined)[];
+      withoutBackendDefault?: boolean;
+    }[] = [
+      {
+        name: "applies the backend default to an interactive launch",
+        options: { environment: marker },
+        expected: ["model,thinkingLevel", "litellm", "z-ai/glm-5.3", "max"],
+      },
+      {
+        name: "preserves exported model and thinking preferences",
+        options: { environment: { ...marker, ...exported } },
+        expected: [undefined, "litellm", "anthropic/claude-opus-5.5", "high"],
+      },
+      {
+        name: "preserves exported thinking while managing the model",
+        options: { environment: { PI_AXON_TUI_THINKING_LEVEL: "low" } },
+        expected: ["model", "litellm", "z-ai/glm-5.3", "low"],
+      },
+      {
+        name: "omits TUI defaults from noninteractive launches",
+        options: { interactive: false, environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults from RPC launches",
+        options: { userArguments: ["--mode", "rpc"], environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults from print launches",
+        options: { userArguments: ["-p", "hello"], environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults with an explicit model",
+        options: {
+          userArguments: ["--model", "litellm/other"],
+          environment: { ...marker, ...exported },
+        },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults with an explicit model list",
+        options: { userArguments: ["--models=litellm/*"], environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults with an explicit provider and model",
+        options: {
+          userArguments: ["--provider", "litellm", "--model", "other"],
+          environment: { ...marker, ...exported },
+        },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults with an explicit thinking level",
+        options: { userArguments: ["--thinking", "low"], environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "keeps absent backend defaults managed for reload",
+        options: {},
+        expected: ["model,thinkingLevel", undefined, undefined, undefined],
+        withoutBackendDefault: true,
+      },
+    ];
+
+    // Give each existing subprocess scenario its own deadline instead of sharing one across 11 launches.
+    test.each(cases)("$name", async ({ options, expected, withoutBackendDefault }) => {
+      const original = launchPreferences;
+      const settingsPath = join(root, "pi", "settings.json");
+      try {
+        if (!withoutBackendDefault) {
+          launchPreferences = {
+            ...original,
+            tuiDefaultModel: { provider: "litellm", model: "z-ai/glm-5.3", thinkingLevel: "max" },
+          };
+        }
+        const settings = await Bun.file(settingsPath).text();
+        const environment = await launchSpec(options);
+        expect([
+          environment["PI_AXON_TUI_MODEL_MANAGED"],
+          environment["PI_AXON_TUI_MODEL_PROVIDER"],
+          environment["PI_AXON_TUI_MODEL"],
+          environment["PI_AXON_TUI_THINKING_LEVEL"],
+        ]).toEqual(expected);
+        expect(await Bun.file(settingsPath).text()).toBe(settings);
+      } finally {
+        launchPreferences = original;
       }
-      // Managed without a backend value, so a /reload can still supply one.
-      launchPreferences = original;
-      expect(tui(await launchSpec())).toEqual([
-        "model,thinkingLevel",
-        undefined,
-        undefined,
-        undefined,
-      ]);
-    } finally {
-      launchPreferences = original;
-    }
+    });
   });
 
   test("managed telemetry retains buffered startup events and flushes despite parent false/samplers", async () => {

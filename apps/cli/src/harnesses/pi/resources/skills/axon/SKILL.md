@@ -1,6 +1,6 @@
 ---
 name: axon
-description: How Axon (the `axon` launcher for Pi) works - its CLI and slash commands, where it keeps config, sessions, logs and credentials, and how to troubleshoot it. Use when the user asks about axon, Axon Hub, MCP servers or skills setup, sign-in, updates, session backups, models or the LiteLLM gateway, YOLO/terminal permissions, or anything broken in this Axon/Pi environment.
+description: How Axon (the `axon` launcher for Pi) works - its CLI and slash commands, config, sessions, logs, credentials and troubleshooting. Use for Axon Hub, MCP/skills setup, sign-in, updates, backups, models/gateway, Safehouse sandbox permission errors, Python/gh auth failures, YOLO/terminal permissions, or anything broken in this Axon/Pi environment.
 ---
 
 # Axon
@@ -52,6 +52,7 @@ and session backups. Pi is the only harness. Treat this as the user's environmen
 | `/changelog`, `/axon-changelog` | Axon release notes. |
 | `/yolo` | Toggle saved autonomous terminal mode (only if the backend allows it). |
 | `/terminal-permissions` | Show terminal mode, blocked and approval-required commands. |
+| `/safehouse` | Review project filesystem permissions, additional paths, denials and blocked hosts. |
 | `/compaction-config` | Show compaction settings. |
 | `/litellm-refresh` | Rediscover gateway models (use on "No models available"). |
 | `/mcp` | Pi's MCP server list and toggles. |
@@ -102,6 +103,53 @@ Default locations with `AXON_HOME=~/.axon`. Confirm with `axon paths`.
 
 Provider API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) are deliberately stripped. All models go
 through the gateway; do not suggest adding personal keys.
+
+## Agent Safehouse
+
+Axon normally runs Pi and its tools inside **Safehouse**, a macOS Seatbelt sandbox
+(`PI_AXON_SAFEHOUSE=safehouse`). Safehouse keeps its process, launch-services and network-host rules,
+and grants **full filesystem access by default**: Pi itself and agent tools (read, write, edit, grep,
+find, ls, bash) can read, write and delete everywhere, inside and outside the project, without
+approval. Only the user's saved rules narrow this. Administrator-protected paths and Axon's
+permission store are not enforced. macOS permissions (sealed system volume, root-owned paths, privacy
+folders such as Desktop or Documents without Full Disk Access) still apply. YOLO changes command
+approvals, **not** this sandbox boundary.
+
+Users manage rules per project with `/safehouse` (`axon safehouse show` prints them). Headless, in
+the user's own terminal: `axon safehouse read|read-write|blocked <a:b:c>` adds colon-separated paths
+to that rule (no paths lists it, `--json` for scripts) and `axon safehouse revoke <paths>` removes
+rules. Saving needs an Axon sign-in and applies to sessions started afterwards. These commands refuse
+to change rules inside a Safehouse session, so suggest the command to the user rather than running it.
+
+- Read-only: the path (or a read-only project) can be read but not changed, by Pi and agent tools.
+- Read/write and read/write/delete: the default full access; a narrower one stays writable inside a
+  broader read-only path. These paths never ask.
+- Blocked: no access at all, for Pi too. The most specific rule wins, but nothing overrides a
+  blocked path or a read-only project.
+- Block network hosts (best effort). Networking is otherwise unrestricted.
+
+For `Operation not permitted` / `EACCES` / `EPERM`, check the `/safehouse` rules first. A write to a
+read-only path is Safehouse waiting for approval (or approval was declined or unavailable). Anywhere
+else the cause is outside Safehouse: ordinary file permissions, the sealed system volume, or macOS
+privacy settings (for example Full Disk Access for the terminal). Don't jump to `chmod`, `sudo` or a
+reinstall.
+
+When an agent tool is blocked by a read-only rule, Axon asks for approval in chat (TUI or a supported
+RPC client). An approval is saved for the project and applies without restarting. If every blocked
+path is approved, Axon's file and shell tools rerun the whole operation **once**, so earlier changes
+may be repeated. After a partial approval or a second denial nothing is rerun: check for partial
+effects before continuing. Blocked paths never offer an approval; change them in `/safehouse`. If the
+user declines or approval is unavailable, explain the blocked step and continue with permitted work;
+never bypass a denial.
+
+`gh` uses a private, session-only GitHub credential snapshot bridged by the launcher. Host/account
+scoping and explicit token precedence are preserved. Never print or read the snapshot's credential
+contents. For missing/expired GitHub auth, ask the user to run `gh auth status` / `gh auth login` in
+their **normal terminal**, then restart Axon. GitHub auth/config changes made inside Safehouse affect
+only that snapshot. Don't suggest insecure credential storage.
+
+If the administrator allows it, `axon --no-safehouse` or `AXON_DISABLE_SAFEHOUSE=1` runs without the
+sandbox. Mention this only if the user asks to turn Safehouse off.
 
 ## Troubleshooting
 
