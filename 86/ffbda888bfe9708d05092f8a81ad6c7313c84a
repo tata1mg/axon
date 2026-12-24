@@ -1,0 +1,24 @@
+apps/cli/tests/litellm-onboarding-relay.test.ts
+  s_3c4c8ef5708e20::t_c4e61b49999f0b 35-112,135,142,213
+  s_3c4c8ef5708e20::t_42dd121fbf5e1a 32-34
+  s_3c4c8ef5708e20::t_5bf503993dc224 113-115,132-134
+  s_3c4c8ef5708e20::t_21813806c93c6c 136-141
+  s_3c4c8ef5708e20::t_2daf56a1d90457 143-145,210-212
+  s_3c4c8ef5708e20::t_fed4f0a512f786 214-216
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "86ffbda888bfe9708d05092f8a81ad6c7313c84a",
+  "prompts": {},
+  "sessions": {
+    "s_3c4c8ef5708e20": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "520272",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
