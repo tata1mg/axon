@@ -38,7 +38,7 @@ beforeEach(async () => {
   statePath = join(directory, "axon-changelog.json");
   savedEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
   process.env["PI_CODING_AGENT_DIR"] = directory;
-  process.env["PI_AXON_CLI_VERSION"] = "1.4.0";
+  process.env["PI_AXON_CLI_VERSION"] = "1.5.0";
   savedKeybindings = getKeybindings();
   initTheme("dark", false);
 });
@@ -229,7 +229,7 @@ describe("Axon startup release tracking", () => {
     expect(harness.appendEntry).not.toHaveBeenCalled();
     expect(await Bun.file(statePath).json()).toEqual({
       schemaVersion: 1,
-      lastSeenAxonVersion: "1.4.0",
+      lastSeenAxonVersion: "1.5.0",
     });
     expect((await lstat(statePath)).mode & 0o777).toBe(0o600);
     const inode = (await lstat(statePath)).ino;
@@ -244,7 +244,7 @@ describe("Axon startup release tracking", () => {
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
     // Both entries newer than 1.3.1 are unseen, newest first.
     expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(
-      ["1.4.0", "1.4.0-beta.6"]
+      ["1.5.0", "1.4.0"]
         .map(
           (release) => required(AXON_RELEASES.find(({ version }) => version === release)).markdown,
         )
@@ -252,13 +252,13 @@ describe("Axon startup release tracking", () => {
     );
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.4.0");
+    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.5.0");
   });
 
   test("a beta user moving to stable sees only the merged stable entry, once", async () => {
-    const current = "1.4.0";
+    const current = "1.5.0";
     process.env["PI_AXON_CLI_VERSION"] = current;
-    await writeState("1.4.0-beta.7");
+    await writeState("1.5.0-beta.7");
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
@@ -341,12 +341,16 @@ test("latest applicable changelog entry matches the CLI release version", async 
   expect(latest?.version).toBe(version);
   expect(latest?.markdown.startsWith(`## ${version}\n`)).toBe(true);
   expect(new Set(AXON_RELEASES.map((release) => release.version)).size).toBe(AXON_RELEASES.length);
+  for (const release of AXON_RELEASES) {
+    expect(release.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(release.markdown).not.toMatch(/beta/i);
+  }
 });
 
 test("skipped releases include all unseen entries, newest first", () => {
   const versions = [
+    "1.5.0",
     "1.4.0",
-    "1.4.0-beta.6",
     "1.3.1",
     "1.3.0",
     "1.2.0",
