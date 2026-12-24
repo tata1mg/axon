@@ -18,6 +18,14 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.4.1",
+    markdown: `## 1.4.1
+
+### Fixed
+- Paseo GUI sessions now warn when your LiteLLM dashboard invite is still pending or has expired. Accepted invites no longer need a reminder, and private invite links stay out of notifications.
+- Use \`/axon-litellm open\` in Paseo to activate your dashboard in the browser, or \`/axon-litellm invite\` to generate and open a fresh link. The dashboard menu offers actions supported by the GUI.`,
+  },
+  {
     version: "1.4.0",
     markdown: `## 1.4.0
 

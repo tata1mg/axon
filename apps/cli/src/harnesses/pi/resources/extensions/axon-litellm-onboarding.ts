@@ -243,7 +243,8 @@ function startSession(
   publishDashboard: (url: string | undefined) => void,
 ): OnboardingSession | undefined {
   const relay = relayConfiguration();
-  if (!ctx.hasUI || ctx.mode !== "tui" || process.env["CI"] || !relay) return undefined;
+  const rpc = ctx.mode === "rpc" && process.env["PASEO_AGENT_ID"] !== undefined;
+  if (!ctx.hasUI || (ctx.mode !== "tui" && !rpc) || process.env["CI"] || !relay) return undefined;
   const lifetime = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let view: OnboardingView | undefined;
@@ -275,7 +276,7 @@ function startSession(
     publishDashboard(undefined);
     dialog?.abort();
     closeSensitiveView?.();
-    ctx.ui.setWidget(WIDGET_KEY, undefined);
+    if (!rpc) ctx.ui.setWidget(WIDGET_KEY, undefined);
   };
 
   const widget = (render: (theme: Theme, width: number) => string[]): void => {
@@ -290,6 +291,7 @@ function startSession(
     if (!ctx.isIdle() || lifetime.signal.aborted) return;
     const invitation = memory.latest;
     if (view?.enabled && view.processing) {
+      if (rpc) return;
       ctx.ui.setWidget(WIDGET_KEY, [
         ctx.ui.theme.fg("dim", `LiteLLM dashboard: preparing your invite link… · ${COMMAND}`),
       ]);
@@ -297,7 +299,24 @@ function startSession(
     }
     // Setup is done once accepted: the header link and /axon-litellm remain.
     if (memory.dismissed || !view?.enabled || view.status === "accepted") {
-      ctx.ui.setWidget(WIDGET_KEY, undefined);
+      if (!rpc) ctx.ui.setWidget(WIDGET_KEY, undefined);
+      return;
+    }
+    if (rpc) {
+      // Paseo renders notifications, not TUI widgets. Never put the private link in
+      // a notification, session entry, assistant message, or event payload.
+      const pending = usable(invitation, view);
+      const key = `rpc:${view.accountBinding}:${view.status}:${invitation?.url ?? ""}:${pending}`;
+      if (memory.announced.has(key)) return;
+      memory.announced.add(key);
+      const message = pending
+        ? `Your LiteLLM dashboard invite is waiting. Run ${COMMAND} open to set your password and see your model usage, spend, and keys. The link expires ${formatTime(view.expiresAt)}.`
+        : view.status === "attention_required"
+          ? `Your LiteLLM dashboard invite needs administrator review. Run ${COMMAND} dashboard if you already have access.`
+          : view.status === "expired" || view.status === "invited"
+            ? `Your LiteLLM dashboard invite ${view.status === "expired" ? "expired before it was accepted" : "is still pending"}. Run ${COMMAND} invite to create a fresh link and activate your dashboard.`
+            : `Your LiteLLM dashboard setup is unfinished. Run ${COMMAND} to see your dashboard options.`;
+      ctx.ui.notify(message, "warning");
       return;
     }
     if (invitation && usable(invitation, view)) {
@@ -385,6 +404,11 @@ function startSession(
   };
 
   const showLink = async (invitation: Invitation): Promise<void> => {
+    if (rpc) {
+      // Custom views are unsupported over RPC; open the link via the validated relay.
+      await open("invitation", invitation);
+      return;
+    }
     // Custom transient rendering avoids Pi's persisted message/session APIs.
     await ctx.ui.custom<void>((_tui, _theme, _keys, done) => {
       const finish = () => done();
@@ -485,7 +509,9 @@ function startSession(
       const invitation = pending();
       if (!invitation) return;
       if (subcommand === "open") await open("invitation", invitation);
-      else {
+      else if (rpc) {
+        ctx.ui.notify(`Run ${COMMAND} open to activate your dashboard in the browser.`, "info");
+      } else {
         await copyToClipboard(invitation.url);
         ctx.ui.notify("Invite link copied. Treat it as private.", "info");
       }
@@ -506,7 +532,9 @@ function startSession(
     if (!(await ready()) || !view) return;
     const invitation = usable(memory.latest, view) ? memory.latest : undefined;
     const choices = [
-      ...(invitation ? ["Open invite link", "Copy invite link", "Show invite link"] : []),
+      ...(invitation
+        ? ["Open invite link", ...(rpc ? [] : ["Copy invite link", "Show invite link"])]
+        : []),
       "Open LiteLLM dashboard",
       invitation || view.createdAt ? "Generate new invite link" : "Generate invite link",
       ...(!memory.dismissed && view.status !== "accepted" ? ["Dismiss card"] : []),
@@ -608,7 +636,7 @@ export default function axonLiteLLMOnboarding(pi: ExtensionAPI): void {
         return;
       }
       if (!session) {
-        ctx.ui.notify("Dashboard setup is available in the interactive Axon TUI.", "info");
+        ctx.ui.notify("Dashboard setup is available in the Axon TUI and Paseo GUI.", "info");
         return;
       }
       if (subcommand) await session.run(subcommand as Subcommand);
