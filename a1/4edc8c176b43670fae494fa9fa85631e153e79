@@ -1,0 +1,28 @@
+apps/cli/src/axon-safehouse/filesystem.ts
+  h_dc688f708c4675 43
+apps/cli/src/axon-safehouse/launch.ts
+  h_dc688f708c4675 369
+apps/cli/src/axon-safehouse/operations.ts
+  h_dc688f708c4675 165
+apps/cli/src/harnesses/pi/resources/extensions/terminal-permissions.mjs
+  h_dc688f708c4675 2-10,14-15
+apps/cli/src/product/manifest.ts
+  h_dc688f708c4675 179,302
+apps/cli/tests/axon-safehouse-launch.test.ts
+  h_dc688f708c4675 2
+apps/cli/tests/pi-client-config.test.ts
+  h_dc688f708c4675 308,401
+apps/cli/tests/pi-settings-defaults.test.ts
+  h_dc688f708c4675 72,209,231,259
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a14edc8c176b43670fae494fa9fa85631e153e79",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
