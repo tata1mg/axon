@@ -31,6 +31,12 @@ export const AXON_RELEASES = [
 ### Fixed
 - Safehouse resolves denied paths relative to directories selected with \`cd\` or \`git -C\`, and recognizes delete and rename failures.
 - Access prompts offer only permissions the tool needs and macOS permits. Approved operations retry once only when the saved permissions cover every blocked step.`,
+    version: "1.4.1",
+    markdown: `## 1.4.1
+
+### Fixed
+- Paseo GUI sessions now warn when your LiteLLM dashboard invite is still pending or has expired. Accepted invites no longer need a reminder, and private invite links stay out of notifications.
+- Use \`/axon-litellm open\` in Paseo to activate your dashboard in the browser, or \`/axon-litellm invite\` to generate and open a fresh link. The dashboard menu offers actions supported by the GUI.`,
   },
   {
     version: "1.4.0",

@@ -238,7 +238,7 @@ describe("Axon startup release tracking", () => {
   });
 
   test("an upgrade shows only unseen Axon entries once, including after a reload", async () => {
-    await writeState("1.3.1");
+    await writeState("1.4.0");
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
