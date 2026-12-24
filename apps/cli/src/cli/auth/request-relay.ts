@@ -12,6 +12,8 @@ import { createBackupRelay } from "../../sessions/relay.ts";
 import { emitProductEvent } from "../../telemetry/product-events.ts";
 import { fetchClientConfig } from "../client-config.ts";
 import { authReasonCode, fingerprint, logAuthEvent } from "./auth-log.ts";
+import { createOnboardingRelay } from "./litellm-onboarding.ts";
+import { createUsageRelay } from "./litellm-usage.ts";
 import {
   createRelayDiagnostics,
   observeRelayResponse,
@@ -538,6 +540,13 @@ export function startAuthenticatedRequestRelay(
           options.axonSafehouseStartupPolicy,
         )
       : undefined;
+  const onboarding = createOnboardingRelay(
+    session,
+    recovery,
+    capability,
+    diagnostics.protectSecret,
+  );
+  const usage = createUsageRelay(session, recovery, diagnostics.protectSecret);
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -576,6 +585,19 @@ export function startAuthenticatedRequestRelay(
           // Never log or serialize a browser error containing a private link.
           return relayError(503, "Could not open Axon Hub");
         }
+      }
+      // Setup links bypass request diagnostics and body previews entirely.
+      // Capability authentication above still applies to every control request.
+      if (
+        url.pathname === "/_axon/litellm-usage" ||
+        url.pathname === "/_axon/litellm-onboarding" ||
+        url.pathname.startsWith("/_axon/litellm-onboarding/")
+      ) {
+        if (url.origin !== server.url.origin || request.headers.get("host") !== server.url.host) {
+          return relayError(403, "A local Pi request is required");
+        }
+        const response = (await usage(request, url)) ?? (await onboarding(request, url));
+        return response ?? relayError(404, "Axon endpoint is not available");
       }
       const diagnostic = diagnostics.start(request, url);
       try {

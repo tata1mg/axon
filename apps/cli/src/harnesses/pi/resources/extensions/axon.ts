@@ -22,6 +22,8 @@ import {
   Container,
   formatProgramResume,
   formatProgramResumeClear,
+  getCapabilities,
+  hyperlink,
   type ProgramResumeCommand,
   Spacer,
   Text,
@@ -55,6 +57,16 @@ const TERMINAL_LABELS = {
   blocked: "blocked (invalid config)",
 } as const;
 type TerminalHeaderState = keyof typeof TERMINAL_LABELS;
+// Keep this bus contract in sync with axon-litellm-onboarding.ts; this extension ships standalone.
+const DASHBOARD_HEADER_CHANNEL = "axon:litellm-dashboard";
+/** LiteLLM writes spend in batches, so a refresh waits this long after a turn. */
+const USAGE_REFRESH_MS = 60_000;
+
+/** Today's spend; LiteLLM's days, and so `date`, are UTC. */
+interface DailySpend {
+  readonly date: string;
+  readonly spend: number;
+}
 type ThemeColor = Parameters<Theme["fg"]>[0];
 const AXON_SAFEHOUSE_LABELS = {
   on: "enabled",
@@ -84,6 +96,18 @@ interface Shortcut {
   readonly description: string;
 }
 
+/** Only plain web URLs may enter an OSC 8 sequence; anything else hides the link. */
+function safeDashboardUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 4096 || /[^!-~]/u.test(value)) return undefined;
+  return /^https?:\/\//i.test(value) && URL.canParse(value) ? value : undefined;
+}
+
+function formatSpend({ spend }: DailySpend): string {
+  if (spend > 0 && spend < 0.01) return "<$0.01 today";
+  const digits = spend < 1000 ? 2 : 0;
+  return `$${spend.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} today`;
+}
+
 /** Show the working directory home-relative and strip anything that could steer the terminal. */
 function displayDirectory(cwd: string | undefined): string | undefined {
   if (!cwd) return undefined;
@@ -109,6 +133,8 @@ function createAxonHeader(
   theme: Theme,
   backupState: () => BackupHeaderState | undefined,
   terminalState: () => TerminalHeaderState | undefined,
+  dashboardUrl: () => string | undefined,
+  dailySpend: () => DailySpend | undefined,
   cwd?: string,
 ) {
   const rawVersion = process.env["PI_AXON_CLI_VERSION"];
@@ -173,6 +199,30 @@ function createAxonHeader(
     );
   };
 
+  /** Quiet link where the terminal supports it; otherwise the command that opens it. */
+  const dashboardLink = (): string | undefined => {
+    const url = dashboardUrl();
+    if (url === undefined) return undefined;
+    return getCapabilities().hyperlinks
+      ? hyperlink(theme.fg("dim", "LiteLLM ↗"), url)
+      : theme.fg("dim", "/axon-litellm");
+  };
+
+  /** Today's spend beside the dashboard link; narrow headers keep only the link. */
+  const dashboardBadge = (available: number): string | undefined => {
+    const link = dashboardLink();
+    const usage = dailySpend();
+    // Yesterday's total must not be shown as today's in a session left open overnight.
+    const spend =
+      usage?.date === new Date().toISOString().slice(0, 10)
+        ? theme.fg("dim", formatSpend(usage))
+        : undefined;
+    if (spend === undefined) return link;
+    if (link === undefined) return spend;
+    const both = spend + separator + link;
+    return visibleWidth(both) <= available ? both : link;
+  };
+
   /** Right-align the badge; the wordmark always wins when both cannot fit. */
   const withBadge = (
     left: string,
@@ -215,11 +265,24 @@ function createAxonHeader(
    */
   const taglineRows = (tagline: string, width: number): { row: string; extra: string[] } => {
     const row = theme.fg("muted", truncateToWidth(tagline, width));
-    const badge = axonSafehouseBadge();
-    if (badge === undefined) return { row, extra: [] };
-    const gap = width - visibleWidth(tagline) - visibleWidth(badge);
-    if (gap >= 2) return { row: row + " ".repeat(gap) + badge, extra: [] };
-    return { row, extra: rightAligned(badge, width) };
+    const free = width - visibleWidth(tagline) - 2;
+    const safehouse = axonSafehouseBadge();
+    // Safehouse placement depends only on its own width, never on the live dashboard badge.
+    const inline = safehouse !== undefined && visibleWidth(safehouse) <= free;
+    const dashboardSpace = inline ? free - visibleWidth(safehouse) - visibleWidth(separator) : free;
+    const dashboard = dashboardBadge(dashboardSpace);
+    const right = [
+      dashboard !== undefined && visibleWidth(dashboard) <= dashboardSpace ? dashboard : undefined,
+      inline ? safehouse : undefined,
+    ]
+      .filter((badge): badge is string => badge !== undefined)
+      .join(separator);
+    return {
+      row: right
+        ? row + " ".repeat(width - visibleWidth(tagline) - visibleWidth(right)) + right
+        : row,
+      extra: safehouse !== undefined && !inline ? rightAligned(safehouse, width) : [],
+    };
   };
 
   /** Join shortcuts with separators, wrapping between items rather than inside them. */
@@ -1190,7 +1253,53 @@ export default function axonExtension(pi: ExtensionAPI): void {
   });
   let backupState: BackupHeaderState | undefined;
   let terminalState: TerminalHeaderState | undefined;
+  let dashboardUrl: string | undefined;
+  let dailySpend: DailySpend | undefined;
+  let usageTimer: ReturnType<typeof setTimeout> | undefined;
+  let usageRequest: AbortController | undefined;
   let refreshHeader: (() => void) | undefined;
+  const stopUsage = (): void => {
+    if (usageTimer !== undefined) clearTimeout(usageTimer);
+    usageTimer = undefined;
+    usageRequest?.abort();
+    usageRequest = undefined;
+    dailySpend = undefined;
+  };
+  const refreshUsage = async (): Promise<void> => {
+    const relay = authRelayConfiguration();
+    if (relay === undefined) return;
+    usageRequest?.abort();
+    const lifetime = new AbortController();
+    usageRequest = lifetime;
+    let next: DailySpend | undefined;
+    try {
+      const response = await fetch(new URL("/_axon/litellm-usage", relay.origin), {
+        headers: { Authorization: `Bearer ${relay.capability}` },
+        redirect: "error",
+        cache: "no-store",
+        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(20_000)]),
+      });
+      if (response.ok) {
+        const { date, spend } = (await response.json()) as { date?: unknown; spend?: unknown };
+        if (typeof date === "string" && typeof spend === "number") next = { date, spend };
+      } else await response.body?.cancel();
+    } catch {
+      // Usage is a hint: an unreachable service only hides it.
+    }
+    // A newer refresh, another account, or a closed session owns the header now.
+    if (usageRequest !== lifetime) return;
+    usageRequest = undefined;
+    dailySpend = next;
+    refreshHeader?.();
+  };
+  const scheduleUsage = (): void => {
+    if (usageTimer !== undefined || authRelayConfiguration() === undefined) return;
+    usageTimer = setTimeout(() => {
+      usageTimer = undefined;
+      void refreshUsage();
+    }, USAGE_REFRESH_MS);
+    usageTimer.unref?.();
+  };
   pi.events.on(BACKUP_HEADER_CHANNEL, (data) => {
     if (typeof data !== "string" || !Object.hasOwn(BACKUP_LABELS, data)) return;
     backupState = data as BackupHeaderState;
@@ -1200,6 +1309,20 @@ export default function axonExtension(pi: ExtensionAPI): void {
     if (typeof data !== "string" || !Object.hasOwn(TERMINAL_LABELS, data)) return;
     terminalState = data as TerminalHeaderState;
     refreshHeader?.();
+  });
+  pi.events.on(DASHBOARD_HEADER_CHANNEL, (data) => {
+    dashboardUrl = safeDashboardUrl(data);
+    refreshHeader?.();
+  });
+  let showsUsage = false;
+  pi.events.on("axon:auth-changed", () => {
+    if (!showsUsage) return;
+    stopUsage();
+    refreshHeader?.();
+    void refreshUsage();
+  });
+  pi.on("agent_settled", () => {
+    if (showsUsage) scheduleUsage();
   });
   // Replace opaque transport errors through Pi's normal message pipeline, never
   // console/stderr. Keep stopReason/content/usage intact so retries still work.
@@ -1248,6 +1371,8 @@ export default function axonExtension(pi: ExtensionAPI): void {
           theme,
           () => backupState,
           () => terminalState,
+          () => dashboardUrl,
+          () => dailySpend,
           ctx.cwd,
         );
         const refresh = () => {
@@ -1266,6 +1391,9 @@ export default function axonExtension(pi: ExtensionAPI): void {
         display?.mount(tui, theme, header);
         return header;
       });
+      showsUsage = true;
+      stopUsage();
+      void refreshUsage();
     } else if (ctx.mode === "rpc") {
       // setHeader is a no-op over RPC; Pi's standard status entries carry the
       // same badges to any RPC client that renders them.
@@ -1293,6 +1421,9 @@ export default function axonExtension(pi: ExtensionAPI): void {
     terminalState = undefined;
     axonSafehouseDisplay?.dispose();
     axonSafehouseDisplay = undefined;
+    dashboardUrl = undefined;
+    showsUsage = false;
+    stopUsage();
     if (event?.reason === "quit" && ctx?.mode === "tui") {
       if (programResume !== undefined) programResume.quit = true;
       replaceResumeHint(ctx.sessionManager);

@@ -23,14 +23,26 @@ export const AXON_RELEASES = [
 
 ### New Features
 - **Agent Safehouse:** Pi and its tools run inside a macOS sandbox. Nothing is blocked by default; use \`/safehouse\` to block paths, make them read-only, or block hosts for a project. If a read-only rule stops a write, Axon asks in chat and retries once you approve.
+- Your personal LiteLLM dashboard: when you first sign in, Axon creates your dashboard invite and shows it in a card above the editor. Open the link and set a password to see your model usage, spend, API keys, and budgets.
+- Until you accept, the card comes back at startup with the same link. Once accepted, the card goes away for good.
+- \`/axon-litellm\` shows every dashboard option. \`/axon-litellm dashboard\`, \`invite\`, \`open\`, \`copy\`, and \`dismiss\` go straight to an action.
+- The startup header shows what you spent on models today (UTC) and links to your LiteLLM dashboard.
 
 ### Changed
-- Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0, with faster redraws in long sessions and smoother editing of long prompts.
+- Existing LiteLLM accounts keep their role when they receive a dashboard invite.
+- Updated Pi to 1.11.0 and the managed LiteLLM provider to 5.1.0.
 - MCP servers and their sign-ins are shared between the stable and beta channels.
+- Long sessions redraw and resize faster, and editing a long prompt no longer lags.
+- \`@\` file completion inserts plain paths, without the \`@\`.
+- Markdown links to existing files open from the terminal.
+- Codemode scripts look up tools with \`api()\`, and the tools they can call, MCP servers included, are listed for the model up front. A slow MCP server holds up only the scripts that use it, not every script.
 
 ### Fixed
-- Pi no longer hangs on exit, \`/reload\`, or turning off an MCP server.
-- \`/model\` lists only the LiteLLM models your key can call.`,
+- Pi no longer hangs on exit, \`/reload\`, or turning off an MCP server whose process left its output open.
+- After a model switch, the system prompt names the new model instead of the previous one.
+- Exported and shared sessions count the same token and cost usage as \`/session\`.
+- File tools open paths that start with \`@\` or contain Unicode spaces.
+- \`/model\` lists only the LiteLLM routing groups your key can call.`,
   },
   {
     version: "1.4.0-beta.6",

@@ -346,3 +346,63 @@ def test_sync_disabled_uses_configured_key_without_management_requests(
     disabled = replace(settings, identity_sync_enabled=False)
     assert asyncio.run(provision(disabled, user, api)) == settings.api_key
     assert not api.requests
+
+
+async def onboard(
+    settings: LiteLLMSettings, user: AuthenticatedUser, api: IdentityAPI, native_user_id: str | None = None
+) -> dict[str, Any]:
+    onboarding = replace(
+        settings, onboarding=replace(settings.onboarding, enabled=True, public_ui_base_url="https://axon.example")
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(api)) as client:
+        return await LiteLLMIdentityClient(
+            onboarding, LiteLLMTransport(onboarding, client=client, management_client=client)
+        ).onboarding_user(user, native_user_id)
+
+
+def role_updates(api: IdentityAPI) -> list[dict[str, Any]]:
+    return [payload for payload in api.posted("/user/update") if "user_role" in payload]
+
+
+def test_onboarding_creates_new_users_as_viewers(settings: LiteLLMSettings, user: AuthenticatedUser) -> None:
+    api = IdentityAPI()
+    record = asyncio.run(onboard(settings, user, api))
+    assert api.posted("/user/new")[0]["user_role"] == "internal_user_viewer"
+    assert record["user_role"] == "internal_user_viewer"
+    assert not role_updates(api)
+
+
+@pytest.mark.parametrize("role", ["internal_user", "internal_user_viewer"])
+@pytest.mark.parametrize("mapped", [False, True])
+def test_onboarding_never_changes_an_existing_users_role(
+    settings: LiteLLMSettings, user: AuthenticatedUser, role: str, mapped: bool
+) -> None:
+    api = IdentityAPI()
+    existing = {
+        "user_id": NATIVE_USER_ID,
+        "user_email": user.user_email,
+        "user_role": role,
+        "max_budget": 20,
+        "metadata": {"axon_user_id": "42", "operator": "owned"},
+    }
+    api.users[NATIVE_USER_ID] = deepcopy(existing)
+    record = asyncio.run(onboard(settings, user, api, NATIVE_USER_ID if mapped else None))
+    assert record["user_role"] == role
+    assert api.users[NATIVE_USER_ID] == existing
+    assert not api.posted("/user/new")
+    assert not role_updates(api)
+
+
+@pytest.mark.parametrize("role", ["proxy_admin", "proxy_admin_viewer", None])
+def test_onboarding_rejects_privileged_users_without_touching_them(
+    settings: LiteLLMSettings, user: AuthenticatedUser, role: str | None
+) -> None:
+    from app.clients.litellm.invitations import LiteLLMOnboardingError
+
+    api = IdentityAPI()
+    existing = {"user_id": NATIVE_USER_ID, "user_email": user.user_email, "user_role": role}
+    api.users[NATIVE_USER_ID] = deepcopy(existing)
+    with pytest.raises(LiteLLMOnboardingError, match="privileged_role_review_required"):
+        asyncio.run(onboard(settings, user, api))
+    assert api.users[NATIVE_USER_ID] == existing
+    assert not [request for request in api.requests if request.method == "POST"]

@@ -1018,6 +1018,7 @@ describe("package and resource locks", () => {
       "axon-changelog.ts",
       "axon-update-notice.ts",
       "axon-auth.ts",
+      "axon-litellm-onboarding.ts",
       "pi-org-telemetry.mjs",
       "model-recommender.ts",
       "session-naming.ts",

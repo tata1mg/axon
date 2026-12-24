@@ -5,8 +5,11 @@ import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import {
+  getCapabilities,
   getKeybindings,
   KeybindingsManager,
+  resetCapabilitiesCache,
+  setCapabilities,
   setKeybindings,
   visibleWidth,
 } from "@earendil-works/pi-tui";
@@ -63,6 +66,8 @@ function setup(mode: ExtensionContext["mode"] = "tui", cwd?: string) {
   const listeners = new Map<string, (data: unknown) => void>();
   const emitBackup = (data: unknown) => listeners.get("axon:backup-status")?.(data);
   const emitTerminal = (data: unknown) => listeners.get("axon:terminal-status")?.(data);
+  const emitDashboard = (data: unknown) => listeners.get("axon:litellm-dashboard")?.(data);
+  const emitAuthChanged = (data: unknown) => listeners.get("axon:auth-changed")?.(data);
   const setHeader = mock((_factory: Parameters<ExtensionContext["ui"]["setHeader"]>[0]) => {});
   const setStatus = mock((_key: string, _text: string | undefined) => {});
   const registerCommand = mock((_name: string) => {});
@@ -87,7 +92,16 @@ function setup(mode: ExtensionContext["mode"] = "tui", cwd?: string) {
     hasUI: mode === "tui" || mode === "rpc",
     ui: { setHeader, setStatus },
   } as unknown as ExtensionContext);
-  return { handlers, setHeader, setStatus, emitBackup, emitTerminal, registerCommand };
+  return {
+    handlers,
+    setHeader,
+    setStatus,
+    emitBackup,
+    emitTerminal,
+    emitDashboard,
+    emitAuthChanged,
+    registerCommand,
+  };
 }
 
 test("registers /axon-hub and /safehouse exactly once", () => {
@@ -985,5 +999,142 @@ describe("Axon startup header", () => {
     } finally {
       await rm(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Axon header dashboard link", () => {
+  const url = "https://axon.example/litellm-admin/ui/";
+  const osc = `\u001b]8;;${url}\u001b\\`;
+  afterEach(() => resetCapabilitiesCache());
+
+  function dashboardHeader(hyperlinks: boolean) {
+    setCapabilities({ ...getCapabilities(), hyperlinks });
+    const { setHeader, emitDashboard, handlers } = setup("tui", "/work/project");
+    const factory = setHeader.mock.calls[0]?.[0];
+    if (!factory) throw new Error("Axon header was not registered");
+    const requestRender = mock(() => {});
+    const component = factory(
+      { requestRender } as unknown as Parameters<HeaderFactory>[0],
+      plainTheme(),
+    ) as Header;
+    return { component, emitDashboard, requestRender, handlers };
+  }
+
+  test("appears once the URL is known and disappears with it", () => {
+    const { component, emitDashboard, requestRender } = dashboardHeader(true);
+    expect(text(component)).not.toContain("LiteLLM");
+    emitDashboard(url);
+    expect(requestRender).toHaveBeenCalledTimes(1);
+    expect(component.render(100).join("\n")).toContain(`${osc}LiteLLM ↗`);
+    expect(text(component)).toContain("Your coding workspace");
+    emitDashboard(undefined);
+    expect(text(component)).not.toContain("LiteLLM");
+  });
+
+  test("shows the command where links are not clickable", () => {
+    const { component, emitDashboard } = dashboardHeader(false);
+    emitDashboard(url);
+    expect(component.render(100).join("\n")).not.toContain("\u001b]8;;");
+    expect(text(component)).toContain("/axon-litellm");
+  });
+
+  test("rejects anything that is not a plain web URL", () => {
+    const { component, emitDashboard } = dashboardHeader(true);
+    for (const value of [`${url}\u001b\\`, "file:///etc/passwd", "javascript:x", "https://", 1]) {
+      emitDashboard(value);
+      expect(text(component)).not.toContain("LiteLLM");
+    }
+  });
+
+  test("never overflows or breaks the card at any width", () => {
+    for (const hyperlinks of [true, false]) {
+      const { component, emitDashboard } = dashboardHeader(hyperlinks);
+      const before = new Map(WIDTHS.map((width) => [width, component.render(width).length]));
+      emitDashboard(url);
+      for (const width of WIDTHS) {
+        const lines = component.render(width);
+        expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
+        expect(lines).toHaveLength(before.get(width) ?? -1);
+      }
+    }
+  });
+});
+
+describe("Axon header daily spend", () => {
+  const today = () => new Date().toISOString().slice(0, 10);
+  const actualFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = actualFetch;
+    resetCapabilitiesCache();
+  });
+
+  async function spendHeader(...replies: (() => Response)[]) {
+    process.env["PI_AXON_AUTH_RELAY_URL"] = "http://127.0.0.1:4100";
+    process.env["PI_AXON_AUTH_RELAY_KEY"] = "capability";
+    setCapabilities({ ...getCapabilities(), hyperlinks: true });
+    const requests: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      // The Safehouse display shares the relay; only usage requests consume replies.
+      if (!String(input).endsWith("/_axon/litellm-usage"))
+        return new Response(null, { status: 404 });
+      requests.push(String(input));
+      return (replies[requests.length - 1] ?? replies.at(-1))?.();
+    }) as typeof fetch;
+    const { setHeader, emitDashboard, emitAuthChanged, handlers } = setup("tui", "/work/project");
+    // A real TUI has children; the Safehouse section mounts beside the header after setup.
+    const component = setHeader.mock.calls[0]?.[0]?.(
+      { requestRender() {}, children: [] } as unknown as Parameters<HeaderFactory>[0],
+      plainTheme(),
+    ) as Header;
+    await Bun.sleep(5);
+    return { component, emitDashboard, emitAuthChanged, handlers, requests };
+  }
+  const spent =
+    (spend: number | null, date = today()) =>
+    () =>
+      Response.json({ date, spend });
+
+  test("shows today's spend beside the link, and the link alone when narrow", async () => {
+    const { component, emitDashboard, requests } = await spendHeader(spent(2.409));
+    expect(requests).toEqual(["http://127.0.0.1:4100/_axon/litellm-usage"]);
+    expect(text(component)).toContain("$2.41 today");
+    emitDashboard("https://axon.example/ui/");
+    expect(text(component)).toContain("$2.41 today · LiteLLM ↗");
+    expect(text(component, 60)).toContain("LiteLLM ↗");
+    expect(text(component, 60)).not.toContain("today");
+    for (const width of WIDTHS)
+      expect(component.render(width).every((line) => visibleWidth(line) <= width)).toBe(true);
+  });
+
+  test("formats zero, tiny, and large amounts", async () => {
+    for (const [spend, shown] of [
+      [0, "$0.00 today"],
+      [0.004, "<$0.01 today"],
+      [1234.5, "$1,235 today"],
+    ] as const) {
+      const { component } = await spendHeader(spent(spend));
+      expect(text(component)).toContain(shown);
+    }
+  });
+
+  test("hides unknown, failed, and previous-day spend", async () => {
+    for (const response of [
+      spent(null),
+      spent(5, "2020-01-01"),
+      () => new Response("no", { status: 503 }),
+    ]) {
+      const { component } = await spendHeader(response);
+      expect(text(component)).not.toContain("today");
+    }
+  });
+
+  test("another account's spend is dropped at once and fetched again", async () => {
+    const { component, emitAuthChanged, requests } = await spendHeader(spent(9), spent(1));
+    expect(text(component)).toContain("$9.00 today");
+    emitAuthChanged({});
+    expect(text(component)).not.toContain("$9.00");
+    await Bun.sleep(5);
+    expect(text(component)).toContain("$1.00 today");
+    expect(requests).toHaveLength(2);
   });
 });

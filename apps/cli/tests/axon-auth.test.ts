@@ -121,6 +121,10 @@ function setup(mode: "tui" | "rpc", options: { signedOut?: boolean; noRelay?: bo
       on(name: string, handler: (data: unknown) => void) {
         busHandlers.set(name, handler);
       },
+      // Sign-in completion notifies the LiteLLM onboarding card over Pi's event bus.
+      emit(name: string, data: unknown) {
+        busHandlers.get(name)?.(data);
+      },
     },
     on(name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) {
       handlers.set(name, handler);

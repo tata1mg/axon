@@ -35,6 +35,13 @@ export const SERVICE_ENDPOINTS = Object.freeze({
     browserLogin: defineEndpoint("/api/v1/auth/browser-login"),
     verifyToken: defineEndpoint("/api/v1/auth/verify-auth-token"),
   }),
+  litellm: Object.freeze({
+    onboarding: defineEndpoint("/api/v1/litellm/onboarding"),
+    onboardingEnsure: defineEndpoint("/api/v1/litellm/onboarding/ensure"),
+    onboardingInvitation: defineEndpoint("/api/v1/litellm/onboarding/invitation"),
+    /** The caller's own spend for the current UTC day. */
+    usageToday: defineEndpoint("/api/v1/litellm/usage/today"),
+  }),
   models: Object.freeze({
     recommendations: defineEndpoint("/api/v1/model-recommendations"),
   }),
