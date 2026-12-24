@@ -31,6 +31,8 @@ export const AXON_RELEASES = [
 ### Fixed
 - Safehouse resolves denied paths relative to directories selected with \`cd\` or \`git -C\`, and recognizes delete and rename failures.
 - Access prompts offer only permissions the tool needs and macOS permits. Approved operations retry once only when the saved permissions cover every blocked step.`,
+  },
+  {
     version: "1.4.1",
     markdown: `## 1.4.1
 
