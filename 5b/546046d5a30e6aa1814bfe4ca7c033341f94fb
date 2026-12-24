@@ -1,0 +1,22 @@
+apps/cli/src/cli/auth/ensure-session.ts
+  h_dc688f708c4675 20-21,72-76
+apps/cli/src/cli/auth/verification.ts
+  h_dc688f708c4675 32-33,67,80-83
+apps/cli/src/cli/commands/custom-run.ts
+  h_dc688f708c4675 659,663
+apps/cli/tests/auth-telemetry.test.ts
+  h_dc688f708c4675 128-160
+apps/cli/tests/pi-installation.test.ts
+  h_dc688f708c4675 425,431-453
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5b546046d5a30e6aa1814bfe4ca7c033341f94fb",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
