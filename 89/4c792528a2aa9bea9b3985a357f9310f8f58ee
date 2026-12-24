@@ -1,0 +1,34 @@
+apps/cli/README.md
+  h_dc688f708c4675 118-129
+apps/cli/src/cli/commands/axon-safehouse.ts
+  h_dc688f708c4675 36-185
+apps/cli/src/cli/launcher-program.ts
+  h_dc688f708c4675 26,73-74,113-119,121-147
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  h_dc688f708c4675 51-53
+apps/cli/src/harnesses/pi/resources/extensions/pi-org-telemetry.mjs
+  h_dc688f708c4675 264
+apps/cli/src/harnesses/pi/resources/skills/axon/SKILL.md
+  h_dc688f708c4675 118-122
+apps/cli/src/harnesses/pi/telemetry/docs/product-telemetry.md
+  h_dc688f708c4675 42-43
+apps/cli/src/harnesses/pi/telemetry/grafana-metrics-only.json
+  h_dc688f708c4675 5266
+apps/cli/src/harnesses/pi/telemetry/grafana.json
+  h_dc688f708c4675 5407
+apps/cli/src/telemetry/product-events.ts
+  h_dc688f708c4675 37,168
+apps/cli/tests/axon-safehouse-headless.test.ts
+  h_dc688f708c4675 1-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "894c792528a2aa9bea9b3985a357f9310f8f58ee",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
