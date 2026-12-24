@@ -114,8 +114,7 @@ export async function runHeadlessSafehouse(
     let currentPolicy: AxonSafehousePolicy;
     try {
       currentPolicy = await (
-        options.authorize ??
-        (async (axonPaths) => (await authorizeAxonSafehouse(axonPaths)).policy)
+        options.authorize ?? (async (axonPaths) => (await authorizeAxonSafehouse(axonPaths)).policy)
       )(paths);
     } catch (error) {
       // Nothing is saved without the administrator's current limits.

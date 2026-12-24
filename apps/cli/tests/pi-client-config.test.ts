@@ -593,16 +593,7 @@ describe("real Pi adapter client config integration", () => {
     }
   });
 
-  test("the TUI default model reaches interactive launches without model flags only", async () => {
-    const original = launchPreferences;
-    const settingsPath = join(root, "pi", "settings.json");
-    const tui = (environment: Record<string, string>) => [
-      environment["PI_AXON_TUI_MODEL_MANAGED"],
-      environment["PI_AXON_TUI_MODEL_PROVIDER"],
-      environment["PI_AXON_TUI_MODEL"],
-      environment["PI_AXON_TUI_THINKING_LEVEL"],
-    ];
-    const none = [undefined, undefined, undefined, undefined];
+  describe("TUI default model launch preferences", () => {
     // An inherited marker never makes exported values look backend-managed.
     const marker = { PI_AXON_TUI_MODEL_MANAGED: "model,thinkingLevel" };
     const exported = {
@@ -610,53 +601,101 @@ describe("real Pi adapter client config integration", () => {
       PI_AXON_TUI_MODEL: "anthropic/claude-opus-5.5",
       PI_AXON_TUI_THINKING_LEVEL: "high",
     };
-    try {
-      launchPreferences = {
-        ...original,
-        tuiDefaultModel: { provider: "litellm", model: "z-ai/glm-5.3", thinkingLevel: "max" },
-      };
-      const settings = await Bun.file(settingsPath).text();
-      expect(tui(await launchSpec({ environment: marker }))).toEqual([
-        "model,thinkingLevel",
-        "litellm",
-        "z-ai/glm-5.3",
-        "max",
-      ]);
-      expect(await Bun.file(settingsPath).text()).toBe(settings);
-      // Values the user exported win over the backend's.
-      expect(tui(await launchSpec({ environment: { ...marker, ...exported } }))).toEqual([
-        undefined,
-        "litellm",
-        "anthropic/claude-opus-5.5",
-        "high",
-      ]);
-      expect(tui(await launchSpec({ environment: { PI_AXON_TUI_THINKING_LEVEL: "low" } }))).toEqual(
-        ["model", "litellm", "z-ai/glm-5.3", "low"],
-      );
-      for (const options of [
-        { interactive: false },
-        { userArguments: ["--mode", "rpc"] },
-        { userArguments: ["-p", "hello"] },
-        { userArguments: ["--model", "litellm/other"] },
-        { userArguments: ["--models=litellm/*"] },
-        { userArguments: ["--provider", "litellm", "--model", "other"] },
-        { userArguments: ["--thinking", "low"] },
-      ]) {
-        expect(
-          tui(await launchSpec({ ...options, environment: { ...marker, ...exported } })),
-        ).toEqual(none);
+    const none = [undefined, undefined, undefined, undefined];
+    const cases: {
+      name: string;
+      options: NonNullable<Parameters<typeof launchSpec>[0]>;
+      expected: (string | undefined)[];
+      withoutBackendDefault?: boolean;
+    }[] = [
+      {
+        name: "applies the backend default to an interactive launch",
+        options: { environment: marker },
+        expected: ["model,thinkingLevel", "litellm", "z-ai/glm-5.3", "max"],
+      },
+      {
+        name: "preserves exported model and thinking preferences",
+        options: { environment: { ...marker, ...exported } },
+        expected: [undefined, "litellm", "anthropic/claude-opus-5.5", "high"],
+      },
+      {
+        name: "preserves exported thinking while managing the model",
+        options: { environment: { PI_AXON_TUI_THINKING_LEVEL: "low" } },
+        expected: ["model", "litellm", "z-ai/glm-5.3", "low"],
+      },
+      {
+        name: "omits TUI defaults from noninteractive launches",
+        options: { interactive: false, environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults from RPC launches",
+        options: { userArguments: ["--mode", "rpc"], environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults from print launches",
+        options: { userArguments: ["-p", "hello"], environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults with an explicit model",
+        options: {
+          userArguments: ["--model", "litellm/other"],
+          environment: { ...marker, ...exported },
+        },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults with an explicit model list",
+        options: { userArguments: ["--models=litellm/*"], environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults with an explicit provider and model",
+        options: {
+          userArguments: ["--provider", "litellm", "--model", "other"],
+          environment: { ...marker, ...exported },
+        },
+        expected: none,
+      },
+      {
+        name: "omits TUI defaults with an explicit thinking level",
+        options: { userArguments: ["--thinking", "low"], environment: { ...marker, ...exported } },
+        expected: none,
+      },
+      {
+        name: "keeps absent backend defaults managed for reload",
+        options: {},
+        expected: ["model,thinkingLevel", undefined, undefined, undefined],
+        withoutBackendDefault: true,
+      },
+    ];
+
+    // Give each existing subprocess scenario its own deadline instead of sharing one across 11 launches.
+    test.each(cases)("$name", async ({ options, expected, withoutBackendDefault }) => {
+      const original = launchPreferences;
+      const settingsPath = join(root, "pi", "settings.json");
+      try {
+        if (!withoutBackendDefault) {
+          launchPreferences = {
+            ...original,
+            tuiDefaultModel: { provider: "litellm", model: "z-ai/glm-5.3", thinkingLevel: "max" },
+          };
+        }
+        const settings = await Bun.file(settingsPath).text();
+        const environment = await launchSpec(options);
+        expect([
+          environment["PI_AXON_TUI_MODEL_MANAGED"],
+          environment["PI_AXON_TUI_MODEL_PROVIDER"],
+          environment["PI_AXON_TUI_MODEL"],
+          environment["PI_AXON_TUI_THINKING_LEVEL"],
+        ]).toEqual(expected);
+        expect(await Bun.file(settingsPath).text()).toBe(settings);
+      } finally {
+        launchPreferences = original;
       }
-      // Managed without a backend value, so a /reload can still supply one.
-      launchPreferences = original;
-      expect(tui(await launchSpec())).toEqual([
-        "model,thinkingLevel",
-        undefined,
-        undefined,
-        undefined,
-      ]);
-    } finally {
-      launchPreferences = original;
-    }
+    });
   });
 
   test("managed telemetry retains buffered startup events and flushes despite parent false/samplers", async () => {
