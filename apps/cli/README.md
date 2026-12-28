@@ -95,6 +95,7 @@ axon doctor [pi]
 axon setup pi --sync-packages   # installs Pi if needed, required packages, resources, and MCP defaults
 axon setup paseo                # configure Axon and integration settings in Paseo
 axon setup t3code               # add Axon as a T3 Code provider
+axon setup orca                 # show how to run Axon from Orca’s Pi agent entry
 axon uninstall [--remove-runtimes]
 ```
 
@@ -210,13 +211,44 @@ tool directly to the model. This applies only to T3 Code sessions and leaves oth
 servers and built-in tools alone. If `codemode` is unavailable, T3 tools keep their usual
 exposure. Existing Axon providers pick this up in new threads without rerunning setup.
 
+### Orca integration
+
+If you use [Orca](https://orca.dev), run `axon setup orca`. The command detects the Orca
+app or CLI, verifies the managed Axon install, and creates or repairs `axon-pi` if needed.
+It prints the override instructions without signing in, prompting, or editing Orca settings.
+
+Copy the printed command into **Settings → Agents → Pi → Command** and launch **Pi**
+from the worktree’s agent picker. Select **Chat** for a native chat tab or **CLI** for a
+terminal. New Pi launches on that host will run Axon. The entry remains named **Pi**;
+setup does not register a separate provider. To undo, restore the previous command or
+reset it to Orca’s default.
+
+On macOS, setup also creates **`~/Applications/Orca (Axon).app`**, using the icon from
+a standard Orca installation when available. Open it from Finder or drag it to the Dock.
+Quit any running Orca instance with **Cmd+Q** first, then use this launcher for future
+cold starts. It sets `PI_CODING_AGENT_DIR` for the Orca host, so
+**Agent Session History** looks in Axon’s session directory instead of regular Pi’s.
+In Orca, select **Agent Session History → All** and refresh. The **Workspace** and
+**Project** views may omit Axon’s flat session files. The launcher does not copy
+transcripts or change the system environment.
+
+If your organization enables Axon’s model recommender, you can opt in for native
+Chat by adding `PI_MODEL_RECOMMENDER_RPC=1` under **Settings → Agents → Pi →
+Environment**. The first prompt in a new chat can show a Pi RPC selection dialog,
+not Orca’s model picker. Resumed sessions do not get the recommendation prompt.
+
+Rerunning setup leaves an identical launcher in place and refuses to overwrite a
+different app at that path. To undo the history override, launch Orca normally; you can
+remove **Orca (Axon)** from Finder and the Dock if you no longer need it.
+
 ### Using Axon from other apps
 
 Some apps run a Pi binary directly (`<binary> --mode rpc`, `<binary> --version`) and have no
 place for Axon's `pi` argument. Point them at `~/.axon/bin/axon-pi` (`axon paths` shows the
 exact path) instead. It is a small script that runs `axon pi` with the same arguments, so
 `axon-pi --version` reports Pi's version as those apps expect. The managed binary creates the
-wrapper, and repairs it if it changed, whenever it launches Pi; source runs never touch it.
+wrapper, and repairs it if it changed, whenever it launches Pi. Explicit integration setup
+can also prepare the wrapper.
 
 Axon verifies the session online before every Pi launch, so `--offline` and `PI_OFFLINE`
 launches fail. Apps that request offline launches on their own, such as short-lived
@@ -244,7 +276,7 @@ Login and refresh write that shared token while preserving other JSON keys. Requ
 
 RPC launches (`axon pi --mode rpc`, as used by Paseo) are the exception for a missing or unusable login: Pi starts signed out instead of failing. The relay rejects every managed model request at once with a "not signed in" error (nothing waits, so RPC client timeouts cannot fire), and the `axon-auth` extension offers a **Login from browser / Not now** card at startup and again after each rejected message; `/axon-login` also works. A login from another terminal ends the signed-out state too. Launch-time backend preferences such as terminal policy were not fetched, so the chat asks the user to restart the agent after signing in. Offline RPC launches and auth-service outages still fail startup. Over RPC, dialogs cannot be retracted, so cards stay open until answered; under Paseo, which discards open cards when a run fails or is interrupted, a fresh card replaces the discarded one.
 
-Launcher-owned `setup pi --sync-packages`, `doctor`, `paths`, and `harnesses` retain a local saved-session preflight: if absent, interactive online invocations offer browser login, while scripted runs fail with login guidance. Launcher help/version, auth, update, uninstall, and local `setup paseo` and `setup t3code` remain exempt from that preflight. API routes still validate saved sessions server-side.
+Launcher-owned `setup pi --sync-packages`, `doctor`, `paths`, and `harnesses` retain a local saved-session preflight: if absent, interactive online invocations offer browser login, while scripted runs fail with login guidance. Launcher help/version, auth, update, uninstall, and local `setup orca`, `setup paseo`, and `setup t3code` remain exempt from that preflight. API routes still validate saved sessions server-side.
 
 Online non-administrative Pi launches (including scripted modes) fetch `/api/v1/cli/config` using that session, capped at 700 ms and 16 KiB, even when telemetry/search are locally disabled. Accepted backend telemetry/search and partial compaction/recommender/provider preferences override inherited environment values. Managed telemetry has no supported local opt-out; unavailable or absent policies retain documented environment fallback, never changing authenticated search routing. Offline and administrative launches skip the request. There is no config disk cache and no public bootstrap/config endpoint. See [client configuration](docs/plans/cli-client-config.md) and [backend configuration](../backend/README.md#cli-client-configuration).
 

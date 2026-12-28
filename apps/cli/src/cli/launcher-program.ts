@@ -139,8 +139,8 @@ function createLauncherProgram(): Command {
 
   program
     .command("setup")
-    .description("prepare Pi or configure the Paseo or T3 Code integration")
-    .argument("<target>", "setup target: pi, paseo, or t3code")
+    .description("prepare Pi or set up the Orca, Paseo, or T3 Code integration")
+    .argument("<target>", "setup target: pi, orca, paseo, or t3code")
     .option("--sync-packages", "install or repair required Pi packages")
     .option(
       "--config <path>",
@@ -236,7 +236,7 @@ function createLauncherProgram(): Command {
     // Let the action report invalid harness/operation usage without prompting.
     const harness = actionCommand.args[0];
     const setupOptions = actionCommand.opts<SetupOptions>();
-    // App integration setup only edits local configuration and does not require sign-in.
+    // App integration setup is local-only and does not require sign-in.
     if (
       (name === "doctor" && harness !== undefined && !resolveHarnessRegistration(harness)) ||
       (name === "setup" &&
