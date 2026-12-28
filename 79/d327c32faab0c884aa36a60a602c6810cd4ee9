@@ -1,0 +1,16 @@
+apps/cli/src/cli/commands/setup-orca.ts
+  h_293d1ca0c409ee 92-94,96-99,101,103,105-112,114
+apps/cli/tests/orca-setup.test.ts
+  h_293d1ca0c409ee 80-86,122,176,202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "79d327c32faab0c884aa36a60a602c6810cd4ee9",
+  "prompts": {},
+  "humans": {
+    "h_293d1ca0c409ee": {
+      "author": "Satyam Kumar <satyam.kumar1@1mg.com>"
+    }
+  }
+}
