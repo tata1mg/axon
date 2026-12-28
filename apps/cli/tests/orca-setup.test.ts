@@ -94,7 +94,7 @@ describe("axon setup orca CLI", () => {
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("Settings → Agents → Pi → Command to");
     expect(result.stdout).toContain("launch Pi as Chat or CLI");
-    expect(result.stdout).toContain("History → All");
+    expect(result.stdout).toContain("check /mcp and History → All");
     expect(result.stdout).toContain("Orca setup is in beta");
     expect(result.stdout).toContain("reset that Command");
     // Short by design: the details live in the README.
@@ -118,7 +118,7 @@ describe("axon setup orca CLI", () => {
   });
 
   test.skipIf(process.platform !== "darwin")(
-    "creates a launcher with the Orca icon, Axon history, and Orca privacy overrides",
+    "launches Orca with Axon’s Pi config root for MCP and history",
     async () => {
       const { environment, paths, launcher } = await fixture("macOS app");
       const orcaApp = await fakeOrcaApp(join(environment.HOME, "Applications"));
@@ -163,7 +163,7 @@ describe("axon setup orca CLI", () => {
         "-b",
         "com.stablyai.orca",
         "--env",
-        `PI_CODING_AGENT_DIR=${paths.piSessions}`,
+        `PI_CODING_AGENT_DIR=${paths.pi}`, // mcp.json sits beside sessions/, not inside it.
         "--env",
         "ORCA_TELEMETRY_DISABLED=1",
         "--env",

@@ -116,18 +116,19 @@ async function installApplet(
   }
 }
 
-function orcaLaunchScript(piSessions: string): string {
+function orcaLaunchScript(piAgentDir: string): string {
+  // Orca reads mcp.json at the agent root and discovers transcripts in sessions/ below it.
   // Launch Services needs explicit --env arguments; setting them on open itself is not enough.
   // Do not force a new instance: users must quit Orca first for the environment to take effect.
   const launch = [
     `exec /usr/bin/open -b ${ORCA_ID}`,
-    `--env ${shellQuote(`PI_CODING_AGENT_DIR=${piSessions}`)}`,
+    `--env ${shellQuote(`PI_CODING_AGENT_DIR=${piAgentDir}`)}`,
     "--env ORCA_TELEMETRY_DISABLED=1",
     "--env ORCA_DIAGNOSTICS_DISABLED=1",
   ].join(" ");
   return [
     "#!/bin/sh",
-    "# Managed by Axon. Starts Orca with Axon history and privacy flags.",
+    "# Managed by Axon. Starts Orca with Axon Pi config, history, and privacy flags.",
     launch,
     "",
   ].join("\n");
@@ -136,12 +137,12 @@ function orcaLaunchScript(piSessions: string): string {
 /** Create a clickable launcher, not a second copy of Orca. Never replace an existing bundle. */
 export async function ensureOrcaLauncher(
   userHome: string,
-  piSessions: string,
+  piAgentDir: string,
   orcaApp: string,
 ): Promise<string> {
   const applications = join(userHome, "Applications");
   const bundle = join(applications, APP_NAME);
-  const script = orcaLaunchScript(piSessions);
+  const script = orcaLaunchScript(piAgentDir);
 
   await mkdir(applications, { recursive: true });
   try {

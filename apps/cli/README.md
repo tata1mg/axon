@@ -254,10 +254,13 @@ On macOS, when Orca.app is in `/Applications` or `~/Applications`, setup also cr
 **`~/Applications/Orca (Axon).app`** with Orca’s icon. With only the `orca` CLI on PATH,
 setup skips it and prints the environment variable to set instead. Open the launcher from
 Finder or drag it to the Dock.
-Quit Orca with **Cmd+Q** first. The launcher sets `PI_CODING_AGENT_DIR` on the new Orca
-process so **Agent Session History** points to Axon’s sessions instead of regular Pi’s.
-Select **Agent Session History → All** and refresh. The **Workspace** and **Project**
-views may omit Axon’s flat session files. Setup does not copy transcripts.
+Quit Orca with **Cmd+Q** first. The launcher sets `PI_CODING_AGENT_DIR` to Axon’s Pi
+config folder (`~/.axon/pi` by default). Orca’s native Chat `/mcp` panel can read
+`mcp.json` there, and **Agent Session History → All** can discover transcripts in
+`sessions/`. The `/mcp` panel lists configured servers, not live connection status
+from the Axon process. Use `/axon-hub` to manage Axon’s MCP config.
+The **Workspace** and **Project** history views may omit flat Axon session files.
+Setup does not copy MCP config or transcripts.
 
 On macOS, setup also turns off Orca telemetry for every Orca launch, including from the
 Dock, Finder, or a terminal. It runs `launchctl setenv` with `ORCA_TELEMETRY_DISABLED=1`
@@ -283,8 +286,9 @@ model label can still show the previous model after Axon switches to the recomme
 
 Rerunning setup leaves an identical, intact launcher in place. It refuses to overwrite a
 different or incomplete app at that path, for example one with a missing `Info.plist` or
-a broken code signature. To stop using the overrides, launch Orca normally; you can
-remove **Orca (Axon)** from Finder and the Dock if you no longer need it.
+a broken code signature. If you have an older Axon launcher that points at `pi/sessions`,
+move it aside before rerunning setup to get the updated launcher. To stop using the launcher,
+open Orca normally; you can remove **Orca (Axon)** from Finder and the Dock.
 
 ### Using Axon from other apps
 
