@@ -22,6 +22,7 @@ export const AXON_RELEASES = [
     markdown: `## 1.5.0
 
 ### New Features
+- Early Orca support: run \`axon setup orca\` to use Axon as Orca's Pi agent. On macOS, it also adds a launcher that shows Axon sessions in Orca's History and turns off Orca telemetry.
 - Headless Safehouse rules: \`axon safehouse read\`, \`read-write\` and \`blocked\` add colon-separated paths (for example \`axon safehouse blocked ./secrets:.env\`) to the project's saved rules, and list them when given no paths. \`axon safehouse revoke\` removes rules. Add \`--json\` for scripts. Saves are checked against your administrator's policy and apply to sessions started afterwards. They are refused from inside a Safehouse session.
 
 ### Changed
