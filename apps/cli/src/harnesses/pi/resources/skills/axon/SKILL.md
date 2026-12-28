@@ -36,7 +36,7 @@ and session backups. Pi is the only harness. Treat this as the user's environmen
 | `axon paths` | Print every managed path. |
 | `axon setup pi --sync-packages` | Install or repair Pi, required packages and resources. |
 | `axon setup paseo` / `axon setup t3code` | Register Axon as a provider in Paseo / T3 Code. |
-| `axon setup orca` | Print instructions to run Axon from Orca’s Pi agent entry (beta). |
+| `axon setup orca` | Run Axon from Orca’s Pi agent entry (beta). Prepares `axon-pi`; on macOS also creates `Orca (Axon).app` and turns off Orca telemetry for all launches. Does not edit Orca settings. |
 | `axon update [--check]` | Check for or install the latest verified release. |
 | `axon update --channel beta\|stable` | Switch release channels; returning to stable may downgrade and asks first (`--yes` skips). Chats are kept. |
 | `axon uninstall [--remove-runtimes]` | Remove the managed binary; keeps sessions and settings. |

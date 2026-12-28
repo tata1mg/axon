@@ -223,8 +223,10 @@ terminal. New Pi launches on that host will run Axon. The entry remains named **
 setup does not register a separate provider. To undo, restore the previous command or
 reset it to Orca’s default.
 
-On macOS, setup also creates **`~/Applications/Orca (Axon).app`**, using the icon from
-a standard Orca installation when available. Open it from Finder or drag it to the Dock.
+On macOS, when Orca.app is in `/Applications` or `~/Applications`, setup also creates
+**`~/Applications/Orca (Axon).app`** with Orca’s icon. With only the `orca` CLI on PATH,
+setup skips it and prints the environment variable to set instead. Open the launcher from
+Finder or drag it to the Dock.
 Quit Orca with **Cmd+Q** first. The launcher sets `PI_CODING_AGENT_DIR` on the new Orca
 process so **Agent Session History** points to Axon’s sessions instead of regular Pi’s.
 Select **Agent Session History → All** and refresh. The **Workspace** and **Project**
@@ -252,8 +254,9 @@ Environment**. The first prompt in a new chat can show a Pi RPC selection dialog
 not Orca’s model picker. Resumed sessions do not get the recommendation prompt. Orca’s
 model label can still show the previous model after Axon switches to the recommendation.
 
-Rerunning setup leaves an identical launcher in place and refuses to overwrite a
-different app at that path. To stop using the overrides, launch Orca normally; you can
+Rerunning setup leaves an identical, intact launcher in place. It refuses to overwrite a
+different or incomplete app at that path, for example one with a missing `Info.plist` or
+a broken code signature. To stop using the overrides, launch Orca normally; you can
 remove **Orca (Axon)** from Finder and the Dock if you no longer need it.
 
 ### Using Axon from other apps

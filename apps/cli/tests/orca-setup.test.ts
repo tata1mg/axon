@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from "no
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { findOrcaApp } from "../src/integrations/orca-launcher.ts";
 import { LAUNCHER_EXIT_STATUS } from "../src/launcher/exit-status.ts";
 import { resolveAxonPaths } from "../src/product/paths.ts";
 
@@ -65,6 +66,20 @@ async function run(args: string[], env: NodeJS.ProcessEnv) {
   return { stdout, stderr, status };
 }
 
+/** A minimal Orca.app: setup finds it by bundle ID and copies its icon. */
+async function fakeOrcaApp(directory: string, bundleId = "com.stablyai.orca"): Promise<string> {
+  const app = join(directory, "Orca.app");
+  await mkdir(join(app, "Contents", "Resources"), { recursive: true });
+  await writeFile(
+    join(app, "Contents", "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string></dict></plist>
+`,
+  );
+  await writeFile(join(app, "Contents", "Resources", "icon.icns"), "Orca icon fixture");
+  return app;
+}
+
 const setupArgs = [process.execPath, "--no-env-file", "src/index.ts", "setup", "orca"];
 
 function setup(args: string[], environment: NodeJS.ProcessEnv) {
@@ -106,16 +121,8 @@ describe("axon setup orca CLI", () => {
     "creates a launcher with the Orca icon, Axon history, and Orca privacy overrides",
     async () => {
       const { environment, paths, launcher } = await fixture("macOS app");
-      const orcaResources = join(
-        environment.HOME,
-        "Applications",
-        "Orca.app",
-        "Contents",
-        "Resources",
-      );
-      const sourceIcon = join(orcaResources, "icon.icns");
-      await mkdir(orcaResources, { recursive: true });
-      await writeFile(sourceIcon, "Orca icon fixture");
+      const orcaApp = await fakeOrcaApp(join(environment.HOME, "Applications"));
+      const sourceIcon = join(orcaApp, "Contents", "Resources", "icon.icns");
 
       const result = await setup([], environment);
       expect(result.status).toBe(0);
@@ -217,14 +224,43 @@ describe("axon setup orca CLI", () => {
     },
   );
 
+  test.skipIf(process.platform !== "darwin")("finds Orca.app only by its bundle ID", async () => {
+    const directory = await mkdtemp(join(fixtureDirectory, "apps-"));
+    // A CLI on PATH or an unrelated app named Orca is not the app the launcher opens.
+    expect(await findOrcaApp(directory, [directory])).toBeUndefined();
+    await fakeOrcaApp(directory, "org.example.other");
+    expect(await findOrcaApp(directory, [directory])).toBeUndefined();
+    await rm(join(directory, "Orca.app"), { recursive: true });
+    const app = await fakeOrcaApp(directory);
+    expect(await findOrcaApp(directory, [directory])).toBe(app);
+  });
+
+  test.skipIf(process.platform !== "darwin")(
+    "refuses to treat an incomplete launcher as current",
+    async () => {
+      const { environment, launcher } = await fixture("incomplete app");
+      await fakeOrcaApp(join(environment.HOME, "Applications"));
+      expect((await setup([], environment)).status).toBe(0);
+      const resource = join(launcher, "Contents", "Resources", "launch-orca.sh");
+      const script = await readFile(resource, "utf8");
+      await unlink(join(launcher, "Contents", "Info.plist"));
+
+      const rerun = await setup([], environment);
+      expect(rerun.status).toBe(LAUNCHER_EXIT_STATUS.profileFailure);
+      expect(rerun.stderr).toContain("existing or incomplete Orca launcher was left unchanged");
+      expect(await readFile(resource, "utf8")).toBe(script);
+    },
+  );
+
   test.skipIf(process.platform !== "darwin")("leaves an existing launcher untouched", async () => {
     const { environment, launcher } = await fixture("existing app");
+    await fakeOrcaApp(join(environment.HOME, "Applications"));
     await mkdir(launcher, { recursive: true });
     const file = join(launcher, "keep.txt");
     await writeFile(file, "user-owned");
     const result = await setup([], environment);
     expect(result.status).toBe(LAUNCHER_EXIT_STATUS.profileFailure);
-    expect(result.stderr).toContain("existing Orca launcher was left unchanged");
+    expect(result.stderr).toContain("Orca launcher was left unchanged");
     expect(await readFile(file, "utf8")).toBe("user-owned");
     expect(await Bun.file(join(launcher, "Contents", "Info.plist")).exists()).toBe(false);
   });

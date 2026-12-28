@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { type IntegrationSetupOptions, isAppInstalled } from "../../integrations/json-config.ts";
-import { ensureOrcaLauncher } from "../../integrations/orca-launcher.ts";
+import { ensureOrcaLauncher, findOrcaApp } from "../../integrations/orca-launcher.ts";
 import {
   ensureOrcaTelemetryDisabled,
   type OrcaTelemetryResult,
@@ -63,9 +63,12 @@ export async function runOrcaSetup(
 
   let launcher: string | undefined;
   let telemetry: OrcaTelemetryResult | undefined;
+  // Only the app can show History, so a CLI-only install gets no launcher.
+  const orcaApp = process.platform === "darwin" ? await findOrcaApp(userHome) : undefined;
   if (process.platform === "darwin") {
     try {
-      launcher = await ensureOrcaLauncher(userHome, paths.piSessions);
+      if (orcaApp !== undefined)
+        launcher = await ensureOrcaLauncher(userHome, paths.piSessions, orcaApp);
     } catch (error) {
       if (error instanceof LauncherError) throw error;
       throw new LauncherError(
@@ -100,7 +103,9 @@ export async function runOrcaSetup(
   if (launcher !== undefined) {
     console.log(`History:   quit Orca (Cmd+Q), open ${tilde(launcher)}, then History → All.`);
   } else {
-    console.log(`History:   start Orca with PI_CODING_AGENT_DIR=${paths.piSessions}.`);
+    const where = process.platform === "darwin" ? "Orca.app not found; " : "";
+    const env = shellQuote(`PI_CODING_AGENT_DIR=${paths.piSessions}`);
+    console.log(`History:   ${where}start Orca with ${env}, then History → All.`);
   }
   if (telemetry === undefined) {
     console.log(
