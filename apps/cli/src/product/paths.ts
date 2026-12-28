@@ -1,7 +1,9 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { BUILD_INFO } from "../build-info.ts";
 import { PRODUCT_IDENTITY } from "./identity.ts";
+import { releaseStateHome } from "./release-channel.ts";
 
 export interface AxonPaths {
   readonly home: string;
@@ -16,6 +18,7 @@ export interface AxonPaths {
   readonly runtime: string;
   readonly runtimeCurrent: string;
   readonly pi: string;
+  readonly piMcpDirectory: string;
   readonly piSessions: string;
   readonly piPackageState: string;
   readonly piPackageLock: string;
@@ -43,8 +46,13 @@ export function resolveAxonPaths(
   // Authentication belongs to the OS user, never to AXON_HOME or a project.
   const sharedAuthDirectory = resolve(userHome, PRODUCT_IDENTITY.sharedAuthDirectoryName);
   const bin = join(home, "bin");
-  const runtime = join(home, "runtime");
-  const pi = join(home, "pi");
+  const stateHome =
+    BUILD_INFO.kind === "binary" ? releaseStateHome(home, BUILD_INFO.version) : home;
+  const runtime = join(stateHome, "runtime");
+  const pi = join(stateHome, "pi");
+  // MCPs and conversations are shared; settings, packages and runtimes remain channel-specific.
+  const piMcpDirectory = join(home, "pi");
+  const piSessions = join(home, "pi", "sessions");
   const locks = join(home, "locks");
   const staged = join(home, "staged");
 
@@ -62,12 +70,13 @@ export function resolveAxonPaths(
     runtime,
     runtimeCurrent: join(runtime, "current"),
     pi,
-    piSessions: join(pi, "sessions"),
-    piPackageState: join(home, "pi-packages.json"),
+    piMcpDirectory,
+    piSessions,
+    piPackageState: join(stateHome, "pi-packages.json"),
     piPackageLock: join(locks, "pi-packages.lock"),
     piInstallLock: join(locks, "pi-install.lock"),
-    piRuntime: join(home, "pi-runtime"),
-    piExecutableState: join(home, "pi-executable.json"),
+    piRuntime: join(stateHome, "pi-runtime"),
+    piExecutableState: join(stateHome, "pi-executable.json"),
     hubCatalogInstalls: join(home, "hub-catalog-installs.json"),
     materializationLock: join(locks, "materialization.lock"),
     staged,

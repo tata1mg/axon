@@ -1,6 +1,6 @@
 import { confirm, isCancel } from "@clack/prompts";
 import { Command, CommanderError } from "commander";
-
+import { canonicalPath, readFilesystemPreferences } from "../axon-safehouse/filesystem.ts";
 import { BUILD_INFO } from "../build-info.ts";
 import { currentPiInvocationEnvironment } from "../harnesses/pi/setup/packages/invocation.ts";
 import { resolveHarnessRegistration } from "../harnesses/registry.ts";
@@ -23,6 +23,7 @@ import {
   runAuthLogout,
   runAuthStatus,
 } from "./commands/auth.ts";
+import { formatFilesystemPermissions, runHeadlessSafehouse } from "./commands/axon-safehouse.ts";
 import { runDoctor } from "./commands/doctor.ts";
 import { printHarnesses } from "./commands/harnesses.ts";
 import { runHub } from "./commands/hub.ts";
@@ -44,7 +45,14 @@ function createLauncherProgram(): Command {
     .description(`${PRODUCT_IDENTITY.displayName} Pi launcher by DeputyDev`)
     .usage("<harness> [harness arguments...] | <command> [options]")
     .helpOption("-h, --help", "display launcher help")
-    .version(BUILD_INFO.version, "-V, --version", "display launcher version")
+    .version(
+      // Stable builds print the bare version: every released stable updater compares it exactly.
+      releaseChannelForVersion(BUILD_INFO.version) === "beta"
+        ? `${BUILD_INFO.version} (channel: ${describeReleaseChannel(resolveAxonPaths().home)})`
+        : BUILD_INFO.version,
+      "-V, --version",
+      "display launcher version and update channel",
+    )
     .showHelpAfterError()
     .exitOverride();
 
@@ -58,10 +66,95 @@ function createLauncherProgram(): Command {
   program
     .command("paths")
     .description("show managed Axon paths")
-    .action(() => {
+    .action(async () => {
       printPaths(resolveAxonPaths());
     });
 
+  const optionalProject = (project: string | undefined): { project?: string } =>
+    project === undefined ? {} : { project };
+  const configureSafehouse = (): never => {
+    throw new LauncherError(
+      "Axon Safehouse permissions must be reviewed and saved in the active Axon process",
+      LAUNCHER_EXIT_STATUS.usage,
+      {
+        remediation: "Start axon pi, then use /safehouse. Changes apply immediately after saving.",
+      },
+    );
+  };
+  const safehouse = program
+    .command("safehouse")
+    .description("inspect saved project permissions; use /safehouse in Pi to edit them")
+    .option("--project <directory>", "project whose saved permissions to inspect", process.cwd())
+    .action(configureSafehouse);
+  safehouse
+    .command("configure")
+    .alias("config")
+    .description("use /safehouse inside Pi to save project filesystem rules and blocked hosts")
+    .action(configureSafehouse);
+  safehouse
+    .command("show")
+    .description(
+      "show this project's saved filesystem rules and blocked hosts (defaults for a new project)",
+    )
+    .option("--json", "print only the local preference JSON for scripts")
+    .action(async (options: { json?: boolean }) => {
+      const paths = resolveAxonPaths();
+      const project = await canonicalPath(safehouse.opts<{ project: string }>().project);
+      const preferences = await readFilesystemPreferences(paths, project);
+      if (options.json) {
+        console.log(JSON.stringify(preferences, null, 2));
+        return;
+      }
+      console.log(
+        "Saved project permissions (defaults if not configured). Backend restrictions are revalidated on launch. Use /safehouse inside Pi to edit.",
+      );
+      console.log(formatFilesystemPermissions(project, preferences));
+    });
+  // Headless rule lists: no paths lists the policy; paths (colon-separated) add to it.
+  const headlessProject = (command: Command): string | undefined =>
+    command.opts<{ project?: string }>().project ?? safehouse.opts<{ project?: string }>().project;
+  for (const [name, alias, description] of [
+    ["read", "allow-read", "read-only paths: Pi and agent tools may read but not change them"],
+    ["read-write", "allow-write", "read/write paths: full access, also inside a read-only path"],
+    ["blocked", "deny", "blocked paths: nothing in Axon can read or change them"],
+  ] as const) {
+    safehouse
+      .command(name)
+      .alias(alias)
+      .description(`list or add ${description}`)
+      .argument("[paths...]", "paths, separated by colons or spaces; none lists the rule")
+      .option("--project <directory>", "project whose saved permissions to use")
+      .option("--json", "print the resulting list as JSON for scripts")
+      .action(async (values: string[], options: { json?: boolean }, command: Command) => {
+        await runHeadlessSafehouse(resolveAxonPaths(), name, values, {
+          ...optionalProject(headlessProject(command)),
+          ...(options.json ? { json: true } : {}),
+        });
+      });
+  }
+  safehouse
+    .command("revoke")
+    .description("remove the saved rule from paths, so parent rules and the defaults apply")
+    .argument("<paths...>", "paths, separated by colons or spaces")
+    .option("--project <directory>", "project whose saved permissions to use")
+    .option("--json", "print the resulting read, read-write and blocked lists as JSON")
+    .action(async (values: string[], options: { json?: boolean }, command: Command) => {
+      await runHeadlessSafehouse(resolveAxonPaths(), "revoke", values, {
+        ...optionalProject(headlessProject(command)),
+        ...(options.json ? { json: true } : {}),
+      });
+    });
+  for (const operation of ["allow-delete", "mode"] as const) {
+    safehouse
+      .command(operation)
+      .description(
+        operation === "mode"
+          ? "set project read-only or read-write mode"
+          : `${operation} a filesystem path`,
+      )
+      .argument(operation === "mode" ? "<read-only|read-write>" : "<paths...>")
+      .action(configureSafehouse);
+  }
   program
     .command("hub")
     .description("open the local browser hub to manage user-level MCP servers")
@@ -185,7 +278,8 @@ function createLauncherProgram(): Command {
           );
         }
         const accepted = await confirm({
-          message: "Return to stable? This may downgrade Axon. Your chats are kept.",
+          message:
+            "Return to stable? This may downgrade Axon. Stable settings are preserved separately from beta; chats and MCP servers are shared.",
         });
         if (isCancel(accepted) || !accepted) return;
       }
@@ -254,7 +348,7 @@ function createLauncherProgram(): Command {
 
   program.addHelpText(
     "after",
-    `\nHarnesses:\n  ${PRODUCT_IDENTITY.command} pi [pi arguments...]\n\nEverything after a harness ID is passed to that harness without launcher parsing.`,
+    `\nHarnesses:\n  ${PRODUCT_IDENTITY.command} pi [pi arguments...]\n  ${PRODUCT_IDENTITY.command} --no-safehouse [pi arguments...]\n  ${PRODUCT_IDENTITY.command} pi --no-safehouse [pi arguments...]\n\nSafehouse is enabled by default. When the backend allows local opt-out (AXON_SAFEHOUSE.ALLOW_LOCAL_OPT_OUT=true), disable it for an invocation with the leading --no-safehouse flag, or set AXON_DISABLE_SAFEHOUSE=1 (also accepts true or yes); otherwise both are ignored. Administrators can set AXON_SAFEHOUSE.ENABLED=false in backend config to disable it for everyone.\n\nExcept for a leading --no-safehouse, everything after a harness ID is passed to that harness without launcher parsing.`,
   );
 
   return program;

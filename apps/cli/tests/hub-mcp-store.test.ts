@@ -98,7 +98,8 @@ describe("local MCP configuration", () => {
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 5000,
+      // A cold Pi start under a busy parallel test run can exceed 5 s; stay below the test timeout.
+      timeout: 20_000,
     });
     const [status, stdout, stderr] = await Promise.all([
       child.exited,

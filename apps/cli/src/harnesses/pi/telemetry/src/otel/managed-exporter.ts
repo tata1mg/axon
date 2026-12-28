@@ -122,7 +122,12 @@ export class ManagedOtlpTransport implements IExporterTransport {
       const body = compressed ? await gzipAsync(data) : Buffer.from(data);
       for (let attempt = 0; attempt < 3; attempt++) {
         signal.throwIfAborted();
-        const session = await loadEncryptedSession(this.paths);
+        const relayOrigin = process.env["PI_AXON_AUTH_RELAY_URL"];
+        const relayKey = process.env["PI_AXON_AUTH_RELAY_KEY"];
+        const viaRelay = Boolean(
+          relayOrigin && relayKey && new URL(this.url).origin === relayOrigin,
+        );
+        const session = viaRelay ? relayKey : await loadEncryptedSession(this.paths);
         signal.throwIfAborted();
         if (!session) throw new Error("Missing managed session");
         if (session === this.rejectedSession) throw new Error("Rejected managed session");
@@ -141,7 +146,12 @@ export class ManagedOtlpTransport implements IExporterTransport {
         try {
           // Only our trusted backend is contacted. A stale batch cannot overwrite a new login.
           const refreshed = response.headers.get("x-session-refresh-token");
-          if (refreshed && refreshed.length <= 16384 && /^[\x21-\x7e]+$/.test(refreshed)) {
+          if (
+            !viaRelay &&
+            refreshed &&
+            refreshed.length <= 16384 &&
+            /^[\x21-\x7e]+$/.test(refreshed)
+          ) {
             // The backend already accepted this batch, and a retry reloads whichever
             // session is stored, so a failed save must not fail the export.
             await refreshEncryptedSession(this.paths, session, refreshed, {

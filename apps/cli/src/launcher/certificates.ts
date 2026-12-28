@@ -58,7 +58,7 @@ function parseCertificates(pem: string): string[] {
   });
 }
 
-async function readCertificates(path: string): Promise<string[]> {
+export async function readCertificates(path: string): Promise<string[]> {
   // CA paths may legitimately be symlinks to an administrator-managed bundle;
   // inspect the target so oversized bundles and non-regular files are rejected.
   const info = await stat(path);
@@ -79,6 +79,30 @@ async function ensurePrivateDirectory(path: string): Promise<void> {
     throw new Error(`Refusing unsafe CA bundle directory: ${path}`);
   }
   await chmod(path, 0o700);
+}
+
+/** Save public roots + company CAs under Axon's home; identical input reuses one file. */
+export async function writeCombinedCertificates(
+  home: string,
+  certificates: readonly string[],
+): Promise<string> {
+  const publicRoots = rootCertificates.map((cert) => new X509Certificate(cert).toString().trim());
+  const pem = `${[...new Set([...publicRoots, ...certificates])].join("\n")}\n`;
+  const directory = join(home, "certs");
+  await ensurePrivateDirectory(home);
+  await ensurePrivateDirectory(directory);
+  const digest = createHash("sha256").update(pem).digest("hex");
+  const path = join(directory, `combined-${digest}.pem`);
+  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    // Atomic replacement never follows an existing destination symlink. Concurrent
+    // launches write identical content to the same content-addressed destination.
+    await writeFile(temporary, pem, { flag: "wx", mode: 0o600 });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+  return path;
 }
 
 /**
@@ -130,23 +154,10 @@ export async function prepareCertificateBundle(
     }
   }
 
-  const publicRoots = rootCertificates.map((cert) => new X509Certificate(cert).toString().trim());
-  const pem = `${[...new Set([...publicRoots, ...certificates])].join("\n")}\n`;
-  const home = resolveAxonPaths(environment, userHome).home;
-  const directory = join(home, "certs");
-  await ensurePrivateDirectory(home);
-  await ensurePrivateDirectory(directory);
-  const digest = createHash("sha256").update(pem).digest("hex");
-  const path = join(directory, `combined-${digest}.pem`);
-  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-  try {
-    // Atomic replacement never follows an existing destination symlink. Concurrent
-    // launches write identical content to the same content-addressed destination.
-    await writeFile(temporary, pem, { flag: "wx", mode: 0o600 });
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  const path = await writeCombinedCertificates(
+    resolveAxonPaths(environment, userHome).home,
+    certificates,
+  );
 
   return {
     path,
