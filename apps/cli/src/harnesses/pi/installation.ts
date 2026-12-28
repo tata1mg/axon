@@ -337,7 +337,8 @@ async function runNpmCi(request: PiNpmCiRequest): Promise<void> {
     new Response(subprocess.stdout).text(),
     new Response(subprocess.stderr).text(),
   ]);
-  process.stdout.write(stdout);
+  // Installer output is diagnostics: stdout belongs to Pi (print/JSON/RPC) and headless runs.
+  process.stderr.write(stdout);
   process.stderr.write(stderr);
   if (subprocess.signalCode !== null) {
     throw new Error(`npm ci terminated by signal ${subprocess.signalCode}`);
