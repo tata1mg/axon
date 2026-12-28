@@ -254,10 +254,10 @@ On macOS, when Orca.app is in `/Applications` or `~/Applications`, setup also cr
 **`~/Applications/Orca (Axon).app`** with Orca’s icon. With only the `orca` CLI on PATH,
 setup skips it and prints the environment variable to set instead. Open the launcher from
 Finder or drag it to the Dock.
-Quit Orca with **Cmd+Q** first. The launcher sets `PI_CODING_AGENT_DIR` to Axon’s Pi
-config folder (`~/.axon/pi` by default). Orca’s native Chat `/mcp` panel can read
-`mcp.json` there, and **Agent Session History → All** can discover transcripts in
-`sessions/`. The `/mcp` panel lists configured servers, not live connection status
+Quit Orca with **Cmd+Q** first. The launcher sets `PI_CODING_AGENT_DIR` to the shared
+Pi folder (`~/.axon/pi` by default) on both stable and beta builds. Orca’s native Chat
+`/mcp` panel can read `mcp.json` there, and **Agent Session History → All** can discover
+transcripts in `sessions/`. The `/mcp` panel lists configured servers, not live connection status
 from the Axon process. Use `/axon-hub` to manage Axon’s MCP config.
 The **Workspace** and **Project** history views may omit flat Axon session files.
 Setup does not copy MCP config or transcripts.

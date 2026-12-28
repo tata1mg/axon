@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 import { findOrcaApp } from "../src/integrations/orca-launcher.ts";
 import { LAUNCHER_EXIT_STATUS } from "../src/launcher/exit-status.ts";
+import { shellQuote } from "../src/launcher/pi-wrapper.ts";
 import { resolveAxonPaths } from "../src/product/paths.ts";
 
 let fixtureDirectory: string;
@@ -80,10 +81,21 @@ async function fakeOrcaApp(directory: string, bundleId = "com.stablyai.orca"): P
   return app;
 }
 
-const setupArgs = [process.execPath, "--no-env-file", "src/index.ts", "setup", "orca"];
+// Use the release build defines so paths.pi is channel-specific, unlike a dev build.
+const betaBuild = [
+  "--define",
+  'BUILD_KIND:"binary"',
+  "--define",
+  'BUILD_VERSION:"1.5.0-beta.1"',
+  "--define",
+  'BUILD_SERVICE_ORIGIN:"https://example.invalid"',
+];
 
-function setup(args: string[], environment: NodeJS.ProcessEnv) {
-  return run([...setupArgs, ...args], environment);
+function setup(args: string[], environment: NodeJS.ProcessEnv, runtimeArgs: string[] = []) {
+  return run(
+    [process.execPath, "--no-env-file", ...runtimeArgs, "src/index.ts", "setup", "orca", ...args],
+    environment,
+  );
 }
 
 describe("axon setup orca CLI", () => {
@@ -117,14 +129,29 @@ describe("axon setup orca CLI", () => {
     expect((await stat(paths.piWrapper)).mode & 0o777).toBe(0o755);
   });
 
+  test("prints the shared Pi config root in beta fallback instructions", async () => {
+    const { environment, paths } = await fixture("beta fallback");
+    // Exercise the non-macOS path without depending on whether the test host has Orca.app.
+    const result = await setup([], environment, [
+      ...betaBuild,
+      "--define",
+      'process.platform:"linux"',
+    ]);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain(
+      `start Orca with ${shellQuote(`PI_CODING_AGENT_DIR=${paths.piMcpDirectory}`)}`,
+    );
+  });
+
   test.skipIf(process.platform !== "darwin")(
-    "launches Orca with Axon’s Pi config root for MCP and history",
+    "launches Orca with the shared Pi config root on beta builds",
     async () => {
       const { environment, paths, launcher } = await fixture("macOS app");
       const orcaApp = await fakeOrcaApp(join(environment.HOME, "Applications"));
       const sourceIcon = join(orcaApp, "Contents", "Resources", "icon.icns");
 
-      const result = await setup([], environment);
+      const result = await setup([], environment, betaBuild);
       expect(result.status).toBe(0);
       expect(result.stdout).toContain("~/Applications/Orca (Axon).app");
       const plist = join(launcher, "Contents", "Info.plist");
@@ -163,13 +190,13 @@ describe("axon setup orca CLI", () => {
         "-b",
         "com.stablyai.orca",
         "--env",
-        `PI_CODING_AGENT_DIR=${paths.pi}`, // mcp.json sits beside sessions/, not inside it.
+        `PI_CODING_AGENT_DIR=${paths.piMcpDirectory}`,
         "--env",
         "ORCA_TELEMETRY_DISABLED=1",
         "--env",
         "ORCA_DIAGNOSTICS_DISABLED=1",
       ]);
-      expect((await setup([], environment)).status).toBe(0);
+      expect((await setup([], environment, betaBuild)).status).toBe(0);
       expect((await stat(resource)).ino).toBe(original.ino);
     },
   );

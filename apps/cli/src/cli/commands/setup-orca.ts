@@ -67,7 +67,8 @@ export async function runOrcaSetup(
   const orcaApp = process.platform === "darwin" ? await findOrcaApp(userHome) : undefined;
   if (process.platform === "darwin") {
     try {
-      if (orcaApp !== undefined) launcher = await ensureOrcaLauncher(userHome, paths.pi, orcaApp);
+      if (orcaApp !== undefined)
+        launcher = await ensureOrcaLauncher(userHome, paths.piMcpDirectory, orcaApp);
     } catch (error) {
       if (error instanceof LauncherError) throw error;
       throw new LauncherError(
@@ -103,7 +104,7 @@ export async function runOrcaSetup(
     console.log(`MCP & History: quit Orca (Cmd+Q), then open ${tilde(launcher)}.`);
   } else {
     const where = process.platform === "darwin" ? "Orca.app not found; " : "";
-    const env = shellQuote(`PI_CODING_AGENT_DIR=${paths.pi}`);
+    const env = shellQuote(`PI_CODING_AGENT_DIR=${paths.piMcpDirectory}`);
     console.log(`MCP & History: ${where}start Orca with ${env}.`);
   }
   console.log("In Orca, check /mcp and History → All.");
