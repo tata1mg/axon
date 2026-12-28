@@ -77,13 +77,13 @@ describe("axon setup orca CLI", () => {
     const result = await setup([], environment);
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("Settings → Agents → Pi and set Command to");
-    expect(result.stdout).toContain("Select Chat for a native tab or CLI for a terminal");
-    expect(result.stdout).toContain("PI_CODING_AGENT_DIR");
-    expect(result.stdout).toContain("Agent Session History → All");
-    expect(result.stdout).toContain("This integration is in beta");
-    expect(result.stdout).toContain(paths.piSessions);
-    expect(result.stdout).toContain("restore the previous Command");
+    expect(result.stdout).toContain("Settings → Agents → Pi → Command to");
+    expect(result.stdout).toContain("launch Pi as Chat or CLI");
+    expect(result.stdout).toContain("History → All");
+    expect(result.stdout).toContain("Orca setup is in beta");
+    expect(result.stdout).toContain("reset that Command");
+    // Short by design: the details live in the README.
+    expect(result.stdout.trimEnd().split("\n").length).toBeLessThanOrEqual(8);
     expect(result.stdout).not.toContain("Quick Commands");
     expect(await readFile(settingsPath, "utf8")).toBe(settings);
 
@@ -119,7 +119,7 @@ describe("axon setup orca CLI", () => {
 
       const result = await setup([], environment);
       expect(result.status).toBe(0);
-      expect(result.stdout).toContain(launcher);
+      expect(result.stdout).toContain("~/Applications/Orca (Axon).app");
       const plist = join(launcher, "Contents", "Info.plist");
       expect((await run(["/usr/bin/plutil", "-lint", plist], environment)).status).toBe(0);
       const iconFile = await run(
@@ -173,10 +173,8 @@ describe("axon setup orca CLI", () => {
       const { environment, agent, launchctlLog } = await fixture("telemetry");
       const result = await setup([], environment);
       expect(result.status).toBe(0);
-      expect(result.stdout).toContain("Orca telemetry and diagnostics are turned off");
-      expect(result.stdout).toContain(agent);
+      expect(result.stdout).toContain("Telemetry: off for every Orca launch on this Mac");
       expect(result.stdout).toContain("Settings → Privacy");
-      expect(result.stdout).not.toContain("could not be set for this login session");
 
       const setenv = ["setenv", "ORCA_TELEMETRY_DISABLED", "1", "ORCA_DIAGNOSTICS_DISABLED", "1"];
       expect((await readFile(launchctlLog, "utf8")).trimEnd().split("\n")).toEqual(setenv);
@@ -201,7 +199,7 @@ describe("axon setup orca CLI", () => {
       await writeFile(join(environment.HOME, "bin", "launchctl"), "#!/bin/sh\nexit 1\n");
       const result = await setup([], environment);
       expect(result.status).toBe(0);
-      expect(result.stdout).toContain("could not be set for this login session");
+      expect(result.stdout).toContain("Telemetry: off from your next login");
       expect(await Bun.file(agent).exists()).toBe(true);
     },
   );

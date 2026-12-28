@@ -89,40 +89,27 @@ export async function runOrcaSetup(
     }
   }
 
-  console.log("In Orca, open Settings → Agents → Pi and set Command to:");
+  // Keep this short: details live in the README. Paths under HOME are shown with ~.
+  const tilde = (path: string) =>
+    path.startsWith(`${userHome}/`) ? `~${path.slice(userHome.length)}` : path;
+
+  console.log("In Orca, set Settings → Agents → Pi → Command to:");
   console.log(`  ${shellQuote(paths.piWrapper)}`);
-  console.log("Select Chat for a native tab or CLI for a terminal, then launch Pi.");
-  console.log("The entry stays named Pi, but new Pi launches on this host will run Axon.");
-  console.log("To undo, restore the previous Command or reset it to Orca's default.");
-
+  console.log("Then launch Pi as Chat or CLI. To undo, reset that Command.");
+  console.log("");
   if (launcher !== undefined) {
-    console.log("For Axon History, quit Orca (Cmd+Q) and reopen with this launcher:");
-    console.log(`  ${launcher}`);
-    console.log("Open it from Finder or drag it to the Dock for future launches.");
-    console.log(`The launcher sets PI_CODING_AGENT_DIR=${paths.piSessions} for Orca.`);
+    console.log(`History:   quit Orca (Cmd+Q), open ${tilde(launcher)}, then History → All.`);
   } else {
-    console.log("For Axon History, set PI_CODING_AGENT_DIR before starting the Orca host:");
-    console.log(`  ${paths.piSessions}`);
-    console.log("For the same Orca privacy settings, start the host with these variables too:");
-    console.log("  ORCA_TELEMETRY_DISABLED=1 ORCA_DIAGNOSTICS_DISABLED=1");
+    console.log(`History:   start Orca with PI_CODING_AGENT_DIR=${paths.piSessions}.`);
   }
-  console.log("In Orca, open Agent Session History → All, then refresh.");
-  console.log("This integration is in beta. Workspace and Project views may omit Axon sessions.");
-  console.log("For a session that appears in History, use Resume in New Chat where available.");
-
-  if (telemetry !== undefined) {
-    console.log("Orca telemetry and diagnostics are turned off for every Orca launch on this Mac.");
-    console.log("Setup set ORCA_TELEMETRY_DISABLED=1 and ORCA_DIAGNOSTICS_DISABLED=1, and keeps");
-    console.log(`them after you log in again with this LaunchAgent: ${telemetry.agent}`);
-    if (!telemetry.applied) {
-      console.log("They could not be set for this login session; log out and back in to apply.");
-    }
-    console.log("To confirm, quit Orca (Cmd+Q), reopen it, and open Settings → Privacy:");
-    console.log("  Below Share anonymous usage data: Telemetry is disabled by the");
-    console.log("  ORCA_TELEMETRY_DISABLED environment variable. The switch is greyed out and");
-    console.log("  may still show your saved choice.");
-    console.log("  Above Send app diagnostics to support: ORCA_DIAGNOSTICS_DISABLED=1 is set —");
-    console.log("  app diagnostics are off.");
+  if (telemetry === undefined) {
+    console.log(
+      "Telemetry: start Orca with ORCA_TELEMETRY_DISABLED=1 ORCA_DIAGNOSTICS_DISABLED=1.",
+    );
+  } else if (telemetry.applied) {
+    console.log("Telemetry: off for every Orca launch on this Mac. Check Settings → Privacy.");
+  } else {
+    console.log("Telemetry: off from your next login on this Mac. Check Settings → Privacy.");
   }
-  console.log("No Orca settings were changed by setup.");
+  console.log("Orca setup is in beta; Workspace and Project history may miss Axon sessions.");
 }
