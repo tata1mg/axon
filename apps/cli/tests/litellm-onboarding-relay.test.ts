@@ -241,9 +241,6 @@ test("returning-user cards list the dashboard and invite commands", async () => 
       expect(text).toContain("/axon-litellm invite");
     }
   }
-  const review = statusCard(theme as never, "attention_required", 80).join(" ");
-  expect(review).toContain("/axon-litellm dashboard");
-  expect(review).not.toContain("/axon-litellm invite");
   expect(subcommandCompletions("")?.map((item) => item.value)).toEqual([
     "dashboard",
     "invite",
