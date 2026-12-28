@@ -1,7 +1,10 @@
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   copyToClipboard,
   type ExtensionAPI,
   type ExtensionContext,
+  getAgentDir,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -19,6 +22,42 @@ const WIDGET_KEY = "axon-litellm-onboarding";
 const COMMAND = "/axon-litellm";
 // Keep this bus contract in sync with axon.ts. Carries the dashboard address, never an invite link.
 const DASHBOARD_HEADER_CHANNEL = "axon:litellm-dashboard";
+const REVIEW_STATE_FILE = "axon-litellm-onboarding.json";
+
+/**
+ * Persisted once the administrator-review notice has been shown, so it is not repeated
+ * on every Axon start. Holds no account identifier: the relay's per-run binding is not stable.
+ */
+function reviewNoticeShown(): boolean {
+  try {
+    const state: unknown = JSON.parse(readFileSync(join(getAgentDir(), REVIEW_STATE_FILE), "utf8"));
+    return (
+      state !== null &&
+      typeof state === "object" &&
+      "reviewNoticeShown" in state &&
+      state.reviewNoticeShown === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+function recordReviewNoticeShown(): void {
+  const directory = getAgentDir();
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const path = join(directory, REVIEW_STATE_FILE);
+  const temporary = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    writeFileSync(
+      temporary,
+      `${JSON.stringify({ schemaVersion: 1, reviewNoticeShown: true }, null, 2)}\n`,
+      { mode: 0o600, flag: "wx" },
+    );
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
 
 /** `/axon-litellm <subcommand>` shortcuts; no argument opens the full menu. */
 export const SUBCOMMANDS = Object.freeze({
@@ -57,6 +96,7 @@ interface InvitationMemory {
   latest: Invitation | undefined;
   dismissed: boolean;
   readonly announced: Set<string>;
+  reviewNoticeShown: boolean;
 }
 
 interface OnboardingSession {
@@ -198,7 +238,7 @@ export function inviteCard(theme: Theme, invitation: Invitation, width: number):
   );
 }
 
-export type CardStatus = "expired" | "invited" | "attention_required" | "other";
+export type CardStatus = "expired" | "invited" | "other";
 
 /** Card for unfinished setup without a usable link; an accepted invite needs no card. */
 export function statusCard(theme: Theme, status: CardStatus, width: number): string[] {
@@ -220,13 +260,6 @@ export function statusCard(theme: Theme, status: CardStatus, width: number): str
         "Your dashboard invite is waiting. Create a fresh link to set your password and see your usage, spend, and keys.",
       ],
       commands: [invite, dashboard, menu, dismiss],
-    },
-    attention_required: {
-      title: "LiteLLM dashboard",
-      intro: [
-        "Invites for this account need administrator review. You can still open the dashboard if you already have access.",
-      ],
-      commands: [dashboard, menu, dismiss],
     },
     other: {
       title: "✦ LiteLLM dashboard",
@@ -302,6 +335,22 @@ function startSession(
       if (!rpc) ctx.ui.setWidget(WIDGET_KEY, undefined);
       return;
     }
+    if (view.status === "attention_required") {
+      // Informational only: never a persistent card. Announce once per account.
+      if (!rpc) ctx.ui.setWidget(WIDGET_KEY, undefined);
+      if (memory.reviewNoticeShown || reviewNoticeShown()) return;
+      memory.reviewNoticeShown = true;
+      try {
+        recordReviewNoticeShown();
+      } catch {
+        // Unwritable state only means the notice may repeat on a later start.
+      }
+      ctx.ui.notify(
+        `LiteLLM dashboard invites for this account need administrator review. Run ${COMMAND} dashboard if you already have access.`,
+        "warning",
+      );
+      return;
+    }
     if (rpc) {
       // Paseo renders notifications, not TUI widgets. Never put the private link in
       // a notification, session entry, assistant message, or event payload.
@@ -311,11 +360,9 @@ function startSession(
       memory.announced.add(key);
       const message = pending
         ? `Your LiteLLM dashboard invite is waiting. Run ${COMMAND} open to set your password and see your model usage, spend, and keys. The link expires ${formatTime(view.expiresAt)}.`
-        : view.status === "attention_required"
-          ? `Your LiteLLM dashboard invite needs administrator review. Run ${COMMAND} dashboard if you already have access.`
-          : view.status === "expired" || view.status === "invited"
-            ? `Your LiteLLM dashboard invite ${view.status === "expired" ? "expired before it was accepted" : "is still pending"}. Run ${COMMAND} invite to create a fresh link and activate your dashboard.`
-            : `Your LiteLLM dashboard setup is unfinished. Run ${COMMAND} to see your dashboard options.`;
+        : view.status === "expired" || view.status === "invited"
+          ? `Your LiteLLM dashboard invite ${view.status === "expired" ? "expired before it was accepted" : "is still pending"}. Run ${COMMAND} invite to create a fresh link and activate your dashboard.`
+          : `Your LiteLLM dashboard setup is unfinished. Run ${COMMAND} to see your dashboard options.`;
       ctx.ui.notify(message, "warning");
       return;
     }
@@ -332,9 +379,7 @@ function startSession(
       return;
     }
     const status: CardStatus =
-      (["expired", "invited", "attention_required"] as const).find(
-        (value) => value === view?.status,
-      ) ?? "other";
+      (["expired", "invited"] as const).find((value) => value === view?.status) ?? "other";
     widget((theme, width) => statusCard(theme, status, width));
   };
 
@@ -605,7 +650,12 @@ export function subcommandCompletions(prefix: string): AutocompleteItem[] | null
 }
 
 export default function axonLiteLLMOnboarding(pi: ExtensionAPI): void {
-  const memory: InvitationMemory = { latest: undefined, dismissed: false, announced: new Set() };
+  const memory: InvitationMemory = {
+    latest: undefined,
+    dismissed: false,
+    announced: new Set(),
+    reviewNoticeShown: false,
+  };
   let session: OnboardingSession | undefined;
   let context: ExtensionContext | undefined;
   const start = (ctx: ExtensionContext) => {
