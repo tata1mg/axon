@@ -1,0 +1,26 @@
+apps/cli/src/harnesses/pi/resources/extensions/axon-litellm-onboarding.ts
+  s_9b976d7e3061b3::t_b4eea738f20cdc 99
+  s_9b976d7e3061b3::t_7e04bc96ae5c04 653-658
+  s_9b976d7e3061b3::t_326bbd19602860 25-60
+  s_9b976d7e3061b3::t_2b18bc5408a25a 341-347
+  s_9b976d7e3061b3::t_98bee434b6b38c 364-365,382
+  s_9b976d7e3061b3::t_8c063052ff4d30 241
+  s_9b976d7e3061b3::t_202ac8803115f9 1-2,7
+  s_9b976d7e3061b3::t_662738ce754a5f 338-340,348-353,363
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "abba253af311a922f5ac42e4bf786d48552f2cc9",
+  "prompts": {},
+  "sessions": {
+    "s_9b976d7e3061b3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "68665d7e-2ca7-48c1-8f8b-f20ebf7fb54a",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
