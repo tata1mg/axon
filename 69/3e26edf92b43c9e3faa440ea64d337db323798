@@ -1,0 +1,22 @@
+apps/cli/README.md
+  h_293d1ca0c409ee 230-236,262-264
+apps/cli/src/cli/commands/setup-orca.ts
+  h_293d1ca0c409ee 70,103,106-107,109
+apps/cli/src/harnesses/pi/resources/skills/axon/SKILL.md
+  h_293d1ca0c409ee 140-142
+apps/cli/src/integrations/orca-launcher.ts
+  h_293d1ca0c409ee 119-120,125,131,140,145
+apps/cli/tests/orca-setup.test.ts
+  h_293d1ca0c409ee 97,121,166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "693e26edf92b43c9e3faa440ea64d337db323798",
+  "prompts": {},
+  "humans": {
+    "h_293d1ca0c409ee": {
+      "author": "Satyam Kumar <satyam.kumar1@1mg.com>"
+    }
+  }
+}
