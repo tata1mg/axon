@@ -4,7 +4,8 @@ import type { AxonPaths } from "../product/paths.ts";
 
 const EXECUTABLE_MODE = 0o755;
 
-function shellQuote(value: string): string {
+/** Quote one argument for a POSIX shell. */
+export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 

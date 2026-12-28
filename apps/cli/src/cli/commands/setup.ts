@@ -16,6 +16,7 @@ import { LAUNCHER_EXIT_STATUS } from "../../launcher/exit-status.ts";
 import { PRODUCT_IDENTITY } from "../../product/identity.ts";
 import { AXON_MANIFEST, EMBEDDED_PI_RESOURCES } from "../../product/manifest.ts";
 import { resolveAxonPaths } from "../../product/paths.ts";
+import { runOrcaSetup } from "./setup-orca.ts";
 import { runPaseoSetup } from "./setup-paseo.ts";
 import { runT3CodeSetup } from "./setup-t3code.ts";
 
@@ -23,13 +24,13 @@ export interface SetupOptions extends IntegrationSetupOptions {
   readonly syncPackages?: boolean;
 }
 
-/** Local-only setup targets that edit another app's config and need no sign-in. */
+/** Local-only app integration setup targets that need no sign-in. */
 const INTEGRATION_SETUPS: Readonly<
   Record<
     string,
     (options: IntegrationSetupOptions, environment: NodeJS.ProcessEnv, cwd: string) => Promise<void>
   >
-> = { paseo: runPaseoSetup, t3code: runT3CodeSetup };
+> = { orca: runOrcaSetup, paseo: runPaseoSetup, t3code: runT3CodeSetup };
 
 export async function runSetup(
   harnessToken: string,
@@ -65,7 +66,7 @@ export async function runSetup(
   const registration = resolveHarnessRegistration(harnessToken);
   if (registration?.id !== "pi") {
     throw new LauncherError(
-      `setup supports pi, paseo, or t3code, received: ${harnessToken}`,
+      `setup supports pi, orca, paseo, or t3code, received: ${harnessToken}`,
       LAUNCHER_EXIT_STATUS.usage,
       { remediation: `Run ${PRODUCT_IDENTITY.command} setup pi --sync-packages.` },
     );
