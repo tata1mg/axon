@@ -1,5 +1,7 @@
 """Browser credential/response policies over the shared LiteLLM streaming lifecycle."""
 
+import base64
+import json
 import logging
 from functools import partial
 from urllib.parse import unquote_to_bytes, urlsplit, urlunsplit
@@ -8,7 +10,8 @@ import httpx
 from fastapi import FastAPI, Request
 from starlette.types import Receive, Scope, Send
 
-from app.clients.litellm.dependencies import LITELLM_TRANSPORT_STATE_KEY
+from app.clients.litellm.dependencies import LITELLM_IDENTITY_CLIENT_STATE_KEY, LITELLM_TRANSPORT_STATE_KEY
+from app.clients.litellm.invitations import LiteLLMInvitationClient
 from app.clients.litellm.transport import LiteLLMTransport
 from app.proxies.litellm_common import (
     PROTECTED_REQUEST_HEADERS,
@@ -25,10 +28,13 @@ from app.proxies.litellm_common import (
     send_error,
     validated_request_path,
 )
+from app.services.litellm_onboarding import OnboardingService
 
 logger = logging.getLogger(__name__)
 
 LITELLM_UI_MOUNT_PATH = "/litellm-admin"
+# LiteLLM's invite page posts the new password here; success means the invite was accepted.
+_REGISTRATION_PATH = b"/onboarding/claim_token"
 # Native LiteLLM credentials belong to the browser, never to the backend.
 _REQUEST_EXCLUDED = PROTECTED_REQUEST_HEADERS - {
     b"authorization",
@@ -146,6 +152,35 @@ async def _browser_request(request_id: str, *, scope: Scope) -> UpstreamRequest:
     return UpstreamRequest(_browser_headers(scope, request_id), scope.get("query_string", b""))
 
 
+def _registration_ids(scope: Scope) -> tuple[str, str] | None:
+    """Read the user and invitation IDs from LiteLLM's onboarding token, never from the password body.
+
+    The signature is not checked here: these are only lookup hints that the service confirms with LiteLLM.
+    """
+    _, _, token = Request(scope).headers.get("authorization", "").rpartition(" ")
+    try:
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        ids = claims["user_id"], claims["invitation_link"]
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+    return ids if all(isinstance(value, str) and 0 < len(value) <= 256 for value in ids) else None
+
+
+async def _complete_registration(scope: Scope, transport: LiteLLMTransport) -> None:
+    """Grant onboarding access after the browser already has its response; startup retries failures."""
+    identity = getattr(scope["app"].state, LITELLM_IDENTITY_CLIENT_STATE_KEY, None)
+    ids = _registration_ids(scope)
+    if identity is None or ids is None:
+        return
+    settings = transport.settings
+    service = OnboardingService(settings.onboarding, identity, LiteLLMInvitationClient(settings, transport))
+    try:
+        await service.registered(*ids)
+    except Exception as error:  # noqa: BLE001 - registration itself succeeded; never fail the finished request
+        logger.warning("onboarding.registration_hook_failed exception_class=%s", type(error).__name__)
+
+
 class LiteLLMUIProxy:
     """Forward the entire dashboard namespace without granting any credentials."""
 
@@ -191,6 +226,13 @@ class LiteLLMUIProxy:
             request_timeout_seconds=settings.ui_request_timeout_seconds,
             max_bytes=settings.ui_max_request_body_bytes,
         )
+        succeeded = False
+
+        def respond(response: httpx.Response, request_id: str) -> ResponseHead:
+            nonlocal succeeded
+            succeeded = response.is_success
+            return _browser_response(response, request_id, transport=transport, raw_path=raw_path, public_root=root)
+
         await forward_stream(
             scope,
             receive,
@@ -198,9 +240,11 @@ class LiteLLMUIProxy:
             transport,
             raw_path,
             build_request=partial(_browser_request, scope=scope),
-            response_policy=partial(_browser_response, transport=transport, raw_path=raw_path, public_root=root),
+            response_policy=respond,
             limits=limits,
         )
+        if succeeded and settings.onboarding.enabled and scope["method"] == "POST" and raw_path == _REGISTRATION_PATH:
+            await _complete_registration(scope, transport)
 
 
 def mount_litellm_ui_proxy(app: FastAPI) -> None:

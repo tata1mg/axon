@@ -10,7 +10,7 @@ import pytest
 from app.clients.auth_service import AuthenticatedUser
 from app.clients.litellm.identity import LiteLLMIdentityError
 from app.clients.litellm.invitations import LiteLLMInvitation, LiteLLMOnboardingError
-from app.core.config import LiteLLMOnboardingSettings
+from app.core.config import ConfigurationError, LiteLLMOnboardingSettings, _litellm_onboarding
 from app.models.litellm_onboarding import LiteLLMDashboardInvitation
 from app.services.litellm_onboarding import OnboardingService, OnboardingStore, normalized_email
 
@@ -54,6 +54,7 @@ def invitation_row(**values: object) -> LiteLLMDashboardInvitation:
 def service(row: LiteLLMDashboardInvitation | None = None) -> OnboardingService:
     identity = MagicMock()
     identity.onboarding_user = AsyncMock(return_value={"user_id": "native-user"})
+    identity.join_access_groups = AsyncMock()
     invitations = MagicMock()
     invitations.create = AsyncMock(return_value=invitation_info())
     invitations.info = AsyncMock(return_value=invitation_info())
@@ -135,6 +136,87 @@ def test_acceptance_is_detected_once_and_recorded() -> None:
     assert asyncio.run(onboarding.ensure(USER)).status == "accepted"
     onboarding.invitations.info.assert_not_awaited()
     assert asyncio.run(onboarding.status(USER)).status == "accepted"
+
+
+def test_acceptance_joins_configured_access_groups_once() -> None:
+    settings = replace(SETTINGS, access_group_ids=("group-a", "group-b"))
+    onboarding = service(row=invitation_row())
+    onboarding.settings = settings
+    asyncio.run(onboarding.ensure(USER))
+    onboarding.identity.join_access_groups.assert_not_awaited()
+
+    onboarding.invitations.info.return_value = invitation_info(is_accepted=True)
+    assert asyncio.run(onboarding.ensure(USER)).status == "accepted"
+    onboarding.identity.join_access_groups.assert_awaited_once_with(USER, ("group-a", "group-b"))
+    onboarding.store.accept.assert_awaited_once()
+
+    onboarding = service(row=invitation_row(invitation_accepted_at=datetime.now(UTC)))
+    onboarding.settings = settings
+    asyncio.run(onboarding.ensure(USER))
+    onboarding.identity.join_access_groups.assert_not_awaited()
+
+
+@pytest.mark.parametrize("error", [LiteLLMIdentityError("down"), TimeoutError()])
+def test_failed_access_group_join_is_retried_on_the_next_startup(error: Exception) -> None:
+    onboarding = service(row=invitation_row())
+    onboarding.settings = replace(SETTINGS, access_group_ids=("group-a",))
+    onboarding.invitations.info.return_value = invitation_info(is_accepted=True)
+    onboarding.identity.join_access_groups.side_effect = error
+    view = asyncio.run(onboarding.ensure(USER))
+    assert (view.status, view.invitation_url) == ("accepted", None)
+    onboarding.store.accept.assert_not_awaited()
+
+    onboarding.identity.join_access_groups.side_effect = None
+    asyncio.run(onboarding.ensure(USER))
+    onboarding.store.accept.assert_awaited_once()
+
+
+def registration_service(row: LiteLLMDashboardInvitation | None, **info: object) -> OnboardingService:
+    onboarding = service()
+    onboarding.settings = replace(SETTINGS, access_group_ids=("group-a",))
+    onboarding.store.get_native = AsyncMock(return_value=row)
+    onboarding.invitations.info.return_value = invitation_info(**info)
+    return onboarding
+
+
+def test_registration_joins_access_groups_immediately() -> None:
+    onboarding = registration_service(invitation_row(), is_accepted=True)
+    asyncio.run(onboarding.registered("native-user", "older-token"))
+    # The invitation actually used is confirmed, even if a newer link was generated since.
+    onboarding.invitations.info.assert_awaited_once_with("native-user", "older-token")
+    user, groups = onboarding.identity.join_access_groups.await_args.args
+    assert (user.user_id, user.user_email, groups) == (42, "recipient@example.com", ("group-a",))
+    onboarding.store.accept.assert_awaited_once()
+
+
+def test_registration_is_never_trusted_without_litellm_confirmation() -> None:
+    onboarding = registration_service(invitation_row(), is_accepted=False)
+    asyncio.run(onboarding.registered("native-user", "token"))
+    onboarding.invitations.info.side_effect = LiteLLMOnboardingError("invitation_request_rejected")
+    asyncio.run(onboarding.registered("native-user", "token"))
+    onboarding.identity.join_access_groups.assert_not_awaited()
+    onboarding.store.accept.assert_not_awaited()
+
+
+def test_registration_ignores_unknown_and_already_accepted_users() -> None:
+    for row in (None, invitation_row(invitation_accepted_at=datetime.now(UTC))):
+        onboarding = registration_service(row, is_accepted=True)
+        asyncio.run(onboarding.registered("native-user", "token"))
+        onboarding.invitations.info.assert_not_awaited()
+        onboarding.identity.join_access_groups.assert_not_awaited()
+
+
+@pytest.mark.parametrize("value", ["group-a", None, [""], [1], ["../key/delete"], ["a b"]])
+def test_config_rejects_invalid_access_group_ids(value: object) -> None:
+    with pytest.raises(ConfigurationError, match="ACCESS_GROUP_IDS"):
+        _litellm_onboarding({"ONBOARDING": {"ACCESS_GROUP_IDS": value}})
+
+
+def test_config_reads_access_group_ids() -> None:
+    group_id = "00000000-0000-4000-8000-000000000001"
+    config = {"ONBOARDING": {"ACCESS_GROUP_IDS": [group_id, group_id]}}
+    assert _litellm_onboarding(config).access_group_ids == (group_id,)
+    assert _litellm_onboarding({}).access_group_ids == ()
 
 
 def test_expired_unaccepted_invite_offers_no_link() -> None:
