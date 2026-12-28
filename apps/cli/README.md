@@ -95,7 +95,7 @@ axon doctor [pi]
 axon setup pi --sync-packages   # installs Pi if needed, required packages, resources, and MCP defaults
 axon setup paseo                # configure Axon and integration settings in Paseo
 axon setup t3code               # add Axon as a T3 Code provider
-axon setup orca                 # show how to run Axon from Orca’s Pi agent entry
+axon setup orca                 # run Axon from Orca’s Pi agent entry (beta)
 axon uninstall [--remove-runtimes]
 ```
 
@@ -211,7 +211,7 @@ tool directly to the model. This applies only to T3 Code sessions and leaves oth
 servers and built-in tools alone. If `codemode` is unavailable, T3 tools keep their usual
 exposure. Existing Axon providers pick this up in new threads without rerunning setup.
 
-### Orca integration
+### Orca integration (beta)
 
 If you use [Orca](https://orca.dev), run `axon setup orca`. The command detects the Orca
 app or CLI, verifies the managed Axon install, and creates or repairs `axon-pi` if needed.
@@ -225,20 +225,35 @@ reset it to Orca’s default.
 
 On macOS, setup also creates **`~/Applications/Orca (Axon).app`**, using the icon from
 a standard Orca installation when available. Open it from Finder or drag it to the Dock.
-Quit any running Orca instance with **Cmd+Q** first, then use this launcher for future
-cold starts. It sets `PI_CODING_AGENT_DIR` for the Orca host, so
-**Agent Session History** looks in Axon’s session directory instead of regular Pi’s.
-In Orca, select **Agent Session History → All** and refresh. The **Workspace** and
-**Project** views may omit Axon’s flat session files. The launcher does not copy
-transcripts or change the system environment.
+Quit Orca with **Cmd+Q** first. The launcher sets `PI_CODING_AGENT_DIR` on the new Orca
+process so **Agent Session History** points to Axon’s sessions instead of regular Pi’s.
+Select **Agent Session History → All** and refresh. The **Workspace** and **Project**
+views may omit Axon’s flat session files. Setup does not copy transcripts.
+
+On macOS, setup also turns off Orca telemetry for every Orca launch, including from the
+Dock, Finder, or a terminal. It runs `launchctl setenv` with `ORCA_TELEMETRY_DISABLED=1`
+and `ORCA_DIAGNOSTICS_DISABLED=1` for the current login session, and adds
+`~/Library/LaunchAgents/com.tata1mg.axon.orca-telemetry-disabled.plist` to set them again
+at each login. This turns off Orca product telemetry, diagnostic tracing, and diagnostic
+bundle uploads, even if Orca’s saved telemetry setting is on. Setup prints what it changed.
+It does not edit Orca’s saved preferences or replace an existing LaunchAgent at that path.
+
+To confirm, quit Orca with **Cmd+Q**, reopen it, and open **Settings → Privacy**. Below
+**Share anonymous usage data**, Orca shows that telemetry is disabled by the
+`ORCA_TELEMETRY_DISABLED` environment variable. The switch is greyed out and can still
+show your saved choice. Above **Send app diagnostics to support**, Orca shows that
+`ORCA_DIAGNOSTICS_DISABLED=1` is set. On other platforms, set both variables on the Orca
+host before starting it. Orca’s online features and Axon’s organization-managed telemetry
+are separate.
 
 If your organization enables Axon’s model recommender, you can opt in for native
 Chat by adding `PI_MODEL_RECOMMENDER_RPC=1` under **Settings → Agents → Pi →
 Environment**. The first prompt in a new chat can show a Pi RPC selection dialog,
-not Orca’s model picker. Resumed sessions do not get the recommendation prompt.
+not Orca’s model picker. Resumed sessions do not get the recommendation prompt. Orca’s
+model label can still show the previous model after Axon switches to the recommendation.
 
 Rerunning setup leaves an identical launcher in place and refuses to overwrite a
-different app at that path. To undo the history override, launch Orca normally; you can
+different app at that path. To stop using the overrides, launch Orca normally; you can
 remove **Orca (Axon)** from Finder and the Dock if you no longer need it.
 
 ### Using Axon from other apps

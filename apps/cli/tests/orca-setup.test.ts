@@ -30,13 +30,23 @@ async function fixture(name: string) {
     mkdir(join(home, ".orca"), { recursive: true }),
   ]);
   const executable = '#!/bin/sh\nprintf "%s\\n" "$@"\n';
+  // Never touch the real launchd session from tests: record the call instead.
+  const launchctlLog = join(home, "launchctl.log");
+  const launchctl = `#!/bin/sh\nprintf "%s\\n" "$@" >> ${JSON.stringify(launchctlLog)}\n`;
   await Promise.all([
     writeFile(join(cliBin, "orca"), executable, { mode: 0o755 }),
     writeFile(join(cliBin, "open"), executable, { mode: 0o755 }),
+    writeFile(join(cliBin, "launchctl"), launchctl, { mode: 0o755 }),
     writeFile(paths.managedBinary, executable, { mode: 0o755 }),
     writeFile(settingsPath, settings),
   ]);
-  return { environment, paths, launcher, settingsPath, settings };
+  const agent = join(
+    home,
+    "Library",
+    "LaunchAgents",
+    "com.tata1mg.axon.orca-telemetry-disabled.plist",
+  );
+  return { environment, paths, launcher, settingsPath, settings, agent, launchctlLog };
 }
 
 async function run(args: string[], env: NodeJS.ProcessEnv) {
@@ -71,6 +81,7 @@ describe("axon setup orca CLI", () => {
     expect(result.stdout).toContain("Select Chat for a native tab or CLI for a terminal");
     expect(result.stdout).toContain("PI_CODING_AGENT_DIR");
     expect(result.stdout).toContain("Agent Session History → All");
+    expect(result.stdout).toContain("This integration is in beta");
     expect(result.stdout).toContain(paths.piSessions);
     expect(result.stdout).toContain("restore the previous Command");
     expect(result.stdout).not.toContain("Quick Commands");
@@ -92,7 +103,7 @@ describe("axon setup orca CLI", () => {
   });
 
   test.skipIf(process.platform !== "darwin")(
-    "creates a launcher with the Orca icon and Axon history env, unchanged on rerun",
+    "creates a launcher with the Orca icon, Axon history, and Orca privacy overrides",
     async () => {
       const { environment, paths, launcher } = await fixture("macOS app");
       const orcaResources = join(
@@ -141,11 +152,70 @@ describe("axon setup orca CLI", () => {
         environment,
       );
       expect(launch.status).toBe(0);
-      expect(launch.stdout).toBe(
-        `-b\ncom.stablyai.orca\n--env\nPI_CODING_AGENT_DIR=${paths.piSessions}\n`,
-      );
+      expect(launch.stdout.trimEnd().split("\n")).toEqual([
+        "-b",
+        "com.stablyai.orca",
+        "--env",
+        `PI_CODING_AGENT_DIR=${paths.piSessions}`,
+        "--env",
+        "ORCA_TELEMETRY_DISABLED=1",
+        "--env",
+        "ORCA_DIAGNOSTICS_DISABLED=1",
+      ]);
       expect((await setup([], environment)).status).toBe(0);
       expect((await stat(resource)).ino).toBe(original.ino);
+    },
+  );
+
+  test.skipIf(process.platform !== "darwin")(
+    "turns off Orca telemetry for the session and future logins, unchanged on rerun",
+    async () => {
+      const { environment, agent, launchctlLog } = await fixture("telemetry");
+      const result = await setup([], environment);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("Orca telemetry and diagnostics are turned off");
+      expect(result.stdout).toContain(agent);
+      expect(result.stdout).toContain("Settings → Privacy");
+      expect(result.stdout).not.toContain("could not be set for this login session");
+
+      const setenv = ["setenv", "ORCA_TELEMETRY_DISABLED", "1", "ORCA_DIAGNOSTICS_DISABLED", "1"];
+      expect((await readFile(launchctlLog, "utf8")).trimEnd().split("\n")).toEqual(setenv);
+      expect((await run(["/usr/bin/plutil", "-lint", agent], environment)).status).toBe(0);
+      const program = await run(
+        ["/usr/bin/plutil", "-extract", "ProgramArguments", "json", "-o", "-", agent],
+        environment,
+      );
+      expect(JSON.parse(program.stdout)).toEqual(["/bin/launchctl", ...setenv]);
+
+      const original = await stat(agent);
+      const rerun = await setup([], environment);
+      expect(rerun.stdout).toBe(result.stdout);
+      expect((await stat(agent)).ino).toBe(original.ino);
+    },
+  );
+
+  test.skipIf(process.platform !== "darwin")(
+    "reports when launchctl cannot set the session environment",
+    async () => {
+      const { environment, agent } = await fixture("telemetry failure");
+      await writeFile(join(environment.HOME, "bin", "launchctl"), "#!/bin/sh\nexit 1\n");
+      const result = await setup([], environment);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("could not be set for this login session");
+      expect(await Bun.file(agent).exists()).toBe(true);
+    },
+  );
+
+  test.skipIf(process.platform !== "darwin")(
+    "leaves an existing telemetry LaunchAgent untouched",
+    async () => {
+      const { environment, agent } = await fixture("existing agent");
+      await mkdir(join(agent, ".."), { recursive: true });
+      await writeFile(agent, "user-owned");
+      const result = await setup([], environment);
+      expect(result.status).toBe(LAUNCHER_EXIT_STATUS.profileFailure);
+      expect(result.stderr).toContain("existing Orca telemetry LaunchAgent was left unchanged");
+      expect(await readFile(agent, "utf8")).toBe("user-owned");
     },
   );
 

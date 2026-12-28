@@ -91,18 +91,28 @@ async function installApplet(applications: string, bundle: string, script: strin
   }
 }
 
+function orcaLaunchScript(piSessions: string): string {
+  // Launch Services needs explicit --env arguments; setting them on open itself is not enough.
+  // Do not force a new instance: users must quit Orca first for the environment to take effect.
+  const launch = [
+    "exec /usr/bin/open -b com.stablyai.orca",
+    `--env ${shellQuote(`PI_CODING_AGENT_DIR=${piSessions}`)}`,
+    "--env ORCA_TELEMETRY_DISABLED=1",
+    "--env ORCA_DIAGNOSTICS_DISABLED=1",
+  ].join(" ");
+  return [
+    "#!/bin/sh",
+    "# Managed by Axon. Starts Orca with Axon history and privacy flags.",
+    launch,
+    "",
+  ].join("\n");
+}
+
 /** Create a clickable launcher, not a second copy of Orca. Never replace an existing bundle. */
 export async function ensureOrcaLauncher(userHome: string, piSessions: string): Promise<string> {
   const applications = join(userHome, "Applications");
   const bundle = join(applications, APP_NAME);
-  // Orca's History scanner uses the host's Pi agent-dir variable as a sessions root.
-  // Do not force a new Orca instance: an existing window should just be activated.
-  const script = [
-    "#!/bin/sh",
-    "# Managed by Axon. Opens Orca with Axon's Pi session history root.",
-    `exec /usr/bin/open -b com.stablyai.orca --env ${shellQuote(`PI_CODING_AGENT_DIR=${piSessions}`)}`,
-    "",
-  ].join("\n");
+  const script = orcaLaunchScript(piSessions);
 
   await mkdir(applications, { recursive: true });
   try {

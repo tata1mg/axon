@@ -36,7 +36,7 @@ and session backups. Pi is the only harness. Treat this as the user's environmen
 | `axon paths` | Print every managed path. |
 | `axon setup pi --sync-packages` | Install or repair Pi, required packages and resources. |
 | `axon setup paseo` / `axon setup t3code` | Register Axon as a provider in Paseo / T3 Code. |
-| `axon setup orca` | Print instructions to run Axon from Orca’s Pi agent entry. |
+| `axon setup orca` | Print instructions to run Axon from Orca’s Pi agent entry (beta). |
 | `axon update [--check]` | Check for or install the latest verified release. |
 | `axon update --channel beta\|stable` | Switch release channels; returning to stable may downgrade and asks first (`--yes` skips). Chats are kept. |
 | `axon uninstall [--remove-runtimes]` | Remove the managed binary; keeps sessions and settings. |
@@ -134,9 +134,12 @@ Start with `axon doctor` and `axon --version`, then match the symptom:
   `~/.axon/bin/axon.prev`.
 - **Using Axon from Paseo or T3 Code**: `axon setup paseo` / `axon setup t3code`, then restart the app
   and pick **Axon** as the provider.
-- **Using Axon from Orca**: `axon setup orca`, then paste the printed command into
+- **Using Axon from Orca (beta)**: `axon setup orca`, then paste the printed command into
   **Settings → Agents → Pi → Command**. Select **Chat** for a native tab or **CLI** for
   a terminal, then launch **Pi**. On macOS, quit Orca and reopen with
   **`~/Applications/Orca (Axon).app`** to point History at Axon’s transcripts. Select
-  **Agent Session History → All** and refresh. You can drag the launcher to the Dock.
-  Setup does not change Orca settings.
+  **Agent Session History → All** and refresh; scoped views can miss Axon sessions.
+  On macOS, setup also turns off Orca telemetry and diagnostics for every Orca launch
+  (`launchctl setenv` plus a LaunchAgent). Confirm in Orca **Settings → Privacy**: the usage
+  data switch is greyed out with an `ORCA_TELEMETRY_DISABLED` note. Setup does not change
+  Orca settings or Axon telemetry.
