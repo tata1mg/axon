@@ -87,6 +87,23 @@ def test_first_startup_records_link_and_later_startups_do_nothing(disposable_db:
     asyncio.run(check())
 
 
+def test_registration_records_acceptance_by_native_user(disposable_db: str) -> None:
+    async def check() -> None:
+        await setup(disposable_db)
+        try:
+            service = onboarding()
+            await service.ensure(USER)
+            service.invitations.info.return_value = invitation_info(is_accepted=True)
+            await service.registered("someone-else", "private-invitation-token")
+            assert (await LiteLLMDashboardInvitation.get(axon_user_id=42)).invitation_accepted_at is None
+            await service.registered("native-user", "private-invitation-token")
+            assert (await LiteLLMDashboardInvitation.get(axon_user_id=42)).invitation_accepted_at is not None
+        finally:
+            await Tortoise.close_connections()
+
+    asyncio.run(check())
+
+
 def test_competing_startups_generate_one_automatic_link(disposable_db: str) -> None:
     async def check() -> None:
         await setup(disposable_db)

@@ -97,6 +97,8 @@ class LiteLLMOnboardingSettings:
     enabled: bool = False
     public_ui_base_url: str = ""
     request_timeout_seconds: int = 120
+    # Existing LiteLLM access groups each user's managed key joins once their invite is accepted.
+    access_group_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -648,6 +650,16 @@ def _admin_dashboard(raw: dict[str, Any], *, auth_service_configured: bool) -> A
         raise ConfigurationError("config.ADMIN_DASHBOARD contains invalid settings") from None
 
 
+def _access_group_ids(config: dict[str, Any], path: str) -> tuple[str, ...]:
+    values = config.get("ACCESS_GROUP_IDS", [])
+    # IDs become a LiteLLM URL path segment, so only plain identifiers (normally UUIDs) are accepted.
+    if not isinstance(values, list) or not all(
+        isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) for value in values
+    ):
+        raise ConfigurationError(f"{path}.ACCESS_GROUP_IDS must be a list of LiteLLM access group IDs")
+    return tuple(dict.fromkeys(values))
+
+
 def _litellm_onboarding(source: dict[str, Any]) -> LiteLLMOnboardingSettings:
     path = "config.LITELLM.ONBOARDING"
     config = source.get("ONBOARDING", {})
@@ -684,6 +696,7 @@ def _litellm_onboarding(source: dict[str, Any]) -> LiteLLMOnboardingSettings:
         enabled=enabled,
         public_ui_base_url=public_url,
         request_timeout_seconds=_integer(config, "REQUEST_TIMEOUT_SECONDS", path, default=120, maximum=120),
+        access_group_ids=_access_group_ids(config, path),
     )
 
 

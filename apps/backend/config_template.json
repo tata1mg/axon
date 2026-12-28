@@ -175,7 +175,8 @@
     "ONBOARDING": {
       "ENABLED": false,
       "PUBLIC_UI_BASE_URL": "",
-      "REQUEST_TIMEOUT_SECONDS": 120
+      "REQUEST_TIMEOUT_SECONDS": 120,
+      "ACCESS_GROUP_IDS": []
     },
     "UI_ENABLED": false,
     "UI_BODY_IDLE_TIMEOUT_SECONDS": 30,

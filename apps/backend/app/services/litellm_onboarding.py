@@ -3,6 +3,7 @@
 The first authenticated TUI startup of every Axon user (new or pre-existing LiteLLM
 account) generates one invite link and records it. Later startups never generate links;
 they only check (until it happens) whether LiteLLM reports the latest invite accepted.
+The browser proxy also reports registration as it happens, so access is granted immediately.
 Users may explicitly generate a fresh link at any time.
 """
 
@@ -119,6 +120,9 @@ class OnboardingStore:
     async def get(self, owner: int) -> LiteLLMDashboardInvitation | None:
         return await LiteLLMDashboardInvitation.filter(axon_user_id=owner).first()
 
+    async def get_native(self, litellm_user_id: str) -> LiteLLMDashboardInvitation | None:
+        return await LiteLLMDashboardInvitation.filter(litellm_user_id=litellm_user_id, status="created").first()
+
     async def claim(self, owner: int, email: str) -> tuple[int, str | None] | None:
         rows = await connections.get("default").execute_query_dict(_CLAIM_SQL, [owner, email, self.stale_before()])
         return (rows[0]["id"], rows[0]["litellm_user_id"]) if rows else None
@@ -233,9 +237,51 @@ class OnboardingService:
             # Unknown acceptance: keep offering the recorded, unexpired link.
             return self.view(user, row, include_link=True)
         if invitation.is_accepted:
-            logger.info("onboarding.invitation_accepted axon_user_id=%s", user.user_id)
-            return self.view(user, await self.store.accept(row))
+            return await self._accept(user, row)
         return self.view(user, row, include_link=True)
+
+    async def _accept(self, user: AuthenticatedUser, row: LiteLLMDashboardInvitation) -> OnboardingView:
+        if not await self._join_access_groups(user):
+            # Acceptance stays unrecorded so the next startup retries the join.
+            view = self.view(user, row)
+            view.status = "accepted"
+            return view
+        logger.info("onboarding.invitation_accepted axon_user_id=%s", user.user_id)
+        return self.view(user, await self.store.accept(row))
+
+    async def registered(self, litellm_user_id: str, invitation_id: str) -> None:
+        """React to a dashboard registration seen by the browser proxy.
+
+        The IDs come from the browser, so acceptance is always confirmed with LiteLLM first.
+        Any failure here is recovered by the next TUI startup.
+        """
+        if not self.settings.enabled:
+            return
+        row = await self.store.get_native(litellm_user_id)
+        if row is None or row.invitation_accepted_at is not None:
+            return
+        try:
+            async with asyncio.timeout(self.settings.request_timeout_seconds):
+                invitation = await self.invitations.info(litellm_user_id, invitation_id)
+        except (LiteLLMOnboardingError, TimeoutError):
+            logger.warning("onboarding.registration_check_failed axon_user_id=%s", row.axon_user_id)
+            return
+        if invitation.is_accepted:
+            await self._accept(AuthenticatedUser(user_id=row.axon_user_id, user_email=row.user_email), row)
+
+    async def _join_access_groups(self, user: AuthenticatedUser) -> bool:
+        group_ids = self.settings.access_group_ids
+        if not group_ids:
+            return True
+        try:
+            async with asyncio.timeout(self.settings.request_timeout_seconds):
+                await self.identity.join_access_groups(user, group_ids)
+        except (LiteLLMIdentityError, TimeoutError) as error:
+            # Identity errors are sanitized; they never contain upstream bodies or keys.
+            logger.warning("onboarding.access_group_join_failed axon_user_id=%s error=%s", user.user_id, error)
+            return False
+        logger.info("onboarding.access_groups_joined axon_user_id=%s count=%s", user.user_id, len(group_ids))
+        return True
 
     async def status(self, user: AuthenticatedUser) -> OnboardingView:
         """Local state only: no LiteLLM requests and never an invite link."""

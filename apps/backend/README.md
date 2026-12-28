@@ -71,7 +71,7 @@ queue, or scheduled retries are involved**; links are generated inline and shown
 | New user (no LiteLLM account) | Create the native user as `internal_user_viewer`, create an invite, record it, show the link. |
 | Existing LiteLLM user without a record | Bind/verify ownership, create an invite, record it, show the link. **The existing role is never changed.** |
 | User with a recorded, unaccepted invite | One `GET /invitation/info` call; if still pending and unexpired, the same link is shown again (never regenerated). |
-| Invite reported accepted | `invitation_accepted_at` is stored once; later startups make no LiteLLM invitation calls and show no card. |
+| Invite reported accepted | The user's managed key joins `ACCESS_GROUP_IDS`, then `invitation_accepted_at` is stored once; later startups make no LiteLLM invitation calls and show no card. |
 | Recorded invite expired unused | No link; a card offers `/axon-litellm invite`. |
 | Previous automatic attempt failed (`status=failed`) | Retried on the next startup. |
 
@@ -89,6 +89,18 @@ the native LiteLLM user ID, the latest invitation ID/created/expiry timestamps, 
 startups generate a single automatic link; a claim older than `REQUEST_TIMEOUT_SECONDS + 30` seconds
 is treated as abandoned. Configure `ENABLED`, `PUBLIC_UI_BASE_URL`, and optionally
 `REQUEST_TIMEOUT_SECONDS` (default/maximum 120). LiteLLM's own `send_invite_email` stays `false`.
+
+`ACCESS_GROUP_IDS` (default `[]`) lists existing LiteLLM access groups to join as soon as the user sets
+their password on the invite page, e.g. `["YOUR_ACCESS_GROUP_ID"]`. LiteLLM access groups contain teams and
+keys, not users, so the member is the user's Axon-managed key; dashboard-created keys are unaffected.
+Groups already on the key are kept. If a join fails (including an unknown group ID), it is logged as
+`onboarding.access_group_join_failed` and retried on the next startup. Users whose acceptance was
+recorded earlier are not backfilled when the list changes.
+
+The immediate join happens when `POST /litellm-admin/onboarding/claim_token` succeeds through this
+backend, so it needs `UI_ENABLED: true` and both `PUBLIC_UI_BASE_URL` and LiteLLM's `PROXY_BASE_URL`
+pointing at Axon's public origin (locally `http://localhost:3000`), not at LiteLLM directly. The
+invite page calls `PROXY_BASE_URL`; if that bypasses Axon, the join happens at the next TUI startup.
 
 Never log invitation IDs or links. Tests mock LiteLLM; database tests use the disposable-PostgreSQL
 fixture and skip when it is unavailable (set `SESSION_TEST_POSTGRES_URL` to point at a local server):
@@ -150,8 +162,8 @@ If the upstream root is `/`, root-relative redirects fall back to the browser's 
 (including an ingress root path when supplied). This fallback does not rewrite HTML/assets;
 LiteLLM still needs its correct public root configuration for those URLs.
 
-The browser proxy does **not** call Axon authentication, synchronize identities, or inject
-the configured master key/virtual keys. It forwards the browser's own LiteLLM authorization,
+Except for joining access groups after a successful invite registration (above), the browser proxy
+does **not** call Axon authentication, synchronize identities, or inject the configured master key/virtual keys. It forwards the browser's own LiteLLM authorization,
 API-key headers, login cookies, request bodies, and native responses (including 401/403).
 Separate `Set-Cookie` headers and cookie security attributes are preserved. Explicit Axon
 session/identity headers and named Axon session-cookie fields are stripped. Other cookies
