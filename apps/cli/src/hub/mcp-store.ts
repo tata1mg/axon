@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { prepareSharedMcp } from "../harnesses/pi/shared-mcp.ts";
 import { withFileLock } from "../launcher/file-lock.ts";
 import type { AxonPaths } from "../product/paths.ts";
 import { mergeEntry } from "./catalog-install.ts";
@@ -189,9 +190,21 @@ function validateDefinition(definition: JsonObject): void {
 /** User-level configuration only. Never starts processes, expands env/!commands, or contacts servers. */
 export class LocalMcpStore {
   readonly configPath: string;
+  private preparation: Promise<void> | undefined;
 
   constructor(private readonly paths: AxonPaths) {
-    this.configPath = join(paths.pi, "mcp.json");
+    this.configPath = join(paths.piMcpDirectory, "mcp.json");
+  }
+
+  private async prepare(): Promise<void> {
+    this.preparation ??= prepareSharedMcp(this.paths).catch((error: unknown) => {
+      this.preparation = undefined;
+      throw new HubError(
+        422,
+        error instanceof Error ? error.message : "Could not prepare shared MCP configuration.",
+      );
+    });
+    await this.preparation;
   }
 
   private async checkDirectory(path: string, create: boolean): Promise<boolean> {
@@ -215,9 +228,10 @@ export class LocalMcpStore {
   }
 
   private async snapshot(): Promise<Snapshot> {
+    await this.prepare();
     if (
       !(await this.checkDirectory(this.paths.home, false)) ||
-      !(await this.checkDirectory(this.paths.pi, false))
+      !(await this.checkDirectory(this.paths.piMcpDirectory, false))
     )
       return { revision: "missing", config: {}, servers: {} };
     let file: Awaited<ReturnType<typeof open>>;
@@ -301,8 +315,9 @@ export class LocalMcpStore {
     operation: (servers: JsonObject) => JsonObject,
     afterWrite?: () => Promise<void>,
   ): Promise<McpCatalog> {
+    await this.prepare();
     await this.checkDirectory(this.paths.home, true);
-    await this.checkDirectory(this.paths.pi, true);
+    await this.checkDirectory(this.paths.piMcpDirectory, true);
     await this.checkDirectory(this.paths.locks, true);
     return withFileLock(join(this.paths.locks, "hub-mcp.lock"), async () => {
       const current = await this.snapshot();
@@ -316,7 +331,7 @@ export class LocalMcpStore {
       const text = `${JSON.stringify(config, null, 2)}\n`;
       if (Buffer.byteLength(text) > MAX_MCP_CONFIG_BYTES)
         throw new HubError(400, "The updated MCP configuration would exceed 1 MiB.");
-      const temporary = join(this.paths.pi, `.mcp.${crypto.randomUUID()}.tmp`);
+      const temporary = join(this.paths.piMcpDirectory, `.mcp.${crypto.randomUUID()}.tmp`);
       try {
         const file = await open(temporary, "wx", 0o600);
         try {

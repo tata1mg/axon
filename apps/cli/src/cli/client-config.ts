@@ -1,7 +1,15 @@
 import { z } from "zod";
+import {
+  type AxonSafehousePolicy,
+  axonSafehousePolicySchema,
+} from "../axon-safehouse/contracts.ts";
 import { BUILD_INFO } from "../build-info.ts";
 import { isSingleCommandPrefix } from "../harnesses/pi/terminal-permissions/command-parser.ts";
-import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../product/endpoints.ts";
+import {
+  resolveServiceUrl,
+  SERVICE_ENDPOINTS,
+  type ServiceEndpointPath,
+} from "../product/endpoints.ts";
 import { emitProductEvent } from "../telemetry/product-events.ts";
 import { isEncryptedSession } from "./auth/session.ts";
 
@@ -169,6 +177,7 @@ const tuiDefaultModelSchema = z.object({
   thinkingLevel: z.enum(PI_THINKING_LEVELS).optional().catch(undefined),
 });
 const featureSchemas = {
+  axonSafehouse: axonSafehousePolicySchema,
   pi: piSchema,
   telemetry: telemetrySchema,
   webSearch: webSearchSchema,
@@ -268,21 +277,43 @@ export interface ClientConfigFetchOptions {
 }
 
 /** No cache, redirects, or body/header logging. Preserve rotations even when config fails. */
-export async function fetchClientConfig(
+export function fetchClientConfig(
   encryptedSession: string,
   options: ClientConfigFetchOptions = {},
+): Promise<ClientConfigResult> {
+  return fetchConfigResponse(encryptedSession, SERVICE_ENDPOINTS.cli.config, options);
+}
+
+/** A public policy is a startup boundary, never proof of an authenticated session. */
+export async function fetchAxonSafehouseBootstrap(
+  options: ClientConfigFetchOptions = {},
+): Promise<AxonSafehousePolicy | undefined> {
+  const result = await fetchConfigResponse(
+    undefined,
+    SERVICE_ENDPOINTS.cli.axonSafehouseBootstrap,
+    options,
+  );
+  return result.config?.axonSafehouse;
+}
+
+async function fetchConfigResponse(
+  encryptedSession: string | undefined,
+  endpoint: ServiceEndpointPath,
+  options: ClientConfigFetchOptions,
 ): Promise<ClientConfigResult> {
   let response: Response | undefined;
   const startedAt = Date.now();
   const signal = AbortSignal.timeout(options.timeoutMs ?? CLIENT_CONFIG_TIMEOUT_MS);
   try {
     response = await (options.fetcher ?? fetch)(
-      resolveServiceUrl(
-        options.serviceOrigin ?? BUILD_INFO.serviceOrigin,
-        SERVICE_ENDPOINTS.cli.config,
-      ),
+      resolveServiceUrl(options.serviceOrigin ?? BUILD_INFO.serviceOrigin, endpoint),
       {
-        headers: { accept: "application/json", authorization: `Bearer ${encryptedSession}` },
+        headers: {
+          accept: "application/json",
+          ...(encryptedSession === undefined
+            ? {}
+            : { authorization: `Bearer ${encryptedSession}` }),
+        },
         redirect: "error",
         cache: "no-store",
         signal,

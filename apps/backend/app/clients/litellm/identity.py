@@ -376,6 +376,37 @@ class LiteLLMIdentityClient:
         signature = hmac.new(self.settings.api_key.encode("ascii"), identity.encode("ascii"), hashlib.sha256)
         return "sk-" + signature.hexdigest()
 
+    async def join_access_groups(self, user: AuthenticatedUser, group_ids: tuple[str, ...]) -> None:
+        """Add the user's managed key to existing access groups, keeping the groups it already has.
+
+        LiteLLM access groups contain teams and keys, never users, so the managed key is the
+        per-user member. Updating the key lets LiteLLM append it to each group atomically;
+        writing the group's own key list would lose concurrent joins.
+        """
+        virtual_key = await self.ensure_identity(user)
+        key_hash = hashlib.sha256(virtual_key.encode("ascii")).hexdigest()
+        current = await self._key_access_groups(key_hash)
+        missing = [group_id for group_id in group_ids if group_id not in current]
+        if not missing:
+            return
+        for group_id in missing:
+            # /key/update silently stores unknown group IDs.
+            path = f"/v1/access_group/{group_id}"
+            if await self._lookup(path, {}, "access_group", {"access_group_id": group_id}) is None:
+                raise LiteLLMIdentityError(f"Configured LiteLLM access group does not exist: {group_id}")
+        await self._request("POST", "/key/update", payload={"key": key_hash, "access_group_ids": [*current, *missing]})
+        if not set(group_ids) <= set(await self._key_access_groups(key_hash)):
+            raise LiteLLMIdentityError("LiteLLM did not persist access group membership")
+
+    async def _key_access_groups(self, key_hash: str) -> list[str]:
+        record = await self._lookup("/key/info", {"key": key_hash}, "info", {"team_id": self.settings.team_id})
+        if record is None:
+            raise LiteLLMIdentityError("LiteLLM managed key does not exist")
+        groups = record.get("access_group_ids") or []
+        if not isinstance(groups, list) or not all(isinstance(group, str) for group in groups):
+            raise LiteLLMIdentityError("LiteLLM returned invalid key access groups")
+        return groups
+
     @staticmethod
     def _require_active_key(record: dict[str, Any]) -> None:
         if (

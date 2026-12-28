@@ -243,7 +243,11 @@ async function fetchRecommendations(
           name: model.name,
           reasoning: model.reasoning,
           input: model.input,
-          contextWindow: model.contextWindow,
+          // Catalogs may use zero for an unknown context window. Omit invalid
+          // metadata so the API uses its default instead of rejecting every model.
+          ...(Number.isSafeInteger(model.contextWindow) && model.contextWindow > 0
+            ? { contextWindow: model.contextWindow }
+            : {}),
           cost: model.cost,
         })),
       }),

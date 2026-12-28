@@ -61,6 +61,7 @@ class IdentityAPI:
             }
         }
         self.keys: dict[str, dict[str, Any]] = {}
+        self.access_groups: set[str] = set()
         self.requests: list[httpx.Request] = []
         self.attach_teams_on_user_create = True
         self.persist_membership = True
@@ -111,6 +112,10 @@ class IdentityAPI:
                     "total_pages": -(-len(matches) // size),
                 },
             )
+        if request.url.path.startswith("/v1/access_group/"):
+            group_id = request.url.path.rpartition("/")[2]
+            found = group_id in self.access_groups
+            return httpx.Response(200, json={"access_group_id": group_id}) if found else httpx.Response(404)
         table, parameter, field = {
             "/user/info": (self.users, "user_id", "user_info"),
             "/team/info": (self.teams, "team_id", "team_info"),
@@ -406,3 +411,45 @@ def test_onboarding_rejects_privileged_users_without_touching_them(
         asyncio.run(onboard(settings, user, api))
     assert api.users[NATIVE_USER_ID] == existing
     assert not [request for request in api.requests if request.method == "POST"]
+
+
+async def join(settings: LiteLLMSettings, user: AuthenticatedUser, api: IdentityAPI, *group_ids: str) -> None:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(api)) as client:
+        await LiteLLMIdentityClient(
+            settings, LiteLLMTransport(settings, client=client, management_client=client)
+        ).join_access_groups(user, group_ids)
+
+
+def test_access_group_join_keeps_existing_groups_and_is_idempotent(
+    settings: LiteLLMSettings, user: AuthenticatedUser
+) -> None:
+    api = IdentityAPI()
+    api.access_groups = {"group-a", "group-b"}
+    asyncio.run(provision(settings, user, api))
+    ((key_hash, record),) = api.keys.items()
+    record["access_group_ids"] = ["operator-group", "group-a"]
+
+    asyncio.run(join(settings, user, api, "group-a", "group-b"))
+    expected = ["operator-group", "group-a", "group-b"]
+    assert api.posted("/key/update") == [{"key": key_hash, "access_group_ids": expected}]
+
+    asyncio.run(join(settings, user, api, "group-a", "group-b"))
+    assert len(api.posted("/key/update")) == 1
+
+
+def test_access_group_join_rejects_unknown_groups_without_writing(
+    settings: LiteLLMSettings, user: AuthenticatedUser
+) -> None:
+    api = IdentityAPI()
+    api.access_groups = {"group-a"}
+    with pytest.raises(LiteLLMIdentityError, match="does not exist: missing"):
+        asyncio.run(join(settings, user, api, "group-a", "missing"))
+    assert not api.posted("/key/update")
+
+
+def test_access_group_join_requires_persistence(settings: LiteLLMSettings, user: AuthenticatedUser) -> None:
+    api = IdentityAPI()
+    api.access_groups = {"group-a"}
+    api.persist_key_update = False
+    with pytest.raises(LiteLLMIdentityError, match="did not persist access group"):
+        asyncio.run(join(settings, user, api, "group-a"))

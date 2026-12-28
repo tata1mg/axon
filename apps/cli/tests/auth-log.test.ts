@@ -240,6 +240,49 @@ test("verification records the server's reason and request ID and exposes them",
   expect(JSON.stringify(verifications)).not.toContain("verified-session");
 });
 
+test.each([
+  { status: 401, outcome: "NOT_VERIFIED" },
+  { status: 403, outcome: "NOT_VERIFIED" },
+  { status: 503, outcome: "unavailable" },
+])("verification saves rotations from HTTP $status errors", async ({ status, outcome }) => {
+  const paths = await fixture();
+  const previous = "fixture-previous-session";
+  const rotated = "fixture-rotated-session";
+  await saveEncryptedSession(paths, previous);
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = Object.assign(
+      async () =>
+        new Response(null, {
+          status,
+          headers: { "x-session-refresh-token": rotated, "x-request-id": "verify-error" },
+        }),
+      { preconnect: originalFetch.preconnect },
+    );
+    const result = verifyEncryptedSessionDetailed(previous, paths);
+    if (outcome === "unavailable") {
+      await expect(result).rejects.toThrow("Could not verify your Axon session");
+    } else {
+      expect(await result).toEqual({ status: "NOT_VERIFIED", requestId: "verify-error" });
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  expect(await loadEncryptedSession(paths)).toBe(rotated);
+  const events = await records(paths);
+  expect(events.slice(-2)).toMatchObject([
+    {
+      event: "rotation_saved",
+      source: "verify",
+      fingerprint: fingerprint(rotated),
+      previousFingerprint: fingerprint(previous),
+    },
+    { event: "verify_result", outcome, httpStatus: status, requestId: "verify-error" },
+  ]);
+  expect(JSON.stringify(events)).not.toContain(rotated);
+});
+
 test("rotations on non-2xx responses are preserved without logging credentials", async () => {
   const paths = await fixture();
   await saveEncryptedSession(paths, "used-session");

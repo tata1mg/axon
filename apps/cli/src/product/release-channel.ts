@@ -57,3 +57,8 @@ export async function saveReleaseChannel(home: string, channel: ReleaseChannel):
     await rm(temporary, { force: true }).catch(() => {});
   }
 }
+
+/** Isolate mutable prerelease state; never migrate stable settings/packages in place. */
+export function releaseStateHome(home: string, version: string): string {
+  return releaseChannelForVersion(version) === "beta" ? join(home, "channels", "beta") : home;
+}

@@ -86,8 +86,11 @@ jobs:
         run: bun run build
 
       - name: Smoke-test compiled binary
+        env:
+          AXON_HOME: ${{ runner.temp }}/axon-smoke
         run: |
-          test "$(./dist/axon --version)" = "0.1.0-dev"
+          # The dev prerelease reports its update channel; a fresh home defaults to stable.
+          test "$(./dist/axon --version)" = "0.1.0-dev (channel: stable)"
           ./dist/axon harnesses --help
           test "$(lipo -archs ./dist/axon)" = "${{ matrix.lipo_arch }}"
 

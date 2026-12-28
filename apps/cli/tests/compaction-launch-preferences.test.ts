@@ -314,12 +314,21 @@ test("immediate resumed-session compaction awaits attribution from delayed Git",
   });
 });
 
-test("failed initial attribution cancels compaction without an unattributed request", async () => {
+test("initial Git failures keep compaction running with launch context", async () => {
   const fixture = setup({ model: "litellm/team/summary" });
   fixture.loadRequestContext(delayedGit(Promise.resolve(), 128));
   await fixture.emit("session_start", { reason: "resume" });
-  expect(await fixture.compact("manual")).toEqual({ cancel: true });
-  expect(fixture.requests).toHaveLength(0);
+  const result = (await fixture.compact("manual")) as { compaction?: { summary: string } };
+  expect(result.compaction?.summary).toContain("safe summary");
+  expect(fixture.requests).toHaveLength(1);
+  const headers = fixture.requests[0]?.headers;
+  expect(headers?.["x-litellm-session-id"]).toBe("session-1");
+  expect(headers?.["x-litellm-tags"]).toEndWith(",call_kind:compaction");
+  const metadata = JSON.parse(headers?.["x-litellm-spend-logs-metadata"] as string);
+  expect(metadata).toMatchObject({ pi_mode: "rpc", call_kind: "compaction" });
+  for (const field of ["repo", "repo_dir", "branch", "commit", "ticket"]) {
+    expect(metadata).not.toHaveProperty(field);
+  }
 });
 
 test("compaction cancelled while waiting for attribution sends no summary request", async () => {

@@ -95,10 +95,38 @@ axon doctor [pi]
 axon setup pi --sync-packages   # installs Pi if needed, required packages, resources, and MCP defaults
 axon setup paseo                # configure Axon and integration settings in Paseo
 axon setup t3code               # add Axon as a T3 Code provider
+axon setup orca                 # run Axon from Orca’s Pi agent entry (beta)
 axon uninstall [--remove-runtimes]
 ```
 
 `uninstall` only mutates an installation when the running executable is the managed binary at `~/.axon/bin/axon`. It also removes the `axon-pi` wrapper. It preserves Pi settings, provider authentication, and sessions under `${AXON_HOME}/pi`, as well as the shared DeputyDev authentication file; `--remove-runtimes` removes only cached runtimes. Files created by earlier releases for other harnesses are not deleted automatically.
+
+By default, Safehouse gives Pi itself (its UI, extensions, MCP servers) and startup helpers read, write and delete access to the whole filesystem, inside and outside the project, including home, shared `/tmp`, installed packages and Axon's own runtimes. The agent's file and shell tools (`read`, `write`, `edit`, `grep`, `find`, `ls`, `bash`) also have full read, write and delete access inside the project (the working directory's Git checkout). Outside the project they ask first: every read, write or delete of an outside path needs a saved rule or an approval in chat, and the approval is saved for the project. A few things stay silent so tools can run at all: system and toolchain paths (`/usr`, `/bin`, `/opt`, `/Library/Developer`, the resolved `node`, `bun`, `python3`, `uv`, `git`, `gh`, `rg` and `fd`) are readable, and Axon's own storage, your macOS temporary folder (`TMPDIR`), Git/SSH configuration (`~/.gitconfig`, `~/.ssh`, `~/.config/gh`, ...) and devices are writable. Shared `/tmp` and `/var` are outside the project and are reviewed like any other path.
+
+Per project, `/safehouse` saves these rules (approvals in chat save them too):
+
+- **Read-only**: inside the project, no changes. Outside it, agent tools read without asking; changes still ask.
+- **Read/write**: agent tools read and change without asking. Deleting outside the project still asks every time until approved, even where you configured read/write.
+- **Read/write/delete**: agent tools read, change and delete without asking.
+- **Blocked**: nothing in Axon, including Pi itself, can read or change the path.
+
+The most specific rule wins; a blocked path and a read-only project cannot be overridden by a narrower grant. Inside the project, read-only paths and a read-only project also restrict Pi itself. Paths protected by your administrator's backend policy and Axon's own permission store stay out of reach. Safehouse never grants more than macOS does: the sealed system volume and paths your user cannot write stay read-only, and Axon does not offer an approval that macOS would refuse anyway.
+
+If Safehouse cannot inspect a protected path while preparing `axon pi`, an interactive terminal shows the path and offers one retry. Restore metadata access for the **Axon launcher** at the OS or enclosing sandbox level before choosing **Yes**. This does not grant Pi or its tools access to the protected path. If launch access cannot change for the running process, quit and relaunch Axon from an environment with the required access. Non-interactive and RPC launches report the error without prompting.
+
+During a chat, when an agent tool reads, writes or deletes something outside the project without a matching rule (or a read-only rule inside the project blocks a write), Axon asks whether to allow it. This is on by default in the TUI and in RPC clients that support approval dialogs. Axon shows the scope and offers **read-only**, **read and write** or **read, write and delete** before saving the grant for the project; a deletion only offers delete access. The grant is narrow (the blocked file or folder, not its whole parent) and takes effect without restarting the chat. Paths are found even when a command first switches directory with `cd` or `git -C` (for example `git -C ../other status` or `cd ../other && rm old.log`), including Git's "Unable to read current working directory" errors, which name no path. The next launch in the same project loads the saved rules, so the same access does not ask again. When every blocked path is approved, Axon's file and shell tools retry the operation once. Declining or dismissing the prompt keeps the rule unchanged and lets the chat continue. Blocked and protected paths, OS-level denials (for example macOS privacy permissions or root-owned files) and paths Axon cannot identify safely do not offer an override. Use `/safehouse` to review or change project rules, or `axon safehouse show` to print them.
+
+To manage rules without a UI (scripts, CI, setup), use the headless commands. Each one takes paths separated by colons (like `PATH`) or spaces, relative to the current directory, and adds them to the project's saved rules. A path that already has another rule moves to the new one. With no paths, the command lists that rule's paths. After a change, it prints the resulting list.
+
+```bash
+axon safehouse read ./docs:./README.md          # read-only
+axon safehouse read-write ./src:./tests         # read/write
+axon safehouse blocked ./secrets:.env           # blocked (paths need not exist)
+axon safehouse blocked --json                   # {"policy":"blocked","project":"…","paths":[…]}
+axon safehouse revoke ./docs:.env               # remove the rule; parent rules and defaults apply
+```
+
+`--project <dir>` selects another project's rules. `allow-read`, `allow-write` and `deny` are aliases. Saving requires an Axon sign-in, because every change is first checked against your administrator's current Safehouse policy, as `/safehouse` does. Nothing is saved if that check fails (exit 123), and invalid paths exit 120. Saved rules apply to Axon sessions started afterwards; a running chat keeps its rules until it restarts. These commands refuse to change rules from inside a Safehouse session (`PI_AXON_SAFEHOUSE=safehouse`), so agent tools cannot use them to widen their own access. Listing still works there. Project access mode and read/write/delete rules are still set with `/safehouse`.
 
 Set `AXON_DEBUG=1` for a redacted launch preview on stderr. `AXON_PI_BIN` is rejected. A different `AXON_PI_VERSION` is allowed only when running the CLI from source, not in any compiled CLI.
 
@@ -210,13 +238,62 @@ tool directly to the model. This applies only to T3 Code sessions and leaves oth
 servers and built-in tools alone. If `codemode` is unavailable, T3 tools keep their usual
 exposure. Existing Axon providers pick this up in new threads without rerunning setup.
 
+### Orca integration (beta)
+
+If you use [Orca](https://orca.dev), run `axon setup orca`. The command detects the Orca
+app or CLI, verifies the managed Axon install, and creates or repairs `axon-pi` if needed.
+It prints the override instructions without signing in, prompting, or editing Orca settings.
+
+Copy the printed command into **Settings → Agents → Pi → Command** and launch **Pi**
+from the worktree’s agent picker. Select **Chat** for a native chat tab or **CLI** for a
+terminal. New Pi launches on that host will run Axon. The entry remains named **Pi**;
+setup does not register a separate provider. To undo, restore the previous command or
+reset it to Orca’s default.
+
+On macOS, when Orca.app is in `/Applications` or `~/Applications`, setup also creates
+**`~/Applications/Orca (Axon).app`** with Orca’s icon. With only the `orca` CLI on PATH,
+setup skips it and prints the environment variable to set instead. Open the launcher from
+Finder or drag it to the Dock.
+Quit Orca with **Cmd+Q** first. The launcher sets `PI_CODING_AGENT_DIR` on the new Orca
+process so **Agent Session History** points to Axon’s sessions instead of regular Pi’s.
+Select **Agent Session History → All** and refresh. The **Workspace** and **Project**
+views may omit Axon’s flat session files. Setup does not copy transcripts.
+
+On macOS, setup also turns off Orca telemetry for every Orca launch, including from the
+Dock, Finder, or a terminal. It runs `launchctl setenv` with `ORCA_TELEMETRY_DISABLED=1`
+and `ORCA_DIAGNOSTICS_DISABLED=1` for the current login session, and adds
+`~/Library/LaunchAgents/com.tata1mg.axon.orca-telemetry-disabled.plist` to set them again
+at each login. This turns off Orca product telemetry, diagnostic tracing, and diagnostic
+bundle uploads, even if Orca’s saved telemetry setting is on. Setup prints what it changed.
+It does not edit Orca’s saved preferences or replace an existing LaunchAgent at that path.
+
+To confirm, quit Orca with **Cmd+Q**, reopen it, and open **Settings → Privacy**. Below
+**Share anonymous usage data**, Orca shows that telemetry is disabled by the
+`ORCA_TELEMETRY_DISABLED` environment variable. The switch is greyed out and can still
+show your saved choice. Above **Send app diagnostics to support**, Orca shows that
+`ORCA_DIAGNOSTICS_DISABLED=1` is set. On other platforms, set both variables on the Orca
+host before starting it. Orca’s online features and Axon’s organization-managed telemetry
+are separate.
+
+If your organization enables Axon’s model recommender, you can opt in for native
+Chat by adding `PI_MODEL_RECOMMENDER_RPC=1` under **Settings → Agents → Pi →
+Environment**. The first prompt in a new chat can show a Pi RPC selection dialog,
+not Orca’s model picker. Resumed sessions do not get the recommendation prompt. Orca’s
+model label can still show the previous model after Axon switches to the recommendation.
+
+Rerunning setup leaves an identical, intact launcher in place. It refuses to overwrite a
+different or incomplete app at that path, for example one with a missing `Info.plist` or
+a broken code signature. To stop using the overrides, launch Orca normally; you can
+remove **Orca (Axon)** from Finder and the Dock if you no longer need it.
+
 ### Using Axon from other apps
 
 Some apps run a Pi binary directly (`<binary> --mode rpc`, `<binary> --version`) and have no
 place for Axon's `pi` argument. Point them at `~/.axon/bin/axon-pi` (`axon paths` shows the
 exact path) instead. It is a small script that runs `axon pi` with the same arguments, so
 `axon-pi --version` reports Pi's version as those apps expect. The managed binary creates the
-wrapper, and repairs it if it changed, whenever it launches Pi; source runs never touch it.
+wrapper, and repairs it if it changed, whenever it launches Pi. Explicit integration setup
+can also prepare the wrapper.
 
 Axon verifies the session online before every Pi launch, so `--offline` and `PI_OFFLINE`
 launches fail. Apps that request offline launches on their own, such as short-lived
@@ -244,7 +321,7 @@ Login and refresh write that shared token while preserving other JSON keys. Requ
 
 RPC launches (`axon pi --mode rpc`, as used by Paseo) are the exception for a missing or unusable login: Pi starts signed out instead of failing. The relay rejects every managed model request at once with a "not signed in" error (nothing waits, so RPC client timeouts cannot fire), and the `axon-auth` extension offers a **Login from browser / Not now** card at startup and again after each rejected message; `/axon-login` also works. A login from another terminal ends the signed-out state too. Launch-time backend preferences such as terminal policy were not fetched, so the chat asks the user to restart the agent after signing in. Offline RPC launches and auth-service outages still fail startup. Over RPC, dialogs cannot be retracted, so cards stay open until answered; under Paseo, which discards open cards when a run fails or is interrupted, a fresh card replaces the discarded one.
 
-Launcher-owned `setup pi --sync-packages`, `doctor`, `paths`, and `harnesses` retain a local saved-session preflight: if absent, interactive online invocations offer browser login, while scripted runs fail with login guidance. Launcher help/version, auth, update, uninstall, and local `setup paseo` and `setup t3code` remain exempt from that preflight. API routes still validate saved sessions server-side.
+Launcher-owned `setup pi --sync-packages`, `doctor`, `paths`, and `harnesses` retain a local saved-session preflight: if absent, interactive online invocations offer browser login, while scripted runs fail with login guidance. Launcher help/version, auth, update, uninstall, and local `setup orca`, `setup paseo`, and `setup t3code` remain exempt from that preflight. API routes still validate saved sessions server-side.
 
 Online non-administrative Pi launches (including scripted modes) fetch `/api/v1/cli/config` using that session, capped at 700 ms and 16 KiB, even when telemetry/search are locally disabled. Accepted backend telemetry/search and partial compaction/recommender/provider preferences override inherited environment values. Managed telemetry has no supported local opt-out; unavailable or absent policies retain documented environment fallback, never changing authenticated search routing. Offline and administrative launches skip the request. There is no config disk cache and no public bootstrap/config endpoint. See [client configuration](docs/plans/cli-client-config.md) and [backend configuration](../backend/README.md#cli-client-configuration).
 

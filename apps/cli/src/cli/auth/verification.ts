@@ -1,6 +1,7 @@
 import { BUILD_INFO } from "../../build-info.ts";
 import { LauncherError } from "../../launcher/errors.ts";
 import { LAUNCHER_EXIT_STATUS } from "../../launcher/exit-status.ts";
+import { withFileLock } from "../../launcher/file-lock.ts";
 import { resolveServiceUrl, SERVICE_ENDPOINTS } from "../../product/endpoints.ts";
 import type { AxonPaths } from "../../product/paths.ts";
 import { emitProductEvent } from "../../telemetry/product-events.ts";
@@ -29,6 +30,8 @@ export interface SessionVerificationOptions {
   readonly onCredential?: (value: string) => void;
   /** Which code path asked, for the local auth log. */
   readonly source?: "verify" | "relay_verify";
+  /** Abandons online verification, including its cross-process lock wait, when aborted. */
+  readonly signal?: AbortSignal;
 }
 
 /** Supplying paths opts into refresh and saves rotations before accepting the session. */
@@ -59,10 +62,20 @@ export async function verifyEncryptedSessionDetailed(
     redactor.protectSecret(value);
     options.onCredential?.(value);
   };
-  try {
+  const verify = async (): Promise<SessionVerificationResult> => {
     // A concurrent login/refresh must be verified, never overwritten or treated as expired.
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      options.signal?.throwIfAborted();
       protectCredential(encryptedSession);
+      if (paths) {
+        // Check before contacting auth: refreshing an obsolete ancestor can revoke
+        // the whole Supabase session, even if a later conditional write is skipped.
+        const currentSession = await loadEncryptedSession(paths);
+        if (currentSession === undefined)
+          throw new Error("Saved session changed during verification");
+        encryptedSession = currentSession;
+        protectCredential(encryptedSession);
+      }
       const response = await fetch(
         resolveServiceUrl(
           BUILD_INFO.serviceOrigin,
@@ -74,7 +87,10 @@ export async function verifyEncryptedSessionDetailed(
           headers: { Authorization: `Bearer ${encryptedSession}` },
           redirect: "error",
           cache: "no-store",
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.any([
+            AbortSignal.timeout(10_000),
+            ...(options.signal === undefined ? [] : [options.signal]),
+          ]),
         },
       );
       const refreshedSession = response.headers.get("x-session-refresh-token");
@@ -83,20 +99,14 @@ export async function verifyEncryptedSessionDetailed(
       let reason = authReasonCode(response.headers.get("x-axon-auth-reason"));
       let status: SessionVerificationStatus | undefined;
       let invalidResponse = false;
-      if (response.status === 401 || response.status === 403) {
-        await response.body?.cancel();
-        status = "NOT_VERIFIED";
+      const rejected = response.status === 401 || response.status === 403;
+      const unavailable = !response.ok && !rejected;
+      if (!response.ok) {
+        // A failed lookup can still carry a valid rotation. Discard the body without
+        // delaying the credential save below or treating the response as verified.
+        void response.body?.cancel().catch(() => {});
+        if (rejected) status = "NOT_VERIFIED";
       } else {
-        if (!response.ok) {
-          await logVerification({
-            outcome: "unavailable",
-            httpStatus: response.status,
-            fingerprint: fingerprint(encryptedSession),
-            ...(reason === undefined ? {} : { reason }),
-            ...(requestId === undefined ? {} : { requestId }),
-          });
-          throw new Error("Verification service is unavailable");
-        }
         try {
           const payload: unknown = await response.json();
           const value = (payload as { status?: unknown } | null)?.status;
@@ -116,7 +126,7 @@ export async function verifyEncryptedSessionDetailed(
       }
       if (status === "VERIFIED") reason = undefined;
       const verifyEvent = {
-        outcome: status ?? "invalid_response",
+        outcome: status ?? (unavailable ? "unavailable" : "invalid_response"),
         httpStatus: response.status,
         fingerprint: fingerprint(encryptedSession),
         ...(reason === undefined ? {} : { reason }),
@@ -129,7 +139,7 @@ export async function verifyEncryptedSessionDetailed(
       if (paths) {
         if (refreshedSession !== null) {
           if (
-            (status !== undefined && status !== "VERIFIED") ||
+            (response.ok && status !== undefined && status !== "VERIFIED") ||
             !isEncryptedSession(refreshedSession)
           ) {
             await logVerification(verifyEvent);
@@ -179,6 +189,7 @@ export async function verifyEncryptedSessionDetailed(
         }
       }
 
+      if (unavailable) throw new Error("Verification service is unavailable");
       if (invalidResponse || status === undefined) {
         throw new Error("Invalid verification response");
       }
@@ -198,6 +209,16 @@ export async function verifyEncryptedSessionDetailed(
       };
     }
     throw new Error("Saved session kept changing during verification");
+  };
+  try {
+    // Startup checks and recovery in different Axon processes share the same
+    // refresh-capable verification lock, independently of the short write lock.
+    return paths
+      ? await withFileLock(`${paths.sharedAuthLock}.verify`, verify, {
+          timeoutMs: 60_000,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        })
+      : await verify();
   } catch (error) {
     emitProductEvent({
       category: "auth",
