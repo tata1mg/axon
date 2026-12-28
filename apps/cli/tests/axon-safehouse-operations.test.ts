@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import {
   saveFilesystemPreferences,
 } from "../src/axon-safehouse/filesystem.ts";
 import { createAxonSafehouseOperations } from "../src/axon-safehouse/operations.ts";
+import { createAxonSafehouseSession } from "../src/axon-safehouse/session.ts";
 import { startAuthenticatedRequestRelay } from "../src/cli/auth/request-relay.ts";
 import type { AxonSafehouseMenuUI } from "../src/cli/commands/axon-safehouse.ts";
 import { createAxonSafehouseShellOperations } from "../src/harnesses/pi/resources/extensions/axon.ts";
@@ -99,11 +100,15 @@ async function setup({
     async run(spec, options) {
       expect(options.purpose).toBe("operation");
       calls++;
-      if (spec.arguments[1] === "pwd")
-        return { exitCode: 0, signalCode: null, stdout: project, stderr: "" };
+      const reply = (exitCode: number, stdout: string, stderr: string) => {
+        if (stdout) options.onOutput?.("stdout", Buffer.from(stdout));
+        if (stderr) options.onOutput?.("stderr", Buffer.from(stderr));
+        return { exitCode, signalCode: null, stdout, stderr };
+      };
+      if (spec.arguments[1] === "pwd") return reply(0, project, "");
       if ((await readFilesystemPreferences(paths, project)).writePaths.includes(scratch))
-        return { exitCode: 0, signalCode: null, stdout: "dir.fixture", stderr: "" };
-      return { exitCode: 1, signalCode: null, stdout: "", stderr: diagnostic };
+        return reply(0, "dir.fixture", "");
+      return reply(1, "", diagnostic);
     },
     dispose() {},
   };
@@ -177,8 +182,10 @@ test.each(["no", "allow-write"] as const)(
       expect(calls()).toBe(choice === "no" ? 1 : 2);
       expect(output).toContain(choice === "no" ? "not granted" : "Retried automatically once");
       if (choice !== "no") {
-        expect(output).toContain("dir.fixture");
-        expect(output).not.toContain("Operation not permitted");
+        // Live output: the denied attempt is already visible, then the note, then the retry once.
+        expect(output).toMatch(
+          /Operation not permitted\n\[Safehouse access review: .*Retried automatically once\.\]\ndir\.fixture$/,
+        );
       }
       const after = await readFilesystemPreferences(paths, project);
       // Approving the read-only directory itself replaces its read-only rule.
@@ -210,14 +217,137 @@ test.each([
       }),
     }),
   );
-  const result = (await response.json()) as {
-    accessRequest?: string;
-    exitCode: number;
-    stderr: string;
-  };
-  expect(result.accessRequest).toBeUndefined();
-  expect(result.exitCode).toBe(1);
-  expect(result.stderr).toContain(diagnostic);
-  expect(result.stderr).toContain("No access was granted");
+  const records = (await response.text())
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { type: string; data?: string });
+  const output = records.map((record) => record.data ?? "").join("");
+  expect(records.at(-1)).toEqual({ type: "result", exitCode: 1, signalCode: null } as never);
+  expect(output).toContain(diagnostic);
+  expect(output).toContain("No access was granted");
   expect((await readFilesystemPreferences(paths, project)).writePaths).toEqual([]);
+});
+
+describe("streamed shell operations", () => {
+  /** Real processes and relay transport; only the sandbox wrapper is disabled by policy. */
+  async function startShell(heartbeatMs?: number) {
+    const warnings = spyOn(console, "error").mockImplementation(() => {});
+    const paths = resolveAxonPaths({ AXON_HOME: join(root, ".axon") }, root);
+    const environment = { PATH: "/usr/bin:/bin" };
+    const session = await createAxonSafehouseSession(
+      { cwd: root, environment, paths },
+      { policy: { ...policy, required: false } },
+    );
+    warnings.mockRestore();
+    const relay = startAuthenticatedRequestRelay(paths, {
+      cwd: root,
+      axonSafehouseOperation: createAxonSafehouseOperations(
+        session,
+        { executable: "pi", arguments: [], cwd: root, environment },
+        paths,
+        heartbeatMs,
+      ),
+    });
+    process.env["PI_AXON_AUTH_RELAY_URL"] = relay.origin;
+    process.env["PI_AXON_AUTH_RELAY_KEY"] = relay.capability;
+    const operations = createAxonSafehouseShellOperations();
+    if (!operations) throw new Error("expected brokered shell operations");
+    return {
+      operations,
+      relay,
+      dispose() {
+        relay.dispose();
+        session.dispose();
+      },
+    };
+  }
+
+  test("keeps output produced before a command times out", async () => {
+    const shell = await startShell();
+    let output = "";
+    try {
+      await expect(
+        shell.operations.exec("echo 49 tests pass; echo warning >&2; sleep 30", root, {
+          onData: (data) => {
+            output += data.toString();
+          },
+          timeout: 0.5,
+        }),
+      ).rejects.toThrow(/^timeout:0\.5$/);
+      expect(output).toContain("49 tests pass");
+      expect(output).toContain("warning");
+    } finally {
+      shell.dispose();
+    }
+  });
+
+  test("delivers output live, and cancelling keeps it and kills the command", async () => {
+    const shell = await startShell();
+    const controller = new AbortController();
+    const survived = join(root, "survived");
+    let output = "";
+    try {
+      await expect(
+        shell.operations.exec(`echo started; sleep 1; touch "${survived}"`, root, {
+          // Only live delivery can trigger this before the command finishes.
+          onData: (data) => {
+            output += data.toString();
+            controller.abort();
+          },
+          signal: controller.signal,
+        }),
+      ).rejects.toThrow(/^aborted$/);
+      expect(output).toBe("started\n");
+      await Bun.sleep(1_300);
+      expect(await Bun.file(survived).exists()).toBe(false);
+    } finally {
+      shell.dispose();
+    }
+  });
+
+  test("does not use Pi's fetch, whose idle timeout kills long commands", async () => {
+    const shell = await startShell();
+    const fetcher = spyOn(globalThis, "fetch").mockRejectedValue(new Error("fetch failed"));
+    try {
+      expect(await shell.operations.exec("exit 3", root, { onData() {} })).toEqual({ exitCode: 3 });
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      fetcher.mockRestore();
+      shell.dispose();
+    }
+  });
+
+  test("sends heartbeats while a command is silent", async () => {
+    const shell = await startShell(20);
+    try {
+      const response = await fetch(new URL("/_axon/axon-safehouse/execute", shell.relay.origin), {
+        method: "POST",
+        headers: { Authorization: `Bearer ${shell.relay.capability}` },
+        body: JSON.stringify({ tool: "shell", cwd: root, input: { command: "sleep 0.4" } }),
+      });
+      const types = (await response.text())
+        .trimEnd()
+        .split("\n")
+        .map((line) => (JSON.parse(line) as { type: string }).type);
+      expect(types.filter((type) => type === "heartbeat").length).toBeGreaterThan(3);
+      expect(types.at(-1)).toBe("result");
+    } finally {
+      shell.dispose();
+    }
+  });
+
+  test("does not corrupt characters split across chunks", async () => {
+    const shell = await startShell();
+    let output = "";
+    try {
+      await shell.operations.exec("printf '\\342\\202'; sleep 0.2; printf '\\254'", root, {
+        onData: (data) => {
+          output += data.toString();
+        },
+      });
+      expect(output).toBe("€");
+    } finally {
+      shell.dispose();
+    }
+  });
 });

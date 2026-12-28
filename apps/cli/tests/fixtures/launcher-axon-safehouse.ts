@@ -37,7 +37,6 @@ export async function createFixtureAxonSafehouse(
     const environment = axonSafehouseEnvironment(
       specification.environment,
       fixtureRoot,
-      fixtureRoot,
       "http://127.0.0.1:9",
     );
     // Fixture controls are not production Axon Safehouse passthroughs.

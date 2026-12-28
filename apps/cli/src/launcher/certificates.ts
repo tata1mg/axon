@@ -81,6 +81,30 @@ async function ensurePrivateDirectory(path: string): Promise<void> {
   await chmod(path, 0o700);
 }
 
+/** Save public roots + company CAs under Axon's home; identical input reuses one file. */
+export async function writeCombinedCertificates(
+  home: string,
+  certificates: readonly string[],
+): Promise<string> {
+  const publicRoots = rootCertificates.map((cert) => new X509Certificate(cert).toString().trim());
+  const pem = `${[...new Set([...publicRoots, ...certificates])].join("\n")}\n`;
+  const directory = join(home, "certs");
+  await ensurePrivateDirectory(home);
+  await ensurePrivateDirectory(directory);
+  const digest = createHash("sha256").update(pem).digest("hex");
+  const path = join(directory, `combined-${digest}.pem`);
+  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    // Atomic replacement never follows an existing destination symlink. Concurrent
+    // launches write identical content to the same content-addressed destination.
+    await writeFile(temporary, pem, { flag: "wx", mode: 0o600 });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+  return path;
+}
+
 /**
  * Prepare public roots + company CAs, without changing this process's trust store.
  * Bun loads CA environment variables at process startup, not at first fetch.
@@ -130,23 +154,10 @@ export async function prepareCertificateBundle(
     }
   }
 
-  const publicRoots = rootCertificates.map((cert) => new X509Certificate(cert).toString().trim());
-  const pem = `${[...new Set([...publicRoots, ...certificates])].join("\n")}\n`;
-  const home = resolveAxonPaths(environment, userHome).home;
-  const directory = join(home, "certs");
-  await ensurePrivateDirectory(home);
-  await ensurePrivateDirectory(directory);
-  const digest = createHash("sha256").update(pem).digest("hex");
-  const path = join(directory, `combined-${digest}.pem`);
-  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-  try {
-    // Atomic replacement never follows an existing destination symlink. Concurrent
-    // launches write identical content to the same content-addressed destination.
-    await writeFile(temporary, pem, { flag: "wx", mode: 0o600 });
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  const path = await writeCombinedCertificates(
+    resolveAxonPaths(environment, userHome).home,
+    certificates,
+  );
 
   return {
     path,

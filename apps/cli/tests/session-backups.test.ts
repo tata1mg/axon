@@ -578,7 +578,6 @@ test("native backup bundle captures through the parent relay after final environ
       { PI_AXON_AUTH_RELAY_URL: relay.url.origin, PI_AXON_AUTH_RELAY_KEY: capability },
     ),
     directory,
-    directory,
     "http://127.0.0.1:9",
   );
   expect(environment["AXON_HOME"]).toBeUndefined();

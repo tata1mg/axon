@@ -372,8 +372,8 @@ def test_revisions_reference_items_and_block_their_deletion(disposable_db: str) 
             await db.execute(insert, item_id, 2, "[]")
         with pytest.raises(asyncpg.ForeignKeyViolationError):
             await db.execute(insert, uuid4(), 1, "{}")
-        # ON DELETE RESTRICT reports a foreign-key violation for referenced items.
-        with pytest.raises(asyncpg.ForeignKeyViolationError) as error:
+        # ON DELETE RESTRICT has its own error since PostgreSQL 18; older versions report a foreign-key violation.
+        with pytest.raises((asyncpg.ForeignKeyViolationError, asyncpg.RestrictViolationError)) as error:
             await db.execute(f"DELETE FROM {ITEMS} WHERE id = $1", item_id)
         assert error.value.constraint_name == "META_HARNESS_catalog_item_revisions_item"
         await db.execute(f"DELETE FROM {REVISIONS}")

@@ -58,6 +58,8 @@ export interface AxonSafehouseCommandOptions {
   readonly writePaths?: readonly string[];
   readonly inheritOutput?: boolean;
   readonly timeoutMs?: number;
+  /** Receives output as it arrives, so it survives a deadline or cancellation. Same cap as the result. */
+  readonly onOutput?: (stream: "stdout" | "stderr", chunk: Uint8Array) => void;
 }
 
 export interface AxonSafehouseCommandResult {

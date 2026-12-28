@@ -12,7 +12,11 @@ import { isTrue } from "../launcher/debug-preview.ts";
 import { createHarnessEnvironment } from "../launcher/environment.ts";
 import { setProductTelemetrySafehouse } from "../telemetry/client.ts";
 import { createAxonSafehouseHelperEnvironment } from "./environment.ts";
-import { filesystemPreferencesRevision, watchFilesystemPreferences } from "./filesystem.ts";
+import {
+  filesystemBoundaryRevision,
+  filesystemPreferencesRevision,
+  watchFilesystemPreferences,
+} from "./filesystem.ts";
 import { createAxonSafehouseLaunchSpec, createAxonSafehouseResources } from "./launch.ts";
 import {
   type AxonSafehouseAuthorization,
@@ -30,7 +34,8 @@ import {
 async function readCommandOutput(
   stream: ReadableStream<Uint8Array> | undefined,
   signal: AbortSignal,
-  onData: () => void,
+  onActivity: () => void,
+  onOutput?: (chunk: Uint8Array) => void,
 ): Promise<string> {
   if (!stream) return "";
   const reader = stream.getReader();
@@ -47,13 +52,14 @@ async function readCommandOutput(
     while (true) {
       const item = await reader.read();
       if (item.done) break;
-      onData();
+      onActivity();
       const remaining = maximumBytes - retainedBytes;
       if (item.value.byteLength > remaining) truncated = true;
       if (remaining > 0) {
         const chunk = item.value.subarray(0, remaining);
         chunks.push(chunk);
         retainedBytes += chunk.byteLength;
+        onOutput?.(chunk);
       }
       // Drain even after truncation so a full pipe cannot deadlock the child.
     }
@@ -61,9 +67,9 @@ async function readCommandOutput(
     signal.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
-  return (
-    Buffer.concat(chunks).toString("utf8") + (truncated ? "\n[Axon output limit reached]" : "")
-  );
+  const notice = truncated ? "\n[Axon output limit reached]" : "";
+  if (notice) onOutput?.(new TextEncoder().encode(notice));
+  return Buffer.concat(chunks).toString("utf8") + notice;
 }
 
 /** One authorization, runtime verification and baseline for the whole Axon invocation. */
@@ -294,6 +300,8 @@ export async function createAxonSafehouseSession(
       assertActive();
       options.signal?.throwIfAborted();
       const revision = disabled ? 0 : filesystemPreferencesRevision(context.paths);
+      // Grants approved in chat only add access, so they never invalidate a running command.
+      const boundaryRevision = disabled ? 0 : filesystemBoundaryRevision(context.paths);
       let command = specification;
       let commandVector = [specification.executable, ...specification.arguments];
       let commandEnvironment = createHarnessEnvironment(specification.environment, {
@@ -315,9 +323,6 @@ export async function createAxonSafehouseSession(
           commandEnvironment = {
             ...commandEnvironment,
             ...resources.certificateEnvironment,
-            TMPDIR: resources.temporary,
-            TMP: resources.temporary,
-            TEMP: resources.temporary,
           };
         }
       } else if (resources && authorization) {
@@ -361,7 +366,7 @@ export async function createAxonSafehouseSession(
         options.signal?.throwIfAborted();
         if (
           options.purpose === "operation" &&
-          revision !== filesystemPreferencesRevision(context.paths)
+          boundaryRevision !== filesystemBoundaryRevision(context.paths)
         )
           throw axonSafehouseFailure("Axon Safehouse settings changed; retry the operation");
         const profile = wrapped.arguments[1];
@@ -450,8 +455,12 @@ export async function createAxonSafehouseSession(
           return exitCode;
         });
         const [stdout, stderr, exitCode] = await Promise.all([
-          readCommandOutput(child.stdout, outputCancellation.signal, armOutputIdleTimer),
-          readCommandOutput(child.stderr, outputCancellation.signal, armOutputIdleTimer),
+          readCommandOutput(child.stdout, outputCancellation.signal, armOutputIdleTimer, (chunk) =>
+            options.onOutput?.("stdout", chunk),
+          ),
+          readCommandOutput(child.stderr, outputCancellation.signal, armOutputIdleTimer, (chunk) =>
+            options.onOutput?.("stderr", chunk),
+          ),
           exited,
         ]);
         assertActive();
@@ -459,7 +468,7 @@ export async function createAxonSafehouseSession(
         if (
           !disabled &&
           options.purpose === "operation" &&
-          revision !== filesystemPreferencesRevision(context.paths)
+          boundaryRevision !== filesystemBoundaryRevision(context.paths)
         )
           throw axonSafehouseFailure("Axon Safehouse settings changed; retry the operation");
         if (timedOut) throw new Error(`timeout:${(timeoutMs ?? 0) / 1000}`);
