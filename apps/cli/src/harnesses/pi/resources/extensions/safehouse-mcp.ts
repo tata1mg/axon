@@ -1,6 +1,3 @@
-import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readlinkSync, realpathSync, symlinkSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -17,125 +14,16 @@ type McpCredentials = NonNullable<
   NonNullable<Parameters<typeof createMcpExtension>[0]>["credentials"]
 >;
 
-// Configuration subset of GIT_USER_PATHS and MCP_USER_PATHS in axon-safehouse/filesystem.ts.
-// These links preserve existing authentication lookups, not filesystem grants:
-// Seatbelt still checks the real target and enforces backend/user denials.
-const SHARED_HOME_PATHS = [
-  ".ssh",
-  ".gitconfig",
-  ".git-credentials",
-  ".config/git",
-  ".config/gh",
-  ".netrc",
-  ".config/mcp",
-];
-
-function isFileError(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code;
-}
-
-/** Walk only launcher-owned components; never follow an MCP-created directory symlink. */
-function privateTree(root: string, components: readonly string[]): string {
-  let directory = root;
-  for (const component of components) {
-    directory = join(directory, component);
-    try {
-      mkdirSync(directory, { mode: 0o700 });
-    } catch (error) {
-      if (!isFileError(error, "EEXIST")) throw error;
-    }
-    const info = lstatSync(directory);
-    if (
-      !info.isDirectory() ||
-      info.isSymbolicLink() ||
-      (process.getuid !== undefined && info.uid !== process.getuid())
-    ) {
-      throw new Error("Unsafe managed MCP directory; refusing to start the server.");
-    }
-    if ((info.mode & 0o777) !== 0o700) chmodSync(directory, 0o700);
-  }
-  return directory;
-}
-
-function linkSharedConfiguration(home: string, hostHome: string): void {
-  for (const entry of SHARED_HOME_PATHS) {
-    const destination = join(home, entry);
-    const target = join(hostHome, entry);
-    try {
-      symlinkSync(target, destination);
-    } catch (error) {
-      if (!isFileError(error, "EEXIST")) throw error;
-      // Never replace an MCP's files or accept a link to an unexpected host path.
-      if (!lstatSync(destination).isSymbolicLink() || readlinkSync(destination) !== target) {
-        throw new Error("Managed MCP configuration link changed; refusing to start the server.");
-      }
-    }
-  }
-}
-
 /**
- * Default stdio state to a persistent per-project/per-server home under Axon storage.
- * Changing HOME, rather than opening ~/.cache, also covers tools that ignore XDG variables.
- * This is compatibility isolation, not a separate security boundary between MCP servers.
+ * Stdio servers use the real HOME and the user's normal temp and cache locations, so
+ * credentials such as ~/.aws and ~/.npmrc resolve as they do outside Safehouse.
+ * Only local Chrome needs adjusted arguments.
  */
-export function managedMcpEntry(entry: McpEntry, cwd: string, agentDirectory: string): McpEntry {
-  if ("url" in entry.config) return entry;
-  const identity = createHash("sha256")
-    .update(JSON.stringify([cwd, entry.source, entry.name]))
-    .digest("hex");
-  const root = realpathSync(agentDirectory);
-  const server = privateTree(root, ["mcp-runtime", identity]);
-  const home = privateTree(server, ["home"]);
-  const cache = privateTree(home, [".cache"]);
-  const config = privateTree(home, [".config"]);
-  const data = privateTree(home, [".local", "share"]);
-  const state = privateTree(home, [".local", "state"]);
-  const temporary = privateTree(server, ["tmp"]);
-  // Native macOS libraries and browser downloaders do not necessarily use XDG either.
-  privateTree(home, ["Library", "Caches"]);
-  privateTree(home, ["Library", "Application Support"]);
-  linkSharedConfiguration(home, homedir());
-
-  const defaults: Record<string, string> = {
-    HOME: home,
-    // CoreFoundation/Chrome's Crashpad ignores HOME alone on macOS. Without this,
-    // a writable MCP profile can still crash while opening the real host Library.
-    ...(process.platform === "darwin" ? { CFFIXED_USER_HOME: home } : {}),
-    XDG_CACHE_HOME: cache,
-    XDG_CONFIG_HOME: config,
-    XDG_DATA_HOME: data,
-    XDG_STATE_HOME: state,
-    TMPDIR: temporary,
-    TMP: temporary,
-    TEMP: temporary,
-    npm_config_cache: join(cache, "npm"),
-    PIP_CACHE_DIR: join(cache, "pip"),
-    BUN_INSTALL_CACHE_DIR: join(cache, "bun"),
-    UV_CACHE_DIR: join(cache, "uv"),
-    UV_PYTHON_INSTALL_DIR: join(data, "uv", "python"),
-  };
+export function managedMcpEntry(entry: McpEntry): McpEntry {
+  if ("url" in entry.config || !usesSafehouseChrome(entry.config)) return entry;
   return {
     ...entry,
-    config: {
-      ...entry.config,
-      ...(usesSafehouseChrome(entry.config)
-        ? { args: chromeLaunchArguments(entry.config.args ?? []) }
-        : {}),
-      // Pi still resolves env templates/credential commands against its original
-      // environment, expands ~/ argv against the real home, and preserves cwd.
-      // Explicit per-server overrides win; they never confer new filesystem access.
-      env: {
-        // These are literal generated paths, not Pi environment templates.
-        ...Object.fromEntries(
-          Object.entries(defaults).map(([name, path]) => [name, path.replaceAll("$", () => "$$")]),
-        ),
-        // Preserve an explicit HOME template without treating it as a literal path.
-        ...(process.platform === "darwin" && entry.config.env?.["HOME"] !== undefined
-          ? { CFFIXED_USER_HOME: entry.config.env["HOME"] }
-          : {}),
-        ...entry.config.env,
-      },
-    },
+    config: { ...entry.config, args: chromeLaunchArguments(entry.config.args ?? []) },
   };
 }
 
@@ -276,11 +164,7 @@ export default async function safehouseMcp(pi: ExtensionAPI): Promise<void> {
           report(`MCP ${JSON.stringify(entry.name)}: ${CHROME_COMPATIBILITY_NOTICE}`);
         }
       }
-      return runtime.createDefaultTransport(
-        managedMcpEntry(entry, cwd, getAgentDir()),
-        cwd,
-        authProvider,
-      );
+      return runtime.createDefaultTransport(managedMcpEntry(entry), cwd, authProvider);
     },
   })(pi);
 
@@ -311,8 +195,7 @@ export default async function safehouseMcp(pi: ExtensionAPI): Promise<void> {
             "This MCP server is still inside Axon Safehouse. A browser launch failure does not " +
             "by itself prove that the profile directory is unwritable; inspect Chrome's launch " +
             "diagnostics as well. If Chromium's own sandbox is required, configure this server's " +
-            `${option} to connect to a separately managed, isolated browser, or use a remote browser MCP. ` +
-            "Axon has not granted access to your normal browser profile.",
+            `${option} to connect to a separately managed, isolated browser, or use a remote browser MCP.`,
         },
       ],
     };

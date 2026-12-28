@@ -1,13 +1,12 @@
-import { X509Certificate } from "node:crypto";
 import { rmSync } from "node:fs";
-// writeFile stays: sandbox profiles and CA bundles need exclusive create ("wx") and mode 0o400.
-import { mkdtemp, writeFile } from "node:fs/promises";
+// writeFile stays: sandbox profiles need exclusive create ("wx") and mode 0o400.
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { rootCertificates } from "node:tls";
 
-import { readCertificates } from "../launcher/certificates.ts";
+import { readCertificates, writeCombinedCertificates } from "../launcher/certificates.ts";
 import type { LaunchSpec } from "../launcher/contracts.ts";
+import { isProcessAlive } from "../logging/retention.ts";
 import type { AxonPaths } from "../product/paths.ts";
 import { privateDirectory } from "../sessions/files.ts";
 import { CHROMIUM_RUNTIME_RULES } from "./chromium.ts";
@@ -67,22 +66,36 @@ const SANDBOX_CA_VARIABLES = [
 ] as const;
 
 /**
- * Copy the configured company CAs into the sandbox and point every client at the copy.
- * Public roots are included because several of these variables replace, rather than
- * extend, the client's default trust store.
+ * Point every client at Axon's shared public roots + company CA bundle. Public roots are
+ * included because several of these variables replace, rather than extend, the client's
+ * default trust store.
  */
 export async function createSandboxCertificateEnvironment(
   environment: NodeJS.ProcessEnv,
-  temporary: string,
+  home: string,
 ): Promise<NodeJS.ProcessEnv> {
   const configuredCertificates = environment["NODE_EXTRA_CA_CERTS"];
   if (!configuredCertificates) return {};
-  const certificates = await readCertificates(configuredCertificates);
-  const publicRoots = rootCertificates.map((cert) => new X509Certificate(cert).toString().trim());
-  const certificatePath = join(temporary, "ca-certificates.pem");
-  const pem = `${[...new Set([...publicRoots, ...certificates])].join("\n")}\n`;
-  await writeFile(certificatePath, pem, { mode: 0o400, flag: "wx" });
-  return Object.fromEntries(SANDBOX_CA_VARIABLES.map((name) => [name, certificatePath]));
+  const path = await writeCombinedCertificates(
+    home,
+    await readCertificates(configuredCertificates),
+  );
+  return Object.fromEntries(SANDBOX_CA_VARIABLES.map((name) => [name, path]));
+}
+
+/**
+ * Crashed or killed launchers cannot dispose their run directory, which may hold a GitHub
+ * token snapshot. Directory names carry the launcher's PID, so remove those of dead ones.
+ */
+export async function removeAbandonedRuns(directories: readonly string[]): Promise<void> {
+  for (const directory of directories) {
+    for (const name of await readdir(directory).catch(() => [])) {
+      const pid = /^session-(\d+)-/.exec(name)?.[1];
+      if (pid === undefined || isProcessAlive(Number(pid))) continue;
+      // Best effort: a leftover directory must never prevent a launch.
+      await rm(join(directory, name), { recursive: true, force: true }).catch(() => {});
+    }
+  }
 }
 
 /** Verify/download once and share the immutable baseline across an Axon invocation. */
@@ -93,7 +106,8 @@ export async function createAxonSafehouseResources(
   const runtime = await ensureSafehouseRuntime(paths);
   const runs = join(paths.home, "axon-safehouse", "runs");
   await privateDirectory(runs);
-  const runDirectory = await mkdtemp(join(runs, "session-"));
+  await removeAbandonedRuns([runs, filesystemControlDirectories(paths).profiles]);
+  const runDirectory = await mkdtemp(join(runs, `session-${process.pid}-`));
   const profileDirectory = join(
     filesystemControlDirectories(paths).profiles,
     basename(runDirectory),
@@ -109,7 +123,7 @@ export async function createAxonSafehouseResources(
     );
     const certificateEnvironment = await createSandboxCertificateEnvironment(
       environment,
-      temporary,
+      paths.home,
     );
     let disposed = false;
     return {
@@ -400,7 +414,6 @@ export async function createAxonSafehouseLaunchSpec(
         ...axonSafehouseEnvironment(
           purpose === "session" ? source : createAxonSafehouseHelperEnvironment(source),
           home,
-          temporary,
           proxy?.authenticatedUrl,
           purpose === "session" || purpose === "operation",
         ),

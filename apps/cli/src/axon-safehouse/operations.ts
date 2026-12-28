@@ -71,11 +71,62 @@ try {
 }
 `;
 
+// Must stay well below the extension's AXON_SAFEHOUSE_OPERATION_IDLE_TIMEOUT_MS.
+const HEARTBEAT_MS = 15_000;
+
+/**
+ * Newline-delimited JSON: `output` and `heartbeat` records, then one `result` or `error`.
+ * Heartbeats keep silent or queued commands connected; streamed output survives a timeout.
+ */
+function streamShellOperation(
+  requestSignal: AbortSignal,
+  heartbeatMs: number,
+  run: (signal: AbortSignal, output: (data: string) => void) => Promise<Record<string, unknown>>,
+): Response {
+  const cancellation = new AbortController();
+  const signal = AbortSignal.any([requestSignal, cancellation.signal]);
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (record: Record<string, unknown>): void => {
+        if (!signal.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(record)}\n`));
+      };
+      // The first record also sends the response headers before the command starts.
+      send({ type: "heartbeat" });
+      const heartbeat = setInterval(() => send({ type: "heartbeat" }), heartbeatMs);
+      // Not returned: a pending start() would hold back the stream.
+      void run(signal, (data) => {
+        if (data) send({ type: "output", data });
+      })
+        .then(
+          (result) => send({ type: "result", ...result }),
+          (error: unknown) =>
+            send({
+              type: "error",
+              error: error instanceof Error ? error.message : "Axon Safehouse operation failed",
+            }),
+        )
+        .finally(() => {
+          clearInterval(heartbeat);
+          if (!cancellation.signal.aborted) controller.close();
+        });
+    },
+    // Pi disconnected: stop the command instead of leaving it running unattended.
+    cancel() {
+      cancellation.abort();
+    },
+  });
+  return new Response(body, {
+    headers: { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" },
+  });
+}
+
 /** The parent supplies the executable, environment and project; Pi can request only known operations. */
 export function createAxonSafehouseOperations(
   axonSafehouse: AxonSafehouseSession,
   specification: LaunchSpec,
   paths: AxonPaths,
+  heartbeatMs = HEARTBEAT_MS,
 ): (request: Request) => Promise<Response> {
   const node = Bun.which("node", { PATH: specification.environment["PATH"] ?? "/usr/bin:/bin" });
   let toolsModule: Promise<string> | undefined;
@@ -84,10 +135,10 @@ export function createAxonSafehouseOperations(
   // Preserve the native file-mutation queue across workers by serializing mutations in the parent.
   let mutations = Promise.resolve();
 
-  const withOperationSlot = async (
+  const withOperationSlot = async <Result>(
     signal: AbortSignal,
-    operation: () => Promise<Response>,
-  ): Promise<Response> => {
+    operation: () => Promise<Result>,
+  ): Promise<Result> => {
     signal.throwIfAborted();
     // Keep at most eight workers active, but queue bursts of parallel tool calls instead of failing.
     if (activeOperations < 8) {
@@ -148,35 +199,57 @@ export function createAxonSafehouseOperations(
           { headers: { "Cache-Control": "no-store" } },
         );
       }
+      if (operation.tool === "shell") {
+        const shell = shellSchema.parse(operation.input);
+        return streamShellOperation(request.signal, heartbeatMs, (signal, output) =>
+          withOperationSlot(signal, async () => {
+            // One decoder per pipe: a character split across chunks must not be corrupted.
+            const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
+            const result = await axonSafehouse.run(
+              {
+                executable: shell.shellPath ?? "/bin/bash",
+                arguments: ["-c", shell.command],
+                // No caller-provided environment, relay capability or host credentials enter a worker.
+                environment: specification.environment,
+                cwd: operation.cwd,
+              },
+              {
+                purpose: "operation",
+                signal,
+                onOutput: (stream, chunk) =>
+                  output(decoders[stream].decode(chunk, { stream: true })),
+                ...(shell.timeout === undefined ? {} : { timeoutMs: shell.timeout * 1000 }),
+              },
+            );
+            output(decoders.stdout.decode() + decoders.stderr.decode());
+            const denied = isFilesystemAccessDenied(result.stderr);
+            const accessRequest = denied
+              ? await reviewDenial("shell", operation.input, result.stderr)
+              : undefined;
+            if (denied && !accessRequest) output(`\n${REVIEW_UNAVAILABLE}`);
+            return {
+              exitCode: result.exitCode,
+              signalCode: result.signalCode,
+              ...(accessRequest ? { accessRequest } : {}),
+            };
+          }),
+        );
+      }
       const execute = async (): Promise<Response> => {
-        let executable: string;
-        let argumentsVector: readonly string[];
-        let stdin: string | undefined;
-        let timeoutMs: number | undefined = 300_000;
-        if (operation.tool === "shell") {
-          const shell = shellSchema.parse(operation.input);
-          executable = shell.shellPath ?? "/bin/bash";
-          argumentsVector = ["-c", shell.command];
-          timeoutMs = shell.timeout === undefined ? undefined : shell.timeout * 1000;
-        } else {
-          if (!node)
-            throw axonSafehouseFailure("Node.js is required for Axon Safehouse file operations");
-          // Compiled launchers cannot reliably resolve bare packages from Pi's bundle.
-          // Use the same managed SDK entry as restore, never project dependencies.
-          toolsModule ??= realpath(
-            join(
-              managedPiDirectory(paths, resolveConfiguredPiVersion(specification.environment)),
-              "node_modules/@earendil-works/pi-coding-agent/dist/index.js",
-            ),
-          ).then((path) => pathToFileURL(path).href);
-          executable = node;
-          argumentsVector = ["--input-type=module", "--eval", FILE_TOOL_RUNNER, await toolsModule];
-          stdin = JSON.stringify(operation);
-        }
+        if (!node)
+          throw axonSafehouseFailure("Node.js is required for Axon Safehouse file operations");
+        // Compiled launchers cannot reliably resolve bare packages from Pi's bundle.
+        // Use the same managed SDK entry as restore, never project dependencies.
+        toolsModule ??= realpath(
+          join(
+            managedPiDirectory(paths, resolveConfiguredPiVersion(specification.environment)),
+            "node_modules/@earendil-works/pi-coding-agent/dist/index.js",
+          ),
+        ).then((path) => pathToFileURL(path).href);
         const result = await axonSafehouse.run(
           {
-            executable,
-            arguments: argumentsVector,
+            executable: node,
+            arguments: ["--input-type=module", "--eval", FILE_TOOL_RUNNER, await toolsModule],
             // No caller-provided environment, relay capability or host credentials enter a worker.
             environment: specification.environment,
             cwd: operation.cwd,
@@ -184,25 +257,16 @@ export function createAxonSafehouseOperations(
           {
             purpose: "operation",
             signal: request.signal,
-            ...(stdin === undefined ? {} : { stdin }),
-            ...(timeoutMs === undefined ? {} : { timeoutMs }),
+            stdin: JSON.stringify(operation),
+            timeoutMs: 300_000,
           },
         );
         const denied = isFilesystemAccessDenied(result.stderr);
         const accessRequest =
-          denied && (operation.tool === "shell" || result.exitCode !== 0)
+          denied && result.exitCode !== 0
             ? await reviewDenial(operation.tool, operation.input, result.stderr)
             : undefined;
         const reviewNote = denied && !accessRequest ? `\n${REVIEW_UNAVAILABLE}` : "";
-        if (operation.tool === "shell")
-          return Response.json(
-            {
-              ...result,
-              stderr: result.stderr + reviewNote,
-              ...(accessRequest ? { accessRequest } : {}),
-            },
-            { headers: { "Cache-Control": "no-store" } },
-          );
         if (result.exitCode !== 0)
           return Response.json(
             {

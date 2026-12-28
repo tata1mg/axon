@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { rootCertificates } from "node:tls";
 
 import { createSandboxCertificateEnvironment } from "../src/axon-safehouse/launch.ts";
@@ -22,31 +22,32 @@ describe("Axon Safehouse CA environment", () => {
     expect(await createSandboxCertificateEnvironment({}, root)).toEqual({});
   });
 
-  test("points git and every other client at the sandbox copy of the CA bundle", async () => {
-    // Mirrors a CA path that the sandbox cannot read, e.g. ~/certs/combined_certs.pem.
-    const outside = join(root, "outside.pem");
-    await writeFile(outside, companyCA);
-    const temporary = join(root, "tmp");
-    await Bun.$`mkdir -p ${temporary}`;
-
+  test("points git and every other client at Axon's shared CA bundle", async () => {
+    const configured = join(root, "company.pem");
+    await writeFile(configured, companyCA);
     const environment = await createSandboxCertificateEnvironment(
-      { NODE_EXTRA_CA_CERTS: outside, SSL_CERT_FILE: outside },
-      temporary,
+      { NODE_EXTRA_CA_CERTS: configured, SSL_CERT_FILE: configured },
+      root,
     );
 
-    const copy = join(temporary, "ca-certificates.pem");
+    const bundle = environment["NODE_EXTRA_CA_CERTS"] ?? "";
+    expect(dirname(bundle)).toBe(join(root, "certs"));
     expect(environment).toEqual({
-      NODE_EXTRA_CA_CERTS: copy,
-      SSL_CERT_FILE: copy,
-      CURL_CA_BUNDLE: copy,
-      REQUESTS_CA_BUNDLE: copy,
+      NODE_EXTRA_CA_CERTS: bundle,
+      SSL_CERT_FILE: bundle,
+      CURL_CA_BUNDLE: bundle,
+      REQUESTS_CA_BUNDLE: bundle,
       // Git ignores the variables above and would otherwise follow http.sslCAInfo.
-      GIT_SSL_CAINFO: copy,
+      GIT_SSL_CAINFO: bundle,
     });
-    expect((await stat(copy)).mode & 0o777).toBe(0o400);
+    // The launcher's own bundle is already combined, so it is reused, not duplicated.
+    expect(
+      await createSandboxCertificateEnvironment({ NODE_EXTRA_CA_CERTS: bundle }, root),
+    ).toEqual(environment);
+    expect(await readdir(join(root, "certs"))).toHaveLength(1);
   });
 
-  test("the sandbox copy keeps public roots so replacing a default trust store is safe", async () => {
+  test("the bundle keeps public roots so replacing a default trust store is safe", async () => {
     const outside = join(root, "outside.pem");
     await writeFile(outside, companyCA);
     const environment = await createSandboxCertificateEnvironment(

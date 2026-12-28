@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import {
@@ -35,6 +36,8 @@ import {
 
 const ENTRY_TYPE = "axon-status";
 const AXON_SAFEHOUSE_REQUEST_TIMEOUT_MS = 5_000;
+// Silence on the operation connection, not command duration: the launcher sends heartbeats.
+const AXON_SAFEHOUSE_OPERATION_IDLE_TIMEOUT_MS = 10 * 60_000;
 // Keep this bus contract in sync with axon-auth.ts; both extensions ship standalone.
 const AXON_SAFEHOUSE_EDITOR_CHANNEL = "axon:axon-safehouse-editor";
 // Keep this bus contract in sync with session-backup/index.ts; this extension ships standalone.
@@ -1004,33 +1007,110 @@ async function openFilesystemAccessReview(
   });
 }
 
+type AxonSafehouseOperationResult = {
+  type?: string;
+  data?: string;
+  accessRequest?: unknown;
+  error?: unknown;
+  stdout?: string;
+  stderr?: string;
+} | null;
+
+/**
+ * Uses node:http because Pi's global fetch aborts after httpIdleTimeoutMs, a limit meant for
+ * model requests. Shell output arrives as newline-delimited JSON; other tools reply with JSON.
+ */
+function postAxonSafehouseOperation(
+  config: { origin: string; capability: string },
+  payload: unknown,
+  signal: AbortSignal | undefined,
+  onOutput: ((data: string) => void) | undefined,
+): Promise<{ ok: boolean; result: AxonSafehouseOperationResult }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      new URL("/_axon/axon-safehouse/execute", config.origin),
+      {
+        method: "POST",
+        agent: false,
+        headers: {
+          Authorization: `Bearer ${config.capability}`,
+          "Content-Type": "application/json",
+        },
+        ...(signal ? { signal } : {}),
+      },
+      (response) => {
+        const ok = response.statusCode === 200;
+        const streamed = response.headers["content-type"]?.startsWith("application/x-ndjson");
+        const parts: string[] = [];
+        let pending = "";
+        let final: AxonSafehouseOperationResult | undefined;
+        response.setEncoding("utf8");
+        response.on("data", (text: string) => {
+          if (!streamed) {
+            parts.push(text);
+            return;
+          }
+          try {
+            const lines = (pending + text).split("\n");
+            pending = lines.pop() ?? "";
+            for (const line of lines) {
+              const record = JSON.parse(line) as NonNullable<AxonSafehouseOperationResult>;
+              if (record.type === "output") onOutput?.(record.data ?? "");
+              else if (record.type !== "heartbeat") final = record;
+            }
+          } catch (error) {
+            reject(error);
+            request.destroy();
+          }
+        });
+        // Node reports a dropped connection as "aborted", which Pi would show as a user cancel.
+        response.on("error", (cause) =>
+          reject(new Error("Axon stopped before the operation finished", { cause })),
+        );
+        response.on("end", () => {
+          try {
+            if (streamed) {
+              if (!final) throw new Error("Axon stopped before the operation finished");
+              resolve({ ok: ok && final.type === "result", result: final });
+              return;
+            }
+            const result = JSON.parse(parts.join("")) as AxonSafehouseOperationResult;
+            // A launcher from before streaming (extensions reloaded after an update) replies at once.
+            if (ok && onOutput) onOutput((result?.stdout ?? "") + (result?.stderr ?? ""));
+            resolve({ ok, result });
+          } catch (error) {
+            reject(error);
+          }
+        });
+      },
+    );
+    request.setTimeout(AXON_SAFEHOUSE_OPERATION_IDLE_TIMEOUT_MS, () => {
+      reject(new Error("Axon stopped responding to a Safehouse operation"));
+      request.destroy();
+    });
+    request.on("error", reject);
+    request.end(JSON.stringify(payload));
+  });
+}
+
+/** Shell operations pass onOutput and receive all output and review notes through it. */
 async function requestAxonSafehouseOperation(
   tool: string,
   input: unknown,
   cwd: string,
   signal?: AbortSignal,
   onAccessRequest?: (id: string) => Promise<AxonSafehouseAccessReview>,
+  onOutput?: (data: string) => void,
   retryAttempt = false,
 ): Promise<unknown> {
   const config = authRelayConfiguration();
   if (!config) throw new Error("The parent-owned Axon Safehouse operation relay is unavailable");
-  const response = await fetch(new URL("/_axon/axon-safehouse/execute", config.origin), {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${config.capability}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ tool, input, cwd }),
-    ...(signal ? { signal } : {}),
-    redirect: "error",
-    cache: "no-store",
-  });
-  const result = (await response.json()) as {
-    accessRequest?: unknown;
-    error?: unknown;
-    stdout?: string;
-    stderr?: string;
-  } | null;
+  const { ok, result } = await postAxonSafehouseOperation(
+    config,
+    { tool, input, cwd },
+    signal,
+    onOutput,
+  );
   let review: string | undefined;
   if (typeof result?.accessRequest === "string" && /^[a-f0-9-]{36}$/.test(result.accessRequest)) {
     const decision = retryAttempt
@@ -1041,24 +1121,12 @@ async function requestAxonSafehouseOperation(
     // The parent confirms a complete live grant. Retry through the same sandboxed
     // relay once, without another review; the prompt warns about repeated side effects.
     if (saved && decision.retry === true && tool !== "denial") {
-      const retried = await requestAxonSafehouseOperation(
-        tool,
-        input,
-        cwd,
-        signal,
-        undefined,
-        true,
+      // The denied attempt's output is already shown; separate it from the retry's.
+      onOutput?.(
+        `\n[Safehouse access review: ${decision.summary ?? "allowed (saved for this project)"}. ` +
+          "Retried automatically once.]\n",
       );
-      if (tool !== "shell") return retried;
-      const shellResult = retried as { stdout: string; stderr: string; exitCode: number };
-      return {
-        ...shellResult,
-        // Keep output from any work completed before the original access denial.
-        stdout: (result.stdout ?? "") + shellResult.stdout,
-        stderr:
-          `[Safehouse access review: ${decision.summary ?? "allowed (saved for this project)"}. ` +
-          `Retried automatically once.]\n${shellResult.stderr}`,
-      };
+      return requestAxonSafehouseOperation(tool, input, cwd, signal, undefined, onOutput, true);
     }
     review = retryAttempt
       ? "[Safehouse access review: the automatic retry encountered another access denial. " +
@@ -1075,14 +1143,13 @@ async function requestAxonSafehouseOperation(
         ...(decision.summary ? { accessSummary: decision.summary } : {}),
       };
   }
-  if (!response.ok)
+  if (!ok)
     throw new Error(
       [typeof result?.error === "string" ? result.error : "Axon Safehouse operation failed", review]
         .filter(Boolean)
         .join("\n"),
     );
-  if (review && tool === "shell")
-    return { ...result, stderr: `${result?.stderr ?? ""}\n${review}` };
+  if (review) onOutput?.(`\n${review}`);
   return result;
 }
 
@@ -1094,20 +1161,25 @@ export function createAxonSafehouseShellOperations(
   if (process.env["PI_AXON_SAFEHOUSE_OPERATIONS"] !== "1") return undefined;
   return {
     async exec(command, cwd, options) {
-      const result = (await requestAxonSafehouseOperation(
-        "shell",
-        {
-          command,
-          ...(shellPath ? { shellPath } : {}),
-          ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
-        },
-        cwd,
-        options.signal,
-        onAccessRequest,
-      )) as { exitCode: number; stdout: string; stderr: string };
-      options.onData(Buffer.from(result.stdout));
-      options.onData(Buffer.from(result.stderr));
-      return { exitCode: result.exitCode };
+      try {
+        const result = (await requestAxonSafehouseOperation(
+          "shell",
+          {
+            command,
+            ...(shellPath ? { shellPath } : {}),
+            ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
+          },
+          cwd,
+          options.signal,
+          onAccessRequest,
+          (data) => options.onData(Buffer.from(data)),
+        )) as { exitCode: number };
+        return { exitCode: result.exitCode };
+      } catch (error) {
+        // Pi recognizes "aborted" and "timeout:<seconds>" and keeps the output received so far.
+        if (options.signal?.aborted) throw new Error("aborted", { cause: error });
+        throw error;
+      }
     },
   };
 }

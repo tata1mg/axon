@@ -4,7 +4,7 @@ import { axonSafehouseEnvironment } from "../src/axon-safehouse/environment.ts";
 
 function provisioning(source: NodeJS.ProcessEnv) {
   // Provisioning (npm ci, pi install) does not inherit the application environment.
-  return axonSafehouseEnvironment(source, "/home/user", "/run/tmp", undefined, false);
+  return axonSafehouseEnvironment(source, "/home/user", undefined, false);
 }
 
 describe("Axon Safehouse npm registry environment", () => {
@@ -33,5 +33,30 @@ describe("Axon Safehouse npm registry environment", () => {
         false,
       );
     }
+  });
+});
+
+describe("Axon Safehouse temp and cache locations", () => {
+  const names = [
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "XDG_CACHE_HOME",
+    "npm_config_cache",
+    "PIP_CACHE_DIR",
+    "BUN_INSTALL_CACHE_DIR",
+    "UV_CACHE_DIR",
+    "UV_PYTHON_INSTALL_DIR",
+  ];
+
+  test.each([true, false])("never redirects them (application environment: %p)", (inherit) => {
+    const defaults = axonSafehouseEnvironment({}, "/home/user", undefined, inherit);
+    for (const name of names) expect(defaults[name]).toBeUndefined();
+    expect(defaults["HOME"]).toBe("/home/user");
+
+    const source = Object.fromEntries(names.map((name) => [name, `/custom/${name}`]));
+    expect(axonSafehouseEnvironment(source, "/home/user", undefined, inherit)).toMatchObject(
+      source,
+    );
   });
 });

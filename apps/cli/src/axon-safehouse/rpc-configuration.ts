@@ -26,6 +26,7 @@ const READ_COMMANDS = new Set([
   "get_messages",
   "get_commands",
 ]);
+const MAX_TIMER_MS = 2 ** 31 - 1;
 const DIALOG_METHODS = new Set(["select", "input", "confirm", "editor"]);
 const stateSchema = z.object({
   sessionId: z.uuid(),
@@ -90,7 +91,15 @@ export function createAxonSafehouseRpcTransport(options: {
     string,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
-  const childDialogs = new Set<string>();
+  // Pi closes expired and cancelled dialogs without telling anyone, so waiting for the
+  // client's reply alone would leave them open here forever. Values are expiry timers.
+  const childDialogs = new Map<string, ReturnType<typeof setTimeout> | undefined>();
+  let dialogsChanged = Promise.withResolvers<void>();
+  // Dialogs the still-running turn raised during an access review, shown once it is answered.
+  const heldDialogs = new Map<
+    string,
+    { readonly record: RpcRecord; readonly expiresAt?: number }
+  >();
   const waitingReads: RpcRecord[] = [];
   let input: Bun.FileSink | undefined;
   let outputDone = Promise.resolve();
@@ -105,6 +114,55 @@ export function createAxonSafehouseRpcTransport(options: {
   const emit = (record: RpcRecord): void => {
     if (lifetime.signal.aborted || process.stdout.destroyed) return;
     process.stdout.write(`${JSON.stringify(record)}\n`);
+  };
+  const closeChildDialogs = (ids: Iterable<string>): void => {
+    for (const id of [...ids]) {
+      clearTimeout(childDialogs.get(id));
+      childDialogs.delete(id);
+    }
+    dialogsChanged.resolve();
+    dialogsChanged = Promise.withResolvers();
+  };
+  const openChildDialog = (id: string, timeout: unknown): void => {
+    const timer =
+      typeof timeout === "number" && timeout > 0
+        ? setTimeout(() => closeChildDialogs([id]), Math.min(timeout, MAX_TIMER_MS))
+        : undefined;
+    timer?.unref();
+    childDialogs.set(id, timer);
+  };
+  const holdDialog = (id: string, record: RpcRecord): void => {
+    const timeout = record["timeout"];
+    heldDialogs.set(id, {
+      record,
+      ...(typeof timeout === "number" && timeout > 0 ? { expiresAt: Date.now() + timeout } : {}),
+    });
+  };
+  /** Pi's own deadline keeps running while a dialog is held, so show only the time left. */
+  const showHeldDialogs = (): void => {
+    for (const [id, { record, expiresAt }] of heldDialogs) {
+      const timeout = expiresAt === undefined ? undefined : expiresAt - Date.now();
+      if (timeout !== undefined && timeout <= 0) continue;
+      openChildDialog(id, timeout);
+      emit(timeout === undefined ? record : { ...record, timeout });
+    }
+    heldDialogs.clear();
+  };
+  /**
+   * Only dialogs with a deadline are waited for. Others (login cards, menus) may already have
+   * been cancelled silently, notably by the review itself, and could hold it up indefinitely.
+   */
+  const timedDialogsClosed = async (signal: AbortSignal): Promise<void> => {
+    const aborted = Promise.withResolvers<void>();
+    const abort = () => aborted.resolve();
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      while (!signal.aborted && [...childDialogs.values()].some((timer) => timer !== undefined))
+        await Promise.race([dialogsChanged.promise, aborted.promise]);
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+    signal.throwIfAborted();
   };
   const notify = (message: string, notifyType = "info"): void => {
     emit({ type: "extension_ui_request", id: randomUUID(), method: "notify", message, notifyType });
@@ -232,7 +290,9 @@ export function createAxonSafehouseRpcTransport(options: {
   };
 
   const stopAccessReviews = registerFilesystemAccessReviewer(options.paths, async (id, signal) => {
-    if (editing || restoring || !input || childDialogs.size > 0)
+    // Parallel tools may be asking for something else; take turns instead of refusing.
+    await timedDialogsClosed(AbortSignal.any([signal, lifetime.signal]));
+    if (editing || restoring || !input)
       throw new Error("Finish the current approval dialog before reviewing filesystem access");
     const controller = new AbortController();
     const reviewSignal = AbortSignal.any([signal, lifetime.signal, controller.signal]);
@@ -252,6 +312,7 @@ export function createAxonSafehouseRpcTransport(options: {
       reviewingAccess = false;
       editing = false;
       if (editor === controller) editor = undefined;
+      showHeldDialogs();
     }
   });
 
@@ -346,7 +407,7 @@ export function createAxonSafehouseRpcTransport(options: {
         if (dialog?.id === id) dialog.resolve(command);
         return; // Late, duplicate and fabricated approvals must never reach the child.
       }
-      if (typeof id === "string") childDialogs.delete(id);
+      if (typeof id === "string") closeChildDialogs([id]);
       if (input) send(command);
       return;
     }
@@ -453,11 +514,22 @@ export function createAxonSafehouseRpcTransport(options: {
       typeof id === "string" &&
       DIALOG_METHODS.has(String(record["method"]))
     ) {
+      // The agent keeps working during an access review; declining here would tell it that the
+      // user refused something they never saw. The settings editor is about to restart Pi.
+      if (reviewingAccess) {
+        holdDialog(id, record);
+        return;
+      }
       if (editing || restoring) {
         if (input) send({ type: "extension_ui_response", id, cancelled: true });
         return;
       }
-      childDialogs.add(id);
+      openChildDialog(id, record["timeout"]);
+    }
+    // A finished or cancelled turn has no dialogs left.
+    if (record["type"] === "agent_settled") {
+      heldDialogs.clear();
+      closeChildDialogs(childDialogs.keys());
     }
     emit(record);
   };
@@ -545,7 +617,8 @@ export function createAxonSafehouseRpcTransport(options: {
       for (const pending of privateRequests.values()) pending.reject(error);
       for (const command of forwarded.values()) respond(command, error.message);
       forwarded.clear();
-      childDialogs.clear();
+      heldDialogs.clear();
+      closeChildDialogs(childDialogs.keys());
       if (restarting) restoring = true;
       else {
         editor?.abort();

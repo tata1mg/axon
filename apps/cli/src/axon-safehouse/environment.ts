@@ -50,6 +50,17 @@ const PASSTHROUGH = [
   "FORCE_COLOR",
   "COLUMNS",
   "LINES",
+  // Use the user's normal temp, cache and toolchain locations. Unset ones stay unset, so
+  // each tool falls back to its own default under the real home.
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "XDG_CACHE_HOME",
+  "npm_config_cache",
+  "PIP_CACHE_DIR",
+  "BUN_INSTALL_CACHE_DIR",
+  "UV_CACHE_DIR",
+  "UV_PYTHON_INSTALL_DIR",
   "SDKROOT",
   "DEVELOPER_DIR",
   // Non-secret RPC client markers are needed for dialog recovery and model selection.
@@ -126,7 +137,6 @@ function isCredentialFreeUrl(value: string): boolean {
 export function axonSafehouseEnvironment(
   source: NodeJS.ProcessEnv,
   home: string,
-  temporary: string,
   proxyUrl: string | undefined,
   inheritApplicationEnvironment = false,
 ): NodeJS.ProcessEnv {
@@ -151,15 +161,6 @@ export function axonSafehouseEnvironment(
     .filter((entry) => isAbsolute(entry))
     .join(":");
   environment["SHELL"] = "/bin/sh";
-  environment["TMPDIR"] = temporary;
-  environment["TMP"] = temporary;
-  environment["TEMP"] = temporary;
-  environment["XDG_CACHE_HOME"] = `${temporary}/cache`;
-  environment["npm_config_cache"] = `${temporary}/npm-cache`;
-  environment["PIP_CACHE_DIR"] = `${temporary}/pip-cache`;
-  environment["BUN_INSTALL_CACHE_DIR"] = `${temporary}/bun-cache`;
-  environment["UV_CACHE_DIR"] = `${temporary}/uv-cache`;
-  environment["UV_PYTHON_INSTALL_DIR"] = `${temporary}/uv-python`;
   // An empty user blocklist leaves networking untouched, including corporate proxies.
   // Opt-in filtering is best-effort: clients that bypass HTTP proxies remain unrestricted.
   if (proxyUrl) {
