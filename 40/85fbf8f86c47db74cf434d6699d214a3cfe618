@@ -1,0 +1,66 @@
+apps/cli/README.md
+  h_dc688f708c4675 207-213
+apps/cli/package.json
+  h_dc688f708c4675 75
+apps/cli/src/cli/commands/custom-run-registry.ts
+  h_dc688f708c4675 1-182
+apps/cli/src/cli/commands/custom-run.ts
+  h_dc688f708c4675 1-1507
+apps/cli/src/cli/dispatch.ts
+  h_dc688f708c4675 27,102-116
+apps/cli/src/harnesses/pi/installation.ts
+  h_dc688f708c4675 333-334
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  h_dc688f708c4675 54-55
+apps/cli/src/harnesses/pi/resources/extensions/custom-agents.ts
+  h_dc688f708c4675 1-851
+apps/cli/src/harnesses/pi/resources/extensions/custom-run.d.mts
+  h_dc688f708c4675 1-53
+apps/cli/src/harnesses/pi/resources/extensions/custom-run.mjs
+  h_dc688f708c4675 1-918
+apps/cli/src/harnesses/pi/resources/extensions/custom-workflows.ts
+  h_dc688f708c4675 1-2151
+apps/cli/src/harnesses/pi/resources/extensions/subagent-provider.ts
+  h_dc688f708c4675 1-775
+apps/cli/src/harnesses/pi/resources/extensions/terminal-permissions.d.mts
+  h_dc688f708c4675 1-2
+apps/cli/src/harnesses/pi/resources/extensions/terminal-permissions.mjs
+  h_dc688f708c4675 2-6,8,10-12,16-17
+apps/cli/src/harnesses/pi/resources/extensions/terminal-permissions.ts
+  h_dc688f708c4675 261-305
+apps/cli/src/harnesses/pi/settings-defaults.ts
+  h_dc688f708c4675 59-71
+apps/cli/src/product/manifest.ts
+  h_dc688f708c4675 17-25,47-49,154-177,224,241-247,269-272,333-348,379
+apps/cli/tests/custom-definitions.test.ts
+  h_dc688f708c4675 1-340
+apps/cli/tests/custom-run-e2e.test.ts
+  h_dc688f708c4675 1-783
+apps/cli/tests/custom-run.test.ts
+  h_dc688f708c4675 1-1048
+apps/cli/tests/custom-workflow-steps.test.ts
+  h_dc688f708c4675 1-1046
+apps/cli/tests/launcher.test.ts
+  h_dc688f708c4675 367-374
+apps/cli/tests/pi-client-config.test.ts
+  h_dc688f708c4675 308,401-406
+apps/cli/tests/pi-package-setup.test.ts
+  h_dc688f708c4675 240-245,1029-1032
+apps/cli/tests/pi-settings-defaults.test.ts
+  h_dc688f708c4675 72,143-144,211,233,261
+apps/cli/tsconfig.json
+  h_dc688f708c4675 3-7
+bun.lock
+  h_dc688f708c4675 49,270-271,402-403
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4085fbf8f86c47db74cf434d6699d214a3cfe618",
+  "prompts": {},
+  "humans": {
+    "h_dc688f708c4675": {
+      "author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
