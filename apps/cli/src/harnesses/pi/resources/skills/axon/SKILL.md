@@ -185,8 +185,9 @@ Start with `axon doctor` and `axon --version`, then match the symptom:
 - **Using Axon from Orca (beta)**: `axon setup orca`, then paste the printed command into
   **Settings → Agents → Pi → Command**. Select **Chat** for a native tab or **CLI** for
   a terminal, then launch **Pi**. On macOS, quit Orca and reopen with
-  **`~/Applications/Orca (Axon).app`** to point History at Axon’s transcripts. Select
-  **Agent Session History → All** and refresh; scoped views can miss Axon sessions.
+  **`~/Applications/Orca (Axon).app`** so `/mcp` can see Axon’s configured servers
+  and **Agent Session History → All** can find Axon’s transcripts. Scoped history views
+  may miss Axon sessions. Use `/axon-hub` to manage the MCP config.
   On macOS, setup also turns off Orca telemetry and diagnostics for every Orca launch
   (`launchctl setenv` plus a LaunchAgent). Confirm in Orca **Settings → Privacy**: the usage
   data switch is greyed out with an `ORCA_TELEMETRY_DISABLED` note. Setup does not change

@@ -68,7 +68,7 @@ export async function runOrcaSetup(
   if (process.platform === "darwin") {
     try {
       if (orcaApp !== undefined)
-        launcher = await ensureOrcaLauncher(userHome, paths.piSessions, orcaApp);
+        launcher = await ensureOrcaLauncher(userHome, paths.piMcpDirectory, orcaApp);
     } catch (error) {
       if (error instanceof LauncherError) throw error;
       throw new LauncherError(
@@ -101,12 +101,13 @@ export async function runOrcaSetup(
   console.log("Then launch Pi as Chat or CLI. To undo, reset that Command.");
   console.log("");
   if (launcher !== undefined) {
-    console.log(`History:   quit Orca (Cmd+Q), open ${tilde(launcher)}, then History → All.`);
+    console.log(`MCP & History: quit Orca (Cmd+Q), then open ${tilde(launcher)}.`);
   } else {
     const where = process.platform === "darwin" ? "Orca.app not found; " : "";
-    const env = shellQuote(`PI_CODING_AGENT_DIR=${paths.piSessions}`);
-    console.log(`History:   ${where}start Orca with ${env}, then History → All.`);
+    const env = shellQuote(`PI_CODING_AGENT_DIR=${paths.piMcpDirectory}`);
+    console.log(`MCP & History: ${where}start Orca with ${env}.`);
   }
+  console.log("In Orca, check /mcp and History → All.");
   if (telemetry === undefined) {
     console.log(
       "Telemetry: start Orca with ORCA_TELEMETRY_DISABLED=1 ORCA_DIAGNOSTICS_DISABLED=1.",
