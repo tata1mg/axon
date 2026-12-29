@@ -1,0 +1,21 @@
+apps/cli/src/harnesses/pi/installation.ts
+  s_f06eba49e04747::t_c48ef2fd7ec72b 333-334
+apps/cli/src/product/manifest.ts
+  s_f06eba49e04747::t_3716e9bb0a2d68 224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "28c687d5c820dc72ad4393573f74712114a0bfd8",
+  "prompts": {},
+  "sessions": {
+    "s_f06eba49e04747": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "521928",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
