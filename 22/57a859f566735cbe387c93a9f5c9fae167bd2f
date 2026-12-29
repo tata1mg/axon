@@ -1,0 +1,38 @@
+apps/cli/src/product/manifest.ts
+  s_f06eba49e04747::t_525ecce7daec61 224
+apps/cli/src/harnesses/pi/resources/extensions/custom-agents.ts
+  s_f06eba49e04747::t_5ea1311b4b4af5 726
+  s_f06eba49e04747::t_8466b7da3da774 11,265,271,494,506-507,517,532,542,574,615-618,621-622,658,675,681,693,765,776-879,885,891,898,905,911,916,925,940,942-943,951-952
+apps/cli/src/harnesses/pi/resources/extensions/subagent-provider.ts
+  s_f06eba49e04747::t_11744af9351e0d 418-425
+  s_f06eba49e04747::t_d9902cd82d7cf3 459,642,666,701,773-774
+apps/cli/src/harnesses/pi/resources/extensions/custom-workflows.ts
+  s_f06eba49e04747::t_a646a2ba267ac5 1370
+  s_f06eba49e04747::t_1017afbace763e 219,1040,1361,1432,1817,1823,1858,1933,2027,2038,2060,2149
+apps/cli/src/cli/commands/custom-run.ts
+  s_f06eba49e04747::t_27aa0dfe5f3abe 134,141-142,366-368,370
+apps/cli/tests/custom-definitions.test.ts
+  s_f06eba49e04747::t_6b724664c42f69 285,317,320
+  s_f06eba49e04747::t_ca6497a1f2f12f 282-283
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_f06eba49e04747::t_87c6f758a76e3e 41-42
+apps/cli/tests/custom-run-e2e.test.ts
+  s_f06eba49e04747::t_0f9255ddb5137b 476,483-490,499,502-503,531,589
+  s_f06eba49e04747::t_2177cdbe97d158 83,530
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2257a859f566735cbe387c93a9f5c9fae167bd2f",
+  "prompts": {},
+  "sessions": {
+    "s_f06eba49e04747": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "521928",
+        "model": "OPENROUTER_GPT_6_POINT_1_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
