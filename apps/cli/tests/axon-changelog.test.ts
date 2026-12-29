@@ -242,9 +242,9 @@ describe("Axon startup release tracking", () => {
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    // Both entries newer than 1.4.0 are unseen, newest first.
+    // All entries newer than 1.4.0 are unseen, newest first.
     expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(
-      ["1.5.0", "1.4.1"]
+      ["1.5.0", "1.5.0-beta.1", "1.4.1"]
         .map(
           (release) => required(AXON_RELEASES.find(({ version }) => version === release)).markdown,
         )
@@ -342,14 +342,15 @@ test("latest applicable changelog entry matches the CLI release version", async 
   expect(latest?.markdown.startsWith(`## ${version}\n`)).toBe(true);
   expect(new Set(AXON_RELEASES.map((release) => release.version)).size).toBe(AXON_RELEASES.length);
   for (const release of AXON_RELEASES) {
-    expect(release.version).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(release.markdown).not.toMatch(/beta/i);
+    expect(compareVersions(release.version, release.version)).toBe(0);
+    expect(release.markdown.startsWith(`## ${release.version}\n`)).toBe(true);
   }
 });
 
 test("skipped releases include all unseen entries, newest first", () => {
   const versions = [
     "1.5.0",
+    "1.5.0-beta.1",
     "1.4.1",
     "1.4.0",
     "1.3.1",

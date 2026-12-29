@@ -34,6 +34,23 @@ export const AXON_RELEASES = [
 - Access prompts offer only permissions the tool needs and macOS permits. Approved operations retry once only when the saved permissions cover every blocked step.`,
   },
   {
+    version: "1.5.0-beta.1",
+    markdown: `## 1.5.0-beta.1
+
+### New Features
+- **Custom subagents:** Create, edit, and run saved agents with \`/custom-agent\`, or launch them headlessly with \`axon pi run agent <name>\`.
+- **Custom workflows:** Build sequential and parallel agent workflows with \`/custom-workflow\`, or launch them headlessly with \`axon pi run workflow <name>\`.
+- Inspect and manage saved runs with \`axon pi workflow list\`, \`status\`, \`stop\`, \`retry\`, and \`resume\`. Headless runs support background execution, structured output, context files, timeouts, and workflow budgets.
+- Paseo supports saved agent and workflow dialogs; definitions are shared with terminal Axon sessions.
+
+### Changed
+- Saved workflows use the managed workflow runtime. Headless launch consent does not approve commands, checkpoints, budgets, or permission changes.
+
+### Fixed
+- Headless run deadlines also cancel session verification.
+- Pi installer diagnostics go to stderr so headless text, JSON, and JSONL output stays clean.`,
+  },
+  {
     version: "1.4.1",
     markdown: `## 1.4.1
 
@@ -51,8 +68,6 @@ export const AXON_RELEASES = [
 - Until you accept, the card comes back at startup with the same link. Once accepted, the card goes away for good.
 - \`/axon-litellm\` shows every dashboard option. \`/axon-litellm dashboard\`, \`invite\`, \`open\`, \`copy\`, and \`dismiss\` go straight to an action.
 - The startup header shows what you spent on models today (UTC) and links to your LiteLLM dashboard.
-- **Custom subagents:** Save and reuse your own agents with \`/custom-agent\`, or run one from a script with \`axon pi run agent <name>\`.
-- **Custom workflows:** Chain agents into sequential and parallel steps with \`/custom-workflow\`, or run one from a script with \`axon pi run workflow <name>\`.
 
 ### Changed
 - Existing LiteLLM accounts keep their role when they receive a dashboard invite.
