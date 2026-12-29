@@ -1,0 +1,37 @@
+apps/backend/README.md
+  s_5dce253942356c::t_78112bb407e424 74,93-104,165-166
+apps/backend/app/clients/litellm/identity.py
+  s_5dce253942356c::t_cab0eddd23ec88 379-409
+apps/backend/app/core/config.py
+  s_5dce253942356c::t_5555b0da3ce6a4 100-101,653-662,699
+apps/backend/app/proxies/litellm_ui.py
+  s_5dce253942356c::t_5c21c546208f32 3-4,13-14,31,36-37,155-183,229-235,243,246-247
+apps/backend/app/services/litellm_onboarding.py
+  s_5dce253942356c::t_3835d1e52bb8ba 6,123-125,240,243-285
+apps/backend/config_template.json
+  s_5dce253942356c::t_296c4fccb64387 178-179
+apps/backend/tests/test_litellm_identity.py
+  s_5dce253942356c::t_032aa19b1e83fd 64,115-118,414-455
+apps/backend/tests/test_litellm_onboarding.py
+  s_5dce253942356c::t_ab991c43964852 13,57,141-221
+apps/backend/tests/test_litellm_onboarding_database.py
+  s_5dce253942356c::t_9dc3ae4ebcffaf 90-106
+apps/backend/tests/test_litellm_registration_hook.py
+  s_5dce253942356c::t_a078f4f37134e2 1-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e50dcc699482642cff94bdb2b4fbd37045fee3b3",
+  "prompts": {},
+  "sessions": {
+    "s_5dce253942356c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e1e90454-d85d-4371-b788-f596289d7bcb",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}

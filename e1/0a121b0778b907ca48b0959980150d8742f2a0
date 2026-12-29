@@ -1,0 +1,30 @@
+apps/cli/README.md
+  h_293d1ca0c409ee 98,214-243,250-251,279
+apps/cli/src/cli/commands/setup-orca.ts
+  h_293d1ca0c409ee 1-93
+apps/cli/src/cli/commands/setup.ts
+  h_293d1ca0c409ee 12,20,26,62
+apps/cli/src/cli/launcher-program.ts
+  h_293d1ca0c409ee 142-143,239
+apps/cli/src/harnesses/pi/resources/skills/axon/SKILL.md
+  h_293d1ca0c409ee 39,137-142
+apps/cli/src/integrations/orca-launcher.ts
+  h_293d1ca0c409ee 1-127
+apps/cli/src/launcher/pi-wrapper.ts
+  h_293d1ca0c409ee 7-8
+apps/cli/tests/orca-setup.test.ts
+  h_293d1ca0c409ee 1-183
+apps/cli/tests/paseo-setup.test.ts
+  h_293d1ca0c409ee 561
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e10a121b0778b907ca48b0959980150d8742f2a0",
+  "prompts": {},
+  "humans": {
+    "h_293d1ca0c409ee": {
+      "author": "Satyam Kumar <satyam.kumar1@1mg.com>"
+    }
+  }
+}

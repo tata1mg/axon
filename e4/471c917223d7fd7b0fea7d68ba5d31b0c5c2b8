@@ -1,0 +1,18 @@
+apps/cli/README.md
+  h_293d1ca0c409ee 257-260
+apps/cli/src/cli/commands/setup-orca.ts
+  h_293d1ca0c409ee 70-71,107
+apps/cli/tests/orca-setup.test.ts
+  h_293d1ca0c409ee 8,84-98,132-146,148,154,193,199
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e4471c917223d7fd7b0fea7d68ba5d31b0c5c2b8",
+  "prompts": {},
+  "humans": {
+    "h_293d1ca0c409ee": {
+      "author": "Satyam Kumar <satyam.kumar1@1mg.com>"
+    }
+  }
+}
