@@ -1,0 +1,649 @@
+(version 1)
+
+;; ---------------------------------------------------------------------------
+;; Agent Safehouse Policy (generated file)
+;; Project: https://agent-safehouse.dev
+;; GitHub: https://github.com/eugene1g/agent-safehouse
+;; Contribute: https://github.com/eugene1g/agent-safehouse
+;;
+;; Debug sandbox denials (examples):
+;;   /usr/bin/log stream --style compact --predicate 'eventMessage CONTAINS "Sandbox:" AND eventMessage CONTAINS "deny("'
+;;   /usr/bin/log stream --style compact --info --debug --predicate '(processID == 0) AND (senderImagePath CONTAINS "/Sandbox")'
+;; ---------------------------------------------------------------------------
+
+
+;; ---------------------------------------------------------------------------
+;; Base Profile
+;; Core definitions, path replacement tokens, and helper macros shared by all modules.
+;; Source: 00-base.sb
+;; ---------------------------------------------------------------------------
+
+;; HOME_DIR starts as an explicit replacement placeholder.
+;; Safehouse policy assembly (bin/safehouse.sh via bin/lib/policy/render.sh)
+;; replaces this token with the resolved HOME path.
+;;
+;; Manual policy-only example (no generator):
+;;   Replace the next line with:
+;;     (define HOME_DIR "/Users/alice")
+(define HOME_DIR "__AXON_SAFEHOUSE_HOME_DIR__")
+
+(define (home-subpath rel) (subpath (string-append HOME_DIR rel)))
+(define (home-literal rel) (literal (string-append HOME_DIR rel)))
+(define (home-prefix rel) (prefix (string-append HOME_DIR rel)))
+
+;; WORK_DIR is the selected workdir for this policy. Safehouse replaces this
+;; line with an absolute string definition, or #f when --workdir= disables it.
+;; For a manual policy, replace the marker with (define WORK_DIR "/absolute/path")
+;; or (define WORK_DIR #f). Relative helper arguments must begin with "/".
+(define WORK_DIR #f)
+
+(define (workdir-path rel)
+  (string-append (if (string=? WORK_DIR "/") "" WORK_DIR) rel))
+(define (workdir-subpath rel) (subpath (workdir-path rel)))
+(define (workdir-literal rel) (literal (workdir-path rel)))
+(define (workdir-prefix rel) (prefix (workdir-path rel)))
+
+(deny default )
+
+;; ---------------------------------------------------------------------------
+;; System Runtime
+;; Process execution, tmp/dev access, system binaries, and baseline mach services.
+;; Source: 10-system-runtime.sb
+;; ---------------------------------------------------------------------------
+
+;; Local LLM agents spawn shells, VCS tooling, package managers, compilers, and test runners.
+;; This module keeps the minimum broad runtime surface needed for those local workflows to function.
+
+
+
+;; Metadata-only traversal on system roots needed during binary/framework discovery for spawned local-agent tools.
+
+
+;; macOS 27 adds /pkg/env/global/bin to PATH. A denied lookup there makes
+;; Node/libuv abort its PATH search with EPERM before reaching later entries.
+;; Only the global environment symlink needs metadata access for that lookup;
+;; parent directories, bin contents, and the resolved inventory stay private.
+
+
+;; /etc and /var are symlinks into /private/* on macOS; keep this scoped to baseline local-agent runtime needs.
+
+
+;; Metadata-only traversal for common XDG/home probe paths used by local LLM tooling during startup.
+
+
+;; User preference reads needed by local agents/CLIs at startup.
+;; Shell startup file reads are opt-in via 55-integrations-optional/shell-init.sb.
+
+
+;; We intentionally do NOT block broad process primitives by default: agent workflows frequently chain many subprocesses.
+(allow process-exec )                                                  ;; Required to execute toolchain binaries, shells, and repo tools.
+(allow process-fork )                                                  ;; Required for normal child-process trees in CLI agents.
+(allow sysctl-read )                                                   ;; Runtime/process introspection used by many CLIs at startup.
+(allow process-info* (target same-sandbox))                           ;; Allow process introspection within the same sandbox.
+(allow signal (target same-sandbox))                                  ;; Allow signalling child processes for cancellation/termination.
+(allow mach-priv-task-port (target same-sandbox))                     ;; Required by some runtimes for same-sandbox process controls.
+(allow pseudo-tty )                                                    ;; Required for interactive terminal sessions and PTY allocation.
+
+;; Block inspection of host processes' full argv and environment
+;;
+;; Empirically (tested on macOS 26), a kern.procargs{,2} sysctl to read another
+;; process's argv/env succeeds if either sysctl-read of kern.procargs{,2}.<pid>
+;; or process-info-pidinfo is allowed.
+;;
+;; Re-allow by enabling process-control or lldb.
+;;
+;; #safehouse-test-id:cross-process-procargs-deny#
+(deny sysctl-read (sysctl-name-regex #"procargs"))                    ;; Directly default deny kern.procargs/kern.procargs2 sysctls.
+(deny process-info-pidinfo )                                           ;; Also default deny pidinfo (NOT covered by `(default deny)`)
+(allow process-info-pidinfo (target same-sandbox))                    ;; In-sandbox, allow pidinfo to reenable the procargs sysctls.
+
+;; TTY ioctls are a separate file-ioctl category in SBPL — `pseudo-tty`
+;; only covers /dev/ptmx allocation, not ioctls on the resulting tty fd.
+;; Without these, tcsetattr (TIOCSETAW = _IO('t',21)) and ptsname's
+;; TIOCPTYGNAME are denied, so any agent that switches the terminal to
+;; raw mode silently fails: the kernel keeps the line in cooked mode while
+;; the agent thinks it owns it, and every keypress + capability-query reply
+;; leaks into the agent's input buffer as literal escape sequences.
+(allow file-ioctl (literal "/dev/tty")                                              ;; Controlling-terminal ioctls for foreground-process-group control.
+    (literal "/dev/ptmx")                                             ;; grantpt/unlockpt/ptsname ioctls on the PTY master.
+    (regex #"^/dev/ttys")                                             ;; tcsetattr/tcgetattr and window-size ioctls on macOS slave ttys.
+    (regex #"^/dev/pty")                                              ;; Legacy PTY naming used by some tools.
+)
+
+; Broader permissions to get info of other processes for debugging
+;(allow process-info-pidinfo)                                          ;; Process status polling for child supervision and cleanup.
+;(allow process-info-setcontrol)                                       ;; Process control metadata updates used by CLI runtimes.
+
+
+;; Temporary file and socket locations used by local agent subprocesses, package managers, and compilers.
+
+
+;; Defense-in-depth: keep launchd-managed per-user listener sockets opt-in by specific integration profiles.
+;; NOTE: file-read-metadata is named explicitly even though file-read* covers it
+;;       so that the specific /private/var/run deny here takes precedence over
+;;       the general /private/var/run allow elsewhere in this profile.
+;;       Opt-in profiles (like ssh.sb) must allow at the same specificity
+;;       to override this deny.
+
+
+;; Device nodes needed for shell I/O, PTYs, and descriptor plumbing in local LLM agent terminal workflows.
+
+
+;; Read-only entropy and system probe devices touched by many runtimes spawned by local agents.
+
+
+;; Restrict ioctl to terminal devices plus dtracehelper probe compatibility.
+(allow file-ioctl (literal "/dev/dtracehelper")                                     ;; Some runtimes issue ioctl probes here during startup.
+    (literal "/dev/tty")                                              ;; TTY mode/attribute ioctls needed by interactive shells.
+    (literal "/dev/ptmx")                                             ;; PTY master control ioctls for spawned terminal subprocesses.
+    (regex #"^/dev/tty")                                              ;; Dynamic /dev/ttyN paths created for active terminal sessions.
+    (regex #"^/dev/ttys")                                             ;; Alternate macOS dynamic TTY naming.
+    (regex #"^/dev/pty")                                              ;; Legacy PTY naming used by some terminal libraries.
+)
+
+;; Baseline mach services commonly touched by local-agent runtimes (logging, DNS, trust, file events, identity lookups).
+(allow mach-lookup (global-name "com.apple.system.notification_center")              ;; Notification center lookup done by some CLIs.
+    (global-name "com.apple.system.opendirectoryd.libinfo")           ;; User/group resolution via opendirectory.
+    (global-name "com.apple.logd")                                    ;; logd connection used by unified logging APIs.
+    (global-name "com.apple.FSEvents")                                ;; File event stream access used by watchers.
+    (global-name "com.apple.SystemConfiguration.configd")             ;; System network/config queries for resolver bootstrap.
+    (global-name "com.apple.SystemConfiguration.DNSConfiguration")    ;; Node/c-ares DNS bootstrap XPC dependency.
+    (global-name "com.apple.trustd.agent")                            ;; Baseline trust evaluation service for CFNetwork/URLSession HTTPS.
+    (global-name "com.apple.diagnosticd")                             ;; Unified logging diagnosticd backend used by many system frameworks.
+    (global-name "com.apple.analyticsd")                              ;; Analytics subsystem queried during runtime initializations.
+    (global-name "com.apple.dnssd.service")                           ;; DNS-SD (Bonjour) service used for DNS resolution by ssh, curl, etc.
+    (global-name "com.apple.CoreServices.coreservicesd")              ;; Core Services daemon for UTI type resolution and file type identification.
+    (global-name "com.apple.DiskArbitration.diskarbitrationd")        ;; Disk metadata queries probed by some frameworks during init.
+    (global-name "com.apple.analyticsd.messagetracer")                ;; Analytics message tracer probed by frameworks during init.
+    (global-name "com.apple.system.logger")                           ;; Legacy system logger endpoint used by some CLIs.
+    (global-name "com.apple.coreservices.launchservicesd")            ;; Launch Services daemon for app registration and UTI resolution.
+)
+
+                                                 ;; AF_SYSTEM sockets used by network stack for kernel event monitoring.
+
+;; Shared-memory segment read used by NotificationCenter plumbing that some CLI frameworks touch during startup.
+(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center")                  ;; Notification center shared memory segment read by system frameworks.
+)
+
+;; #safehouse-test-id:resolved-built-in-path# Resolved target for built-in file-read* path from profiles/10-system-runtime.sb: /private/var/select/sh -> /bin/bash
+;; Generated ancestor directory literals for resolved built-in file-read* path: /bin/bash
+;;
+;; Why file-read* (not file-read-metadata) with literal (not subpath):
+;; Agents (notably Claude Code) call readdir() on every ancestor of the working
+;; directory during startup. If only file-read-metadata (stat) is granted, the
+;; agent cannot list directory contents, which causes it to blank PATH and break.
+;; Using 'literal' (not 'subpath') keeps this safe: it grants read access to the
+;; directory entry itself (i.e. listing its immediate children), but does NOT
+;; grant recursive read access to files or subdirectories under it.
+
+
+
+;; #safehouse-test-id:resolved-built-in-path# Resolved target for built-in file-read* path from profiles/10-system-runtime.sb: /private/etc/resolv.conf -> /private/var/run/resolv.conf
+;; Generated ancestor directory literals for resolved built-in file-read* path: /private/var/run/resolv.conf
+;;
+;; Why file-read* (not file-read-metadata) with literal (not subpath):
+;; Agents (notably Claude Code) call readdir() on every ancestor of the working
+;; directory during startup. If only file-read-metadata (stat) is granted, the
+;; agent cannot list directory contents, which causes it to blank PATH and break.
+;; Using 'literal' (not 'subpath') keeps this safe: it grants read access to the
+;; directory entry itself (i.e. listing its immediate children), but does NOT
+;; grant recursive read access to files or subdirectories under it.
+
+
+
+;; #safehouse-test-id:resolved-built-in-path# Resolved target for built-in file-read* path from profiles/10-system-runtime.sb: /private/etc/localtime -> /private/var/db/timezone/tz/2026f.1.0/zoneinfo/Asia/Kolkata
+;; Generated ancestor directory literals for resolved built-in file-read* path: /private/var/db/timezone/tz/2026f.1.0/zoneinfo/Asia/Kolkata
+;;
+;; Why file-read* (not file-read-metadata) with literal (not subpath):
+;; Agents (notably Claude Code) call readdir() on every ancestor of the working
+;; directory during startup. If only file-read-metadata (stat) is granted, the
+;; agent cannot list directory contents, which causes it to blank PATH and break.
+;; Using 'literal' (not 'subpath') keeps this safe: it grants read access to the
+;; directory entry itself (i.e. listing its immediate children), but does NOT
+;; grant recursive read access to files or subdirectories under it.
+
+
+
+;; #safehouse-test-id:resolved-built-in-path# Resolved target for built-in file-read* path from profiles/10-system-runtime.sb: /etc -> /private/etc
+;; Generated ancestor directory literals for resolved built-in file-read* path: /private/etc
+;;
+;; Why file-read* (not file-read-metadata) with literal (not subpath):
+;; Agents (notably Claude Code) call readdir() on every ancestor of the working
+;; directory during startup. If only file-read-metadata (stat) is granted, the
+;; agent cannot list directory contents, which causes it to blank PATH and break.
+;; Using 'literal' (not 'subpath') keeps this safe: it grants read access to the
+;; directory entry itself (i.e. listing its immediate children), but does NOT
+;; grant recursive read access to files or subdirectories under it.
+
+
+
+;; Generated HOME ancestor metadata access for home-scoped runtime/toolchain discovery.
+;; #safehouse-test-id:home-ancestor-metadata# Metadata-only ancestor directory literals for HOME path: __AXON_SAFEHOUSE_HOME_DIR__
+;;
+;; Why file-read-metadata on HOME ancestors:
+;; Some macOS runtimes probe HOME-scoped toolchain paths (for example ~/Library/Java)
+;; even when the selected workdir lives elsewhere. Without metadata-only access to the
+;; HOME ancestor chain, those probes fail before the more specific home-subpath/home-literal
+;; grants can match. Keep this metadata-only to avoid broad read visibility into HOME.
+
+;; ---------------------------------------------------------------------------
+;; Network
+;; Outbound and inbound TCP/UDP + DNS.
+;; Notably excludes communication with UNIX sockets (like docker.sock).
+;; Source: 20-network.sb
+;; ---------------------------------------------------------------------------
+
+;; Threat-model note: blocking exfiltration/C2 is explicitly NOT a goal for this sandbox.
+;; The goal here is reliable agent operation (package installs, API calls, web fetches, local servers).
+;; 
+;; Restricting inbound to loopback-only peers is also not a goal here,
+;; which does not appear to be possible using Seatbelt. Users who need stricter
+;; inbound boundaries should configure macOS Application Firewall or pf.
+
+;; Outbound TCP/UDP connections.
+
+;; DNS resolution via mDNSResponder (required for hostname lookups).
+
+
+;; Inbound TCP/UDP connections.
+;; Includes connections to local dev servers on 127.0.0.1 or 0.0.0.0.
+
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Apple Toolchain Core
+;; Curated Apple Command Line Tools binaries and support data that many macOS
+;; developers expect to work by default via /usr/bin shim entrypoints.
+;; Source: 30-toolchains/apple-toolchain-core.sb
+;; #safehouse-test-id:apple-toolchain-core#
+;; ---------------------------------------------------------------------------
+
+;; This profile intentionally allows a curated non-debugger subset only.
+;; Keep LLDB/debugserver opt-in via the dedicated lldb integration.
+;; Git config/auth state stays in 50-integrations-core/git.sb; this module only
+;; covers the Apple-provided shim target binaries and their CLT support files.
+
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Bun
+;; Bun runtime, installer, and cache paths.
+;; Source: 30-toolchains/bun.sb
+;; ---------------------------------------------------------------------------
+
+;; Canonical Bun paths from docs:
+;; - BUN_INSTALL defaults to ~/.bun
+;; - install.cache.dir defaults to ~/.bun/install/cache
+;; - install.globalDir defaults to ~/.bun/install/global
+;; - install.globalBinDir defaults to ~/.bun/bin
+;; - global bunfig path is ~/.bunfig.toml (or $XDG_CONFIG_HOME/.bunfig.toml)
+;; Also include common cache/state variants seen on macOS.
+
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Deno
+;; Deno runtime, cache, and config paths.
+;; Source: 30-toolchains/deno.sb
+;; ---------------------------------------------------------------------------
+
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Elixir
+;; Elixir runtime, Mix build tool, and Hex package manager paths.
+;; Source: 30-toolchains/elixir.sb
+;; ---------------------------------------------------------------------------
+
+;; Covers Mix archives and the Hex package cache.
+;; Runtime binaries installed via mise/asdf are already covered by runtime-managers.sb.
+
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Go
+;; Go toolchain, module cache, and build cache paths.
+;; Source: 30-toolchains/go.sb
+;; ---------------------------------------------------------------------------
+
+;; Adjust for your GOPATH/GOMODCACHE conventions as needed.
+;; Defaults on many setups:
+;; - GOPATH: ~/go
+;; - GOCACHE: ~/.cache/go-build or ~/Library/Caches/go-build
+;; - GOENV: ~/Library/Application Support/go/env (macOS; see `go env GOENV`)
+
+
+
+;; `go env -w` settings file (GOENV). Without read access, sandboxed `go`
+;; silently ignores the user's GOPROXY, GOPRIVATE, GOFLAGS, etc.
+;; Read-only: toolchain settings stay under the user's control, so
+;; `go env -w` / `go env -u` fail inside the sandbox.
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Java
+;; Java runtime, Maven, Gradle, SBT, and Coursier paths.
+;; Source: 30-toolchains/java.sb
+;; ---------------------------------------------------------------------------
+
+;; Includes common Maven/Gradle/SBT/Coursier and Java runtime manager locations.
+
+;; System-wide JDK/JRE bundles are read-only: agents need to discover and execute
+;; them, but must not modify globally installed runtimes under /Library.
+
+
+;; User-local Java state remains read-write for runtime managers, caches, and
+;; per-user JDK installs under ~/Library/Java.
+
+
+;; JVM discovery probes metadata on Library roots and legacy plugin directories before selecting a runtime.
+
+
+;; Apple Silicon JVMs set this execution-mode sysctl during startup.
+;; Low risk: this is scoped to one JVM-specific sysctl name, not arbitrary sysctl writes.
+(allow sysctl-write (sysctl-name "kern.grade_cputype")
+)
+
+;; JVM temp directory discovery reaches these XPC services on macOS.
+;; Low risk: dirhelper lookup only enables Darwin temp/cache directory discovery and creation;
+;; it does not grant filesystem access beyond paths already allowed elsewhere in policy.
+;; Low risk: membership lookup exposes group-membership queries, which is mostly limited to
+;; identity metadata disclosure rather than a direct file/network escape primitive.
+(allow mach-lookup (global-name "com.apple.bsd.dirhelper")
+    (global-name "com.apple.system.opendirectoryd.membership")
+)
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Node.js
+;; Node.js runtime with npm, yarn, pnpm, aube, and corepack package manager paths.
+;; Source: 30-toolchains/node.sb
+;; ---------------------------------------------------------------------------
+
+;; Keep writes scoped to Node-specific directories only.
+;; Intentionally avoid broad RW grants like ~/.cache, ~/Library/Caches, ~/.local/share, ~/.local/state.
+;; This list includes common + observed-on-machine Node ecosystem caches.
+
+
+
+;; fnm injects per-shell bin shims under ~/.local/state/fnm_multishells/... .
+;; Node's child-process PATH resolution can return EPERM if it hits those
+;; entries without metadata access, even when a later PATH entry would work.
+;; On macOS, Node can also lstat ~/Library/Application Support while resolving
+;; entrypoints or global package shims stored under the fnm install root there.
+
+
+;; npm global packages directory (used by fnm/XDG prefix setups).
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Perl
+;; Perl runtime, cpan/cpanm, and version-manager paths.
+;; Source: 30-toolchains/perl.sb
+;; ---------------------------------------------------------------------------
+
+;; Includes common Perl version managers and package/cache locations.
+
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: PHP
+;; PHP runtime and Composer paths.
+;; Source: 30-toolchains/php.sb
+;; ---------------------------------------------------------------------------
+
+;; Includes common Composer + PHP env/cache locations.
+
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Python
+;; Python runtime, pip, uv, and virtualenv paths.
+;; Source: 30-toolchains/python.sb
+;; ---------------------------------------------------------------------------
+
+;; Supports Python installed from:
+;; - python.org
+;; - brew install python
+
+
+
+
+
+;; pip: Cache usage requires ~/Library/Caches to be writable.
+
+
+;; pipx: Every subcommand checks that PIPX_MAN_DIR exists before trying to create it.
+
+
+;; pipx:
+;; 1. Disallow installs inside sandbox to pipx/venvs.
+;; 2. Disallow pipx/shared/ because on PATH.
+;; 3. Disallow pipx/py/ because venvs of installed tools use it.
+
+
+;; pipx: Disallow moving PIPX_HOME out from under the read-only rules above
+;; and moving it back, which would make its venvs/, shared/, and py/ writable.
+;; NOTE: Side effect is that PIPX_HOME cannot be created inside the sandbox,
+;;       because a directory moved into place is indistinguishable from one
+;;       created empty. Therefore pipx subcommands other than `list` and
+;;       `environment` work only after pipx has run once outside the sandbox
+;;       and created pipx/venvs/, pipx/py/, ~/.local/bin, and ~/.local/share/man.
+
+
+;; Poetry: Resolving the path of pypoetry/venv must stat each ancestor.
+
+
+;; uv:
+;; 1. Disallow installs inside sandbox to uv/tools.
+;; 2. Disallow uv/python because venvs created from a uv-managed interpreter
+;;    use it as their Python home, including installed tools' venvs and
+;;    project venvs that run outside the sandbox.
+
+
+;; uv: Disallow moving ~/.local/share/uv out from under the read-only rules above
+;; and moving it back, which would make its tools/ and python/ writable.
+;; NOTE: Side effect is that ~/.local/share/uv cannot be created inside the sandbox,
+;;       because a directory moved into place is indistinguishable from one
+;;       created empty. Therefore `uvx` / `uv tool run` work only after uv has
+;;       created uv/tools/ outside the sandbox, by running `uvx`, `uv tool run`,
+;;       or `uv tool install` once.
+
+
+;; uv: Allow ephemeral tool runs (`uvx` / `uv tool run`) inside an existing uv/tools/.
+;; Persistent `uv tool install` remains denied.
+
+
+;; uv: Deny read of index credentials, stored by `uv auth login`.
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Ruby
+;; Ruby runtime, gem, and bundler cache paths.
+;; Source: 30-toolchains/ruby.sb
+;; ---------------------------------------------------------------------------
+
+;; Covers common Ruby managers and gem/bundler caches.
+
+;; System Ruby and Bundler enumerate the default gemspec catalog under
+;; /Library/Ruby/Gems/... even for read-only commands like `bundle --version`.
+;; Keep this read-only so the macOS-managed default gem set remains immutable.
+
+
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Runtime Managers
+;; Cross-language version managers (mise, asdf, proto, pkgx).
+;; Source: 30-toolchains/runtime-managers.sb
+;; ---------------------------------------------------------------------------
+
+;; Keep these separate from node.sb so Node toolchain policy stays focused.
+
+
+
+;; ---------------------------------------------------------------------------
+;; Toolchain: Rust
+;; Rust toolchain via rustup/cargo, including config, cache, and optional sccache.
+;; Source: 30-toolchains/rust.sb
+;; ---------------------------------------------------------------------------
+
+;; Includes common cargo config/cache locations and optional sccache.
+
+
+
+;; ---------------------------------------------------------------------------
+;; Category: Shared Agent Context
+;; Shared permissions for skills, agents, and guidance files.
+;; Source: 40-shared/agent-common.sb
+;; ---------------------------------------------------------------------------
+
+;; Shared authoring context:
+;; - ~/.skills/ (full access)
+;; - ~/.agents/ (full access)
+;; - ~/AGENTS.md (full access)
+;; - ~/.claude/agents, ~/.claude/skills, ~/CLAUDE.md (read-only)
+
+
+
+
+
+;; ---------------------------------------------------------------------------
+;; Category: Shared IPC (POSIX semaphores)
+;; POSIX named semaphores back cross-process synchronization primitives used by
+;; runtimes such as Python's multiprocessing module. Without this allow,
+;; sem_open(3) returns EPERM inside the sandbox.
+;; Source: 40-shared/ipc-posix-sem.sb
+;; ---------------------------------------------------------------------------
+
+(allow ipc-posix-sem )
+
+;; ---------------------------------------------------------------------------
+;; Category: Shared IPC (SysV semaphores)
+;; LMDB on macOS uses System V semaphores (`ftok`/`semget`/`semop`) for
+;; cross-process locking, because macOS lacks PTHREAD_PROCESS_SHARED robust
+;; mutexes and libmdb falls back to SysV IPC (`MDB_USE_SYSV_SEM`). Any
+;; sandboxed caller that opens an LMDB env hits this, regardless of
+;; language: `@parcel/cache` (Node, via pnpm/npm + Parcel builds), `heed`
+;; (Rust), `lmdb-py` (Python), `lmdb-go` (Go). Without this allow, the
+;; first `semget` returns EPERM and the env open fails.
+;; Source: 40-shared/ipc-sysv-sem.sb
+;; ---------------------------------------------------------------------------
+
+(allow ipc-sysv-sem )
+
+;; Optional integrations explicitly enabled: (none)
+;; Optional integrations implicitly injected: (none)
+;; Optional integrations not included: 1password agent-browser browser-native-messaging chromium-full chromium-headless cleanshot clipboard cloud-credentials cloud-storage docker electron gpg gpu herdr keychain kubectl launch-services lldb macos-gui microphone playwright-chrome process-control shell-init spotlight ssh vscode xcode
+;; Keychain integration (explicitly enabled or auto-injected from profile requirements): not included
+;; Use --enable=<feature> (comma-separated) to include optional integrations explicitly.
+;; Note: selected profiles and enabled optional integrations can inject dependencies via $$require=<profile-path>$$ metadata.
+;; Threat-model note: blocking exfiltration/C2 is explicitly NOT a goal for this sandbox.
+
+;; ---------------------------------------------------------------------------
+;; Integration: Container Runtime Default Deny
+;; Default-deny local container daemon sockets; docker integration can re-open later.
+;; Source: 50-integrations-core/container-runtime-default-deny.sb
+;; ---------------------------------------------------------------------------
+
+;; #safehouse-test-id:container-runtime-socket-deny# Keep container daemon access opt-in.
+;; This core deny profile is loaded before optional integrations. When --enable=docker is set,
+;; profiles/55-integrations-optional/docker.sb is appended later and can re-open these paths.
+
+
+
+;; Docker/Podman clients use connect() on unix domain sockets, which sandbox-exec
+;; classifies as network-outbound — not file-read/write. Deny-by-default network policy
+;; in 20-network.sb should block these connects already, so this is defense-in-depth.
+
+
+;; ---------------------------------------------------------------------------
+;; Integration: Git
+;; Git client configuration and XDG config directory access.
+;; Source: 50-integrations-core/git.sb
+;; ---------------------------------------------------------------------------
+
+
+
+;; ---------------------------------------------------------------------------
+;; Integration: SCM CLIs
+;; GitHub CLI (gh) and GitLab CLI (glab) config, cache, and state access.
+;; Source: 50-integrations-core/scm-clis.sb
+;; ---------------------------------------------------------------------------
+
+;; Threat-model note: preventing exfiltration/C2 is NOT a goal; this keeps SCM workflows available to agents.
+
+
+
+;; ---------------------------------------------------------------------------
+;; Integration: SSH Agent Default Deny
+;; Default-deny SSH agent unix sockets; ssh integration can re-open later.
+;; Source: 50-integrations-core/ssh-agent-default-deny.sb
+;; ---------------------------------------------------------------------------
+
+;; #safehouse-test-id:ssh-agent-socket-deny# Keep SSH agent credential use opt-in.
+;; SSH clients use connect() on unix domain sockets, which sandbox-exec classifies
+;; as network-outbound rather than file-read/write. Deny-by-default network policy
+;; in 20-network.sb should block these connects already, so this is defense-in-depth.
+
+
+;; ---------------------------------------------------------------------------
+;; Integration: Git Worktree Common Dir
+;; Minimal support for running inside a linked Git worktree.
+;; Source: 50-integrations-core/worktree-common-dir.sb
+;; ---------------------------------------------------------------------------
+
+;; Why this exists:
+;; A linked Git worktree can keep refs, the index, and worktree bookkeeping
+;; under a shared git common dir outside the selected workdir. Without access
+;; to that shared metadata, normal git commands from the active worktree fail
+;; even though the checkout itself is already writable.
+;;
+;; Limitations:
+;; - Detection happens once when Safehouse launches the wrapped process.
+;; - This only grants the active worktree's shared git common dir when the
+;;   selected workdir itself resolves to a Git worktree root.
+;; - Sibling worktree files are handled separately by the default `worktrees`
+;;   integration and remain read-only.
+;;
+;; Runtime snapshot (this placeholder comment line is replaced at launch):
+;;   shared git common dir: (none)
+;;
+;; Example generated rules (illustrative only; actual paths depend on launch):
+;;   (allow file-read* file-write* (subpath "/Users/alice/src/project/.git"))
+;;
+;; Runtime-generated rules are emitted immediately below this profile section.
+
+;; No external shared git common dir detected for this selected workdir.
+
+;; ---------------------------------------------------------------------------
+;; Integration: Worktrees
+;; Launch-time snapshot of sibling Git worktree paths for cross-worktree read access.
+;; Source: 50-integrations-core/worktrees.sb
+;; ---------------------------------------------------------------------------
+
+;; Why this exists:
+;; Multi-worktree flows often involve inspecting diffs, review branches, or
+;; alternative implementations across sibling worktrees in the same repository.
+;; Safehouse grants that visibility by default so agents can compare work
+;; across existing worktrees without manual path flags.
+;;
+;; Limitations:
+;; - The snapshot is computed once when Safehouse launches the wrapped process.
+;; - New worktrees created after launch are NOT added to the running sandbox.
+;; - Sibling worktrees stay read-only by default; use --add-dirs when you
+;;   intentionally want broader write access to a stable worktree parent.
+;;
+;; Runtime snapshot (this placeholder comment line is replaced at launch):
+;;   linked worktree read paths: (none)
+;;
+;; Example generated rules (illustrative only; actual paths depend on launch):
+;;   (allow file-read* (subpath "/Users/alice/src/project-review"))
+;;   (allow file-read* (subpath "/Users/alice/src/project-fixup"))
+;;
+;; Runtime-generated rules are emitted immediately below this profile section.
+
+;; No linked git worktree snapshot detected for this selected workdir.
+
+;; No command-matched app/agent profile selected; skipping 60-agents and 65-apps modules.
+;; Use --enable=all-agents,all-apps to restore legacy all-profile behavior.
+

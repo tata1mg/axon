@@ -1,41 +1,43 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { generateSafehouseBaseline } from "../scripts/safehouse-baseline.ts";
 import { checkVendoredSafehouse, updateVendoredSafehouse } from "../scripts/update-safehouse.ts";
 import {
-  BUNDLED_SAFEHOUSE_PATH,
-  ensureSafehouseRuntime,
-  generateSafehousePolicy,
+  createSafehouseBaseline,
+  SAFEHOUSE_HOME_TOKEN,
   SAFEHOUSE_MAX_BYTES,
   SAFEHOUSE_SHA256,
   SAFEHOUSE_VERSION,
 } from "../src/axon-safehouse/runtime.ts";
-import { resolveAxonPaths } from "../src/product/paths.ts";
+import { sha256 } from "../src/hash.ts";
 
 const projectRoot = resolve(import.meta.dir, "..");
-const sha256 = (content: Uint8Array | string) => createHash("sha256").update(content).digest("hex");
+const vendoredScript = join(projectRoot, "src", "axon-safehouse", "vendor", "safehouse.sh");
+const macOnly = test.skipIf(process.platform !== "darwin");
 
 let root: string;
-const originalFetch = globalThis.fetch;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "axon-safehouse-runtime-"));
+  root = await realpath(await mkdtemp(join(tmpdir(), "axon-safehouse-runtime-")));
 });
 
 afterEach(async () => {
-  globalThis.fetch = originalFetch;
   await rm(root, { force: true, recursive: true });
 });
 
-function runtimePath(paths: ReturnType<typeof resolveAxonPaths>): string {
-  return join(paths.home, "axon-safehouse", "runtime", SAFEHOUSE_VERSION, "safehouse.sh");
+/** Rules without comment lines, which quote the home path unescaped upstream. */
+function rules(policy: string): string {
+  return policy
+    .split("\n")
+    .filter((line) => !line.startsWith(";;"))
+    .join("\n");
 }
 
-describe("bundled Agent Safehouse runtime", () => {
+describe("prebuilt Safehouse baseline", () => {
   test("the vendored script matches the pinned version and digest", async () => {
-    const content = await Bun.file(BUNDLED_SAFEHOUSE_PATH).bytes();
+    const content = await Bun.file(vendoredScript).bytes();
     expect(content.byteLength).toBeLessThanOrEqual(SAFEHOUSE_MAX_BYTES);
     expect(sha256(content)).toBe(SAFEHOUSE_SHA256);
     expect(new TextDecoder().decode(content)).toContain(
@@ -43,53 +45,42 @@ describe("bundled Agent Safehouse runtime", () => {
     );
   });
 
-  test("materializes the bundled runtime without any network access", async () => {
-    globalThis.fetch = (() => {
-      throw new Error("Safehouse runtime must not use the network");
-    }) as unknown as typeof fetch;
-    const paths = resolveAxonPaths({ AXON_HOME: join(root, "home"), HOME: root });
+  // Special characters must be escaped exactly as upstream does; `$&` is a replacement pattern.
+  macOnly.each(["plain", 'q"uote \\ back $& slash'])(
+    "equals the vendored script's own output for home %j",
+    async (name) => {
+      const home = join(root, name);
+      await mkdir(home);
+      expect(rules(createSafehouseBaseline(home))).toBe(
+        rules(await generateSafehouseBaseline(vendoredScript, home)),
+      );
+    },
+  );
 
-    const executable = await ensureSafehouseRuntime(paths);
-    expect(executable).toBe(runtimePath(paths));
-    expect((await stat(executable)).mode & 0o777).toBe(0o500);
-    expect(sha256(await Bun.file(executable).bytes())).toBe(SAFEHOUSE_SHA256);
-
-    // A verified cached copy is reused as-is.
-    const { mtimeMs } = await stat(executable);
-    expect(await ensureSafehouseRuntime(paths)).toBe(executable);
-    expect((await stat(executable)).mtimeMs).toBe(mtimeMs);
-  });
-
-  test("fails closed when the cached runtime was tampered with", async () => {
-    const paths = resolveAxonPaths({ AXON_HOME: join(root, "home"), HOME: root });
-    const executable = runtimePath(paths);
-    await mkdir(join(executable, ".."), { recursive: true });
-    await writeFile(executable, "#!/usr/bin/env bash\necho tampered\n", { mode: 0o500 });
-
-    await expect(ensureSafehouseRuntime(paths)).rejects.toThrow(
-      "Safehouse runtime integrity verification failed",
+  macOnly("compiles as a Seatbelt policy", async () => {
+    const profile = join(root, "profile.sb");
+    await writeFile(
+      profile,
+      `${createSafehouseBaseline(root)}\n(allow file-read* (subpath "/"))\n`,
     );
+    const result = Bun.spawnSync(["/usr/bin/sandbox-exec", "-f", profile, "/bin/pwd"]);
+    expect(result.stderr.toString()).toBe("");
+    expect(result.exitCode).toBe(0);
   });
 
-  test("refuses a symlink in place of the cached runtime", async () => {
-    const paths = resolveAxonPaths({ AXON_HOME: join(root, "home"), HOME: root });
-    const executable = runtimePath(paths);
-    await mkdir(join(executable, ".."), { recursive: true });
-    await symlink(BUNDLED_SAFEHOUSE_PATH, executable);
-
-    await expect(ensureSafehouseRuntime(paths)).rejects.toThrow(
-      "Safehouse runtime could not be read safely",
-    );
+  test("denies by default, grants no files or network, and leaves no placeholder", () => {
+    const baseline = createSafehouseBaseline("/Users/someone");
+    expect(baseline).toContain("(version 1)");
+    expect(baseline).toContain("(deny default )");
+    expect(baseline).toContain('(define HOME_DIR "/Users/someone")');
+    expect(baseline).not.toContain(SAFEHOUSE_HOME_TOKEN);
+    expect(rules(baseline)).not.toMatch(/\(allow[^()]*\b(?:file-read|file-write|network|default)/);
   });
 
-  test.skipIf(process.platform !== "darwin")(
-    "the bundled runtime generates a Seatbelt policy",
-    async () => {
-      const paths = resolveAxonPaths({ AXON_HOME: join(root, "home"), HOME: root });
-      const executable = await ensureSafehouseRuntime(paths);
-      const temporary = join(root, "policy");
-      await mkdir(temporary);
-      expect(await generateSafehousePolicy(executable, root, temporary)).toContain("(version 1)");
+  test.each(["", "relative", "/Users/a\n(allow default)", "/Users/a\u0000"])(
+    "rejects unsafe home %j",
+    (home) => {
+      expect(() => createSafehouseBaseline(home)).toThrow("absolute home path");
     },
   );
 });
@@ -122,6 +113,49 @@ describe("safehouse vendoring script", () => {
     await expect(checkVendoredSafehouse({ repositoryRoot: repository })).rejects.toThrow(
       "does not match SAFEHOUSE_SHA256",
     );
+  });
+
+  test("check rejects a missing baseline", async () => {
+    const repository = await fixtureRepository();
+    await rm(join(repository, "src", "axon-safehouse", "vendor", "baseline.sb"));
+
+    await expect(checkVendoredSafehouse({ repositoryRoot: repository })).rejects.toThrow(
+      "baseline.sb does not match",
+    );
+  });
+
+  macOnly("check rejects an edited baseline and update rebuilds it", async () => {
+    const repository = await fixtureRepository();
+    const path = join(repository, "src", "axon-safehouse", "vendor", "baseline.sb");
+    const committed = await Bun.file(path).text();
+    await writeFile(path, `${committed}(allow file-read*)\n`);
+    await expect(checkVendoredSafehouse({ repositoryRoot: repository })).rejects.toThrow(
+      "baseline.sb does not match",
+    );
+
+    const asset = `https://github.com/eugene1g/agent-safehouse/releases/download/v${SAFEHOUSE_VERSION}/safehouse.sh`;
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("api.github.com")) {
+        return Response.json({
+          assets: [
+            {
+              name: "safehouse.sh",
+              digest: `sha256:${SAFEHOUSE_SHA256}`,
+              browser_download_url: asset,
+            },
+          ],
+        });
+      }
+      return url === asset
+        ? new Response(await Bun.file(vendoredScript).bytes())
+        : new Response("Apache License");
+    }) as unknown as typeof fetch;
+    await updateVendoredSafehouse(SAFEHOUSE_VERSION, {
+      repositoryRoot: repository,
+      fetch: fakeFetch,
+    });
+    expect(await Bun.file(path).text()).toBe(committed);
   });
 
   test("update refuses an asset that does not match the GitHub release digest", async () => {
