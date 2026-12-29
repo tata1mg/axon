@@ -221,7 +221,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "40",
+  revision: "41",
   pi: {
     packages: [
       {

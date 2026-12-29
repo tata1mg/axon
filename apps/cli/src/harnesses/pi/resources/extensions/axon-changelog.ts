@@ -38,8 +38,8 @@ export const AXON_RELEASES = [
     markdown: `## 1.5.0-beta.1
 
 ### New Features
-- **Custom subagents:** Create, edit, and run saved agents with \`/custom-agent\`, or launch them headlessly with \`axon pi run agent <name>\`.
-- **Custom workflows:** Build sequential and parallel agent workflows with \`/custom-workflow\`, or launch them headlessly with \`axon pi run workflow <name>\`.
+- **Custom subagents:** Create, edit, and independently run saved subagents with \`/custom-subagent\`, or launch them headlessly with \`axon pi run subagent <name>\`. Chat uses \`custom_subagent\` without creating a workflow.
+- **Custom workflows:** Build sequential and parallel workflows that reuse your saved custom subagents with \`/custom-workflow\`, or launch them headlessly with \`axon pi run workflow <name>\`.
 - Inspect and manage saved runs with \`axon pi workflow list\`, \`status\`, \`stop\`, \`retry\`, and \`resume\`. Headless runs support background execution, structured output, context files, timeouts, and workflow budgets.
 - Paseo supports saved agent and workflow dialogs; definitions are shared with terminal Axon sessions.
 

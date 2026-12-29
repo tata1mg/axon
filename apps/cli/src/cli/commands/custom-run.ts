@@ -131,14 +131,15 @@ export interface CustomRunRequest {
   readonly budgetConfirmed?: boolean;
 }
 
-export const CUSTOM_RUN_HELP = `Usage: axon pi run <agent|workflow> <name> ["task"] [options]
+export const CUSTOM_RUN_HELP = `Usage: axon pi run <subagent|workflow> <name> ["task"] [options]
        axon pi workflow <list|status|stop|retry|resume> [run-id] [options]
 
 Exactly one task source: positional text, --task <text>, --task-file <path>, or --task-stdin.
 Options: --cwd <directory>, --yes, --dry-run, --output <text|json|jsonl>, --background,
          --timeout <duration>, --agent-timeout <duration>, --agent-retries <count>,
          --context-file <path> (repeatable), --output-schema-file <path>, --help.
-Agent only: --model <provider/model>, --thinking <level>, --tools <a,b>, --exclude-tools <a,b>.
+Subagent only: --model <provider/model>, --thinking <level>, --tools <a,b>, --exclude-tools <a,b>.
+Custom subagents run independently; custom workflows can reuse the same saved subagents.
 Workflow only: --concurrency <1-16>, --budget-file <path>, --input-json <json> | --input-file <path>,
          --agent-model <agent>=<provider/model>, --agent-thinking <agent>=<level>,
          --agent-tools <agent>=<a,b> (repeatable), --allow-host-steps.
@@ -362,9 +363,11 @@ export async function parseCustomRunArguments(
   stdin: AsyncIterable<Uint8Array> = process.stdin,
 ): Promise<CustomRunRequest | undefined> {
   if (args.length === 1 && args[0] === "--help") return;
-  const [targetType, name, ...tokens] = args;
+  const [target, name, ...tokens] = args;
+  // Preserve persisted run identities and accept the former CLI spelling as an alias.
+  const targetType = target === "subagent" ? "agent" : target;
   if (targetType !== "agent" && targetType !== "workflow")
-    return usage("Choose run agent or run workflow.");
+    return usage("Choose run subagent or run workflow.");
   if (name === "--help" && tokens.length === 0) return;
   if (!name || name.length > 64 || !NAME_PATTERN.test(name))
     return usage("Provide a valid saved name, not a path.");

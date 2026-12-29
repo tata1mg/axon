@@ -80,7 +80,7 @@ function decide(
       : text(content);
     if (user === "Inspect approval function" && names.includes("workflow_catalog"))
       return { tool: "workflow_catalog", args: { name: "axonApproval" } };
-    const tool = /using (?:the )?(custom_workflow|subagents_run)\b/.exec(user)?.[1];
+    const tool = /using (?:the )?(custom_workflow|custom_subagent|subagents_run)\b/.exec(user)?.[1];
     if (tool && names.includes(tool))
       return { tool, args: JSON.parse(user.slice(user.lastIndexOf("\n") + 1)) };
   }
@@ -473,21 +473,21 @@ test("Paseo RPC can save and run custom definitions, including option, approval 
       data: {
         commands: expect.arrayContaining(
           [
-            { name: "custom-agent", source: "extension", description: expect.any(String) },
+            { name: "custom-subagent", source: "extension", description: expect.any(String) },
             { name: "custom-workflow", source: "extension", description: expect.any(String) },
             { name: "workflow", source: "extension", description: expect.any(String) },
           ].map((command) => expect.objectContaining(command)),
         ),
       },
     });
-    await prompt("/custom-agent", [
-      ["Custom agents", "Create agent"],
-      ["Agent name", "rpc-reviewer"],
-      ["When should Pi use this agent?", "RPC reviewer"],
-      ["Agent system prompt", "Enter text"],
-      ["Agent system prompt", "ROLE:rpc-reviewer"],
-      ["Agent model", "fixture/specialist-model"],
-      ["Agent tool access", "Read-only: read, grep, find, ls"],
+    await prompt("/custom-subagent", [
+      ["Custom subagents", "Create subagent"],
+      ["Subagent name", "rpc-reviewer"],
+      ["When should Pi use this subagent?", "RPC reviewer"],
+      ["Subagent system prompt", "Enter text"],
+      ["Subagent system prompt", "ROLE:rpc-reviewer"],
+      ["Subagent model", "fixture/specialist-model"],
+      ["Subagent tool access", "Read-only: read, grep, find, ls"],
       ["Thinking level", "low"],
       ["Nested delegation", "No nested delegation"],
       ["Create rpc-reviewer?", true],
@@ -496,11 +496,11 @@ test("Paseo RPC can save and run custom definitions, including option, approval 
     const saved = await readFile(agentPath, "utf8");
     expect(saved).toContain('thinking: "low"');
     expect(saved).toContain('tools: "read, grep, find, ls"');
-    await prompt("/custom-agent edit rpc-reviewer", [
+    await prompt("/custom-subagent edit rpc-reviewer", [
       ["RPC reviewer", "Use text shown above"],
       ["ROLE:rpc-reviewer", "Use text shown above"],
-      ["Agent model", "fixture/specialist-model"],
-      ["Agent tool access", "Read-only: read, grep, find, ls"],
+      ["Subagent model", "fixture/specialist-model"],
+      ["Subagent tool access", "Read-only: read, grep, find, ls"],
       ["Thinking level", "low"],
       ["Nested delegation", "No nested delegation"],
       ["Update rpc-reviewer?", null],
@@ -527,8 +527,8 @@ test("Paseo RPC can save and run custom definitions, including option, approval 
       ["Choices", "brief, detailed"],
       ["Workflow stages:", "Add sequential step"],
       ["When does this stage run?", "Always"],
-      ["Step type", "Agent step"],
-      ["Available custom agents", "rpc-reviewer — RPC reviewer"],
+      ["Step type", "Subagent step"],
+      ["Available custom subagents", "rpc-reviewer — RPC reviewer"],
       ["What should rpc-reviewer do?", "Review the fixture."],
       ["Workflow stages:", "Finish workflow"],
       ["Create rpc-flow?", true],
@@ -586,7 +586,7 @@ test("Paseo RPC can save and run custom definitions, including option, approval 
       }),
     );
 
-    await prompt("/custom-agent run rpc-reviewer Standalone review", [["Run rpc-reviewer?", true]]);
+    await prompt("/custom-subagent run rpc-reviewer Standalone review", [["Run rpc-reviewer?", true]]);
     const standalone = await rpc.until(
       (frame) =>
         frame.type === "message_end" &&

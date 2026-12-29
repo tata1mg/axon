@@ -279,10 +279,10 @@ describe("interactive delegation and shortcuts", () => {
     expect(harness.handlers.has("reviewer")).toBe(true);
     await harness.handlers.get("reviewer")!('Task {literal} with "quotes"', harness.ctx);
     expect(harness.sent).toHaveLength(1);
-    expect(harness.sent[0]).toContain('"axonAgent":"reviewer"');
-    expect(harness.sent[0]).toContain("subagents_run");
+    expect(harness.sent[0]).toContain('"name":"reviewer"');
+    expect(harness.sent[0]).toContain("custom_subagent");
     harness.confirm(false);
-    await harness.handlers.get("custom-agent")!("run reviewer second task", harness.ctx);
+    await harness.handlers.get("custom-subagent")!("run reviewer second task", harness.ctx);
     expect(harness.sent).toHaveLength(1);
     harness.confirm(true);
     harness.idle(false);
@@ -314,10 +314,10 @@ describe("interactive delegation and shortcuts", () => {
   test("run refuses unavailable protection and authoring stays registered", async () => {
     const harness = extensionHarness([], false);
     await customAgents(harness.pi);
-    await harness.handlers.get("custom-agent")!("run reviewer task", harness.ctx);
+    await harness.handlers.get("custom-subagent")!("run reviewer task", harness.ctx);
     expect(harness.sent).toHaveLength(0);
     expect(harness.notices.join("\n")).toContain("Protected runtime unavailable");
-    expect(harness.handlers.has("custom-agent")).toBe(true);
+    expect(harness.handlers.has("custom-subagent")).toBe(true);
   });
 
   test("runtime failure blocks every launch/recovery surface including standalone retry", async () => {

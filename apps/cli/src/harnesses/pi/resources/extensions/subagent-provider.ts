@@ -415,6 +415,14 @@ async function loadChildGuards(
   });
   // Nested children may only be the saved specialists this agent's definition names.
   pi.on("tool_call", (event) => {
+    // The standalone entry point belongs to the parent session. Children must
+    // use the engine's bounded delegate control, never re-enter the root launcher.
+    if (event.toolName === "custom_subagent") {
+      return {
+        block: true,
+        reason: "Launch nested subagents only through the saved subagent's declared delegates.",
+      };
+    }
     if (event.toolName !== "agent") return undefined;
     const requested = (event.input as Record<string, unknown>)["axonAgent"];
     if (typeof requested === "string" && delegates.includes(requested)) return undefined;
@@ -448,7 +456,7 @@ async function loadChildGuards(
     if (!allowedTools.has(event.toolName)) {
       return {
         block: true,
-        reason: "This tool is outside the custom agent's prepared tool ceiling.",
+        reason: "This tool is outside the custom subagent's prepared tool ceiling.",
       };
     }
     return undefined;
@@ -631,7 +639,7 @@ export default async function workflowProvider(pi: ExtensionAPI): Promise<void> 
 
     runtime.registerWorkflowExtension({
       version: "1.0.0",
-      headline: "Axon custom agents and protected workflows",
+      headline: "Axon custom subagents and protected workflows",
       source: import.meta.url,
       functions: workflowFunctions(pi),
       agentPreparationHooks: {
@@ -655,7 +663,7 @@ export default async function workflowProvider(pi: ExtensionAPI): Promise<void> 
           async prepare(configuration, context) {
             const name = context.options["axonAgent"];
             if (name === undefined) return;
-            if (typeof name !== "string") throw new Error("axonAgent must be a custom agent name");
+            if (typeof name !== "string") throw new Error("axonAgent must be a custom subagent name");
             if (context.signal.aborted) throw new Error("Workflow cancelled");
             const agent = agentDraft(await readAgent(name));
             const baseline = context.defaults.model;
@@ -690,7 +698,7 @@ export default async function workflowProvider(pi: ExtensionAPI): Promise<void> 
               ...(delegating ? ["agent"] : []),
             ];
             configuration.skills = ["!*"];
-            configuration.systemPromptAppend += `\n\nCustom agent: ${agent.name}\n${agent.systemPrompt}`;
+            configuration.systemPromptAppend += `\n\nCustom subagent: ${agent.name}\n${agent.systemPrompt}`;
             if (delegating) {
               const delegates = await Promise.all(
                 agent.delegates.map(async (delegate) => agentDraft(await readAgent(delegate))),
@@ -762,7 +770,8 @@ export default async function workflowProvider(pi: ExtensionAPI): Promise<void> 
   pi.on("tool_call", (event) => {
     if (
       !runtimeReady &&
-      (event.toolName === "workflow" ||
+      (event.toolName === "custom_subagent" ||
+        event.toolName === "workflow" ||
         event.toolName === "subagents_run" ||
         event.toolName === "workflow_resume" ||
         event.toolName === "workflow_retry" ||
