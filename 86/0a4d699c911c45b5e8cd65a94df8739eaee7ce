@@ -1,0 +1,36 @@
+apps/cli/package.json
+  s_ef7adc0eb444fa::t_d474789e9cb4cf 3
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_ef7adc0eb444fa::t_d474789e9cb4cf 21-23,27,29-30
+  s_ef7adc0eb444fa::t_7d7779ec553d04 28
+  s_577297bb05cad2::t_440e5a9d63a739 24-26
+  s_ef7adc0eb444fa::t_05762749e2f09c 20
+apps/cli/tests/axon-changelog.test.ts
+  s_ef7adc0eb444fa::t_d474789e9cb4cf 41,232,245,247,255,352
+bun.lock
+  s_ef7adc0eb444fa::t_3ad6cdae5d7813 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "860a4d699c911c45b5e8cd65a94df8739eaee7ce",
+  "prompts": {},
+  "sessions": {
+    "s_577297bb05cad2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "72d6971f-5221-4f6d-b5f3-7ee931c8967b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    },
+    "s_ef7adc0eb444fa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ba8c6824-ae7c-402a-99a5-d329c04e0b07",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
