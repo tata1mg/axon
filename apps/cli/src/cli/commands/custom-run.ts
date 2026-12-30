@@ -3,12 +3,13 @@ import { closeSync, constants, openSync } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
+import { withAxonSafehouseSession } from "../../axon-safehouse/session.ts";
 import { BUILD_INFO } from "../../build-info.ts";
 import { createPiAdapter } from "../../harnesses/pi/adapter.ts";
 import { managedPiDirectory, resolveConfiguredPiVersion } from "../../harnesses/pi/installation.ts";
 import { isPiOffline } from "../../harnesses/pi/setup/packages/invocation.ts";
 import { resolveHarnessRegistration } from "../../harnesses/registry.ts";
-import type { LaunchContext, LaunchSpec } from "../../launcher/contracts.ts";
+import type { AxonSafehouseSession, LaunchContext, LaunchSpec } from "../../launcher/contracts.ts";
 import { isTrue } from "../../launcher/debug-preview.ts";
 import { LauncherError } from "../../launcher/errors.ts";
 import { resolveCommandOnPath } from "../../launcher/executable.ts";
@@ -562,14 +563,19 @@ export function customRunWorkerArguments(
   };
 }
 
+type SafehouseContext = LaunchContext & { readonly axonSafehouse: AxonSafehouseSession };
 export interface PreparedWorker {
   readonly specification: LaunchSpec;
   dispose(): void;
 }
 export interface CustomRunDependencies {
   authenticate(paths: AxonPaths, signal: AbortSignal): Promise<unknown>;
-  prepareWorker(
+  withSafehouse(
     context: LaunchContext,
+    operation: (context: SafehouseContext) => Promise<void>,
+  ): Promise<void>;
+  prepareWorker(
+    context: SafehouseContext,
     request: CustomRunRequest,
     signal: AbortSignal,
   ): Promise<PreparedWorker>;
@@ -589,7 +595,7 @@ export interface CustomRunDependencies {
 }
 
 async function prepareProtectedWorker(
-  context: LaunchContext,
+  context: SafehouseContext,
   request: CustomRunRequest,
   signal: AbortSignal,
 ): Promise<PreparedWorker> {
@@ -615,14 +621,22 @@ async function prepareProtectedWorker(
       managedPiDirectory(context.paths, resolveConfiguredPiVersion(process.env)),
       "node_modules/@earendil-works/pi-coding-agent/dist/index.js",
     );
-    return {
-      specification: {
+    const wrapped = await context.axonSafehouse.wrap(
+      {
         ...specification,
         executable: node,
         arguments: [launch.worker, sdk, ...launch.arguments],
       },
+      { packageAdministration: false },
+    );
+    return {
+      specification: wrapped,
       dispose() {
-        specification.dispose?.();
+        try {
+          wrapped.dispose?.();
+        } finally {
+          specification.dispose?.();
+        }
       },
     };
   } catch (error) {
@@ -659,12 +673,13 @@ async function spawnBackgroundOwner(paths: AxonPaths, id: string, cwd: string): 
 }
 
 const DEFAULT_DEPENDENCIES: CustomRunDependencies = {
-  // Verification cannot be cancelled on main; an aborted run abandons it via untilAborted.
+  // Verification takes no signal; an aborted run abandons it via untilAborted.
   authenticate: (paths) =>
     ensureAuthenticatedSession(paths, {
       interactive: false,
       offline: isPiOffline(process.env, []),
     }),
+  withSafehouse: (context, operation) => withAxonSafehouseSession(context, operation),
   prepareWorker: prepareProtectedWorker,
   runWorker: runOwnedWorker,
   spawnOwner: spawnBackgroundOwner,
@@ -793,6 +808,9 @@ async function executeProtected(
     );
   }
   const signal = initialization.signal;
+  let safehouse: AxonSafehouseSession | undefined;
+  // Disposal stops owned installer/setup process groups and fails later Safehouse steps.
+  signal.addEventListener("abort", () => safehouse?.dispose(), { once: true });
   const paths = dependencies.paths ?? resolveAxonPaths();
   const recorded = {
     ...request,
@@ -801,35 +819,46 @@ async function executeProtected(
   const protectedRun = (async () => {
     await dependencies.authenticate(paths, signal);
     signal.throwIfAborted();
-    const context: LaunchContext = { cwd: request.cwd, environment: process.env, paths };
-    const prepared = await dependencies.prepareWorker(context, recorded, signal);
-    try {
-      signal.throwIfAborted();
-      // The worker now owns the remaining deadline, including its cleanup.
-      clearTimeout(deadline);
-      const recorder = recorded.dryRun
-        ? undefined
-        : registryRecorder(recorded, { paths, ...binding });
-      let terminal: Record<string, unknown> | undefined;
-      try {
-        await dependencies.runWorker(prepared.specification, recorded, {
-          write: writeResult,
-          ...(recorder
-            ? {
-                annotate: recorder.annotate,
-                onEnvelope: (value: Record<string, unknown>) => recorder.onEnvelope(value),
-              }
-            : {}),
-          onTerminal: (value: Record<string, unknown>) => {
-            terminal = value;
-          },
-        });
-      } finally {
-        await recorder?.finish(terminal);
-      }
-    } finally {
-      prepared.dispose();
-    }
+    await dependencies.withSafehouse(
+      { cwd: request.cwd, environment: process.env, paths },
+      async (context) => {
+        safehouse = context.axonSafehouse;
+        signal.throwIfAborted();
+        if (context.axonSafehouse.disabled)
+          throw new LauncherError(
+            "Custom runs require Safehouse, which your administrator's policy or a local opt-out has disabled.",
+            LAUNCHER_EXIT_STATUS.profileFailure,
+          );
+        const prepared = await dependencies.prepareWorker(context, recorded, signal);
+        try {
+          signal.throwIfAborted();
+          // The worker now owns the remaining deadline, including its cleanup.
+          clearTimeout(deadline);
+          const recorder = recorded.dryRun
+            ? undefined
+            : registryRecorder(recorded, { paths, ...binding });
+          let terminal: Record<string, unknown> | undefined;
+          try {
+            await dependencies.runWorker(prepared.specification, recorded, {
+              write: writeResult,
+              ...(recorder
+                ? {
+                    annotate: recorder.annotate,
+                    onEnvelope: (value: Record<string, unknown>) => recorder.onEnvelope(value),
+                  }
+                : {}),
+              onTerminal: (value: Record<string, unknown>) => {
+                terminal = value;
+              },
+            });
+          } finally {
+            await recorder?.finish(terminal);
+          }
+        } finally {
+          prepared.dispose();
+        }
+      },
+    );
   })();
   try {
     await untilAborted(protectedRun, signal);
@@ -994,6 +1023,7 @@ async function runBackgroundOwner(
 
 export async function runCustomRun(
   args: readonly string[],
+  safehouseDisabled = false,
   overrides: Partial<CustomRunDependencies> = {},
 ): Promise<void> {
   const dependencies = { ...DEFAULT_DEPENDENCIES, ...overrides };
@@ -1006,6 +1036,9 @@ export async function runCustomRun(
       output: owner ? "jsonl" : outputSelection(args),
     },
     async (writeResult) => {
+      if (safehouseDisabled || process.env["AXON_DISABLE_SAFEHOUSE"] === "1") {
+        return usage("Protected custom runs cannot disable Safehouse.");
+      }
       if (owner) {
         await runBackgroundOwner(args[1], dependencies, writeResult);
         return;
@@ -1123,6 +1156,7 @@ async function authorizedRecord(
 /** `axon pi workflow list|status|stop|retry|resume` over the local run registry. */
 export async function runCustomRunManagement(
   args: readonly string[],
+  safehouseDisabled = false,
   overrides: Partial<CustomRunDependencies> = {},
 ): Promise<void> {
   const dependencies = { ...DEFAULT_DEPENDENCIES, ...overrides };
@@ -1276,6 +1310,9 @@ export async function runCustomRunManagement(
         : {}),
       ...(budget ? { budget, budgetConfirmed: true } : {}),
     };
+    if (safehouseDisabled || process.env["AXON_DISABLE_SAFEHOUSE"] === "1") {
+      return usage("Protected custom runs cannot disable Safehouse.");
+    }
     const links = action === "retry" ? { retryOf: record.id } : { resumeOf: record.id };
     if (flags.has("--background")) {
       await startBackground(request, dependencies, writeResult, links);
@@ -1369,6 +1406,9 @@ export async function runOwnedWorker(
       ? request.timeoutMs
       : Math.max(1, request.deadlineAt - Date.now());
   if (remainingMs !== undefined) deadline = setTimeout(() => cancel("SIGTERM", true), remainingMs);
+  const revoked = () => cancel("SIGTERM");
+  specification.revoked?.addEventListener("abort", revoked, { once: true });
+  if (specification.revoked?.aborted) revoked();
   const write = async (text: string | Uint8Array): Promise<void> => {
     if (!writeOutput(text)) {
       await new Promise<void>((resolveDrain) => process.stdout.once("drain", resolveDrain));
@@ -1434,6 +1474,7 @@ export async function runOwnedWorker(
   } finally {
     if (deadline) clearTimeout(deadline);
     if (forcedCleanup) clearTimeout(forcedCleanup);
+    specification.revoked?.removeEventListener("abort", revoked);
     for (const [signal, handler] of handlers) process.off(signal, handler);
     // Reap the private process group even after a successful foreground result.
     signalGroup("SIGKILL");

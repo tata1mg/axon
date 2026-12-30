@@ -102,7 +102,7 @@ export async function dispatch(
     // Saved execution is a deterministic headless route, never a parent prompt.
     // Select the project and validate inputs before authentication or setup.
     if (registration.id === "pi" && harnessArguments[0] === "run") {
-      await runCustomRun(harnessArguments.slice(1));
+      await runCustomRun(harnessArguments.slice(1), safehouseDisabled);
       return;
     }
     // Saved-run management; other `workflow ...` text stays an ordinary Pi prompt.
@@ -111,7 +111,7 @@ export async function dispatch(
       harnessArguments[0] === "workflow" &&
       ["list", "status", "stop", "retry", "resume"].includes(harnessArguments[1] ?? "")
     ) {
-      await runCustomRunManagement(harnessArguments.slice(1));
+      await runCustomRunManagement(harnessArguments.slice(1), safehouseDisabled);
       return;
     }
     if (

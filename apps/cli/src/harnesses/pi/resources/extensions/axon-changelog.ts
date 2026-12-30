@@ -29,6 +29,7 @@ export const AXON_RELEASES = [
 
 ### Changed
 - Saved workflows use the managed workflow runtime. Headless launch consent does not approve commands, checkpoints, budgets, or permission changes.
+- Headless runs always use Safehouse. They refuse to start with \`--no-safehouse\`.
 
 ### Fixed
 - Pi installer diagnostics go to stderr so headless text, JSON, and JSONL output stays clean.`,

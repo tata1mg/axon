@@ -960,7 +960,7 @@ export function describeWorkflow(workflow: CustomWorkflow, agents: readonly Agen
       : "Explicit final combining step: no synthesis responsibility detected. Results contain stage outputs, not an automatically synthesized answer.",
     ...(requirements.hostSteps.length > 0
       ? [
-          "Script and tool steps run on this machine with your permissions, under the terminal policy.",
+          "Script and tool steps run on this machine with your permissions, inside Safehouse and the terminal policy.",
         ]
       : []),
     ...(inputs.length > 0

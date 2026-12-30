@@ -244,7 +244,7 @@ describe("Axon startup release tracking", () => {
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
     // Every entry newer than 1.4.0 is unseen, newest first.
     expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(
-      ["1.6.0-beta.1", "1.5.1", "1.5.0", "1.4.1"]
+      ["1.5.1", "1.5.0", "1.4.1"]
         .map(
           (release) => required(AXON_RELEASES.find(({ version }) => version === release)).markdown,
         )

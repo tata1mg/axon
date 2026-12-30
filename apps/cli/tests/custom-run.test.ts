@@ -34,7 +34,7 @@ import {
 } from "../src/harnesses/pi/resources/extensions/custom-run.mjs";
 import { isApprovalBlocked } from "../src/harnesses/pi/resources/extensions/subagent-provider.ts";
 import { createPiResourceArguments } from "../src/harnesses/pi/setup/resources.ts";
-import type { LaunchSpec } from "../src/launcher/contracts.ts";
+import type { AxonSafehouseSession, LaunchSpec } from "../src/launcher/contracts.ts";
 import { EMBEDDED_PI_RESOURCES } from "../src/product/manifest.ts";
 
 let directory: string;
@@ -433,7 +433,8 @@ test("owned worker cancels deadlines, retains allocated IDs, and emits only fina
         output: "json",
         dryRun: false,
         agentRetries: 0,
-        timeoutMs: 300,
+        // Leave room for a cold Node start, or the deadline precedes the allocated run ID.
+        timeoutMs: 1_500,
       },
     );
     expect(process.exitCode).toBe(124);
@@ -961,7 +962,7 @@ describe("initialization deadline and stdout ownership", () => {
   test("an authentication step that ignores cancellation cannot outlive the deadline", async () => {
     const exits: number[] = [];
     const result = await captured(() =>
-      runCustomRun(timedRun, {
+      runCustomRun(timedRun, false, {
         authenticate: () => new Promise(() => {}),
         forceExit: (code) => exits.push(code),
         cleanupGraceMs: 50,
@@ -977,27 +978,36 @@ describe("initialization deadline and stdout ownership", () => {
     expect(exits).toEqual([124]);
   });
 
-  test("slow setup is stopped through the run's abort signal and its output never reaches stdout", async () => {
+  test("slow setup is stopped through Safehouse disposal and its output never reaches stdout", async () => {
     const exits: number[] = [];
-    let aborts = 0;
+    let disposals = 0;
+    let disposed!: () => void;
+    const disposal = new Promise<void>((done) => {
+      disposed = done;
+    });
+    const session = {
+      disabled: false,
+      dispose: () => {
+        disposals += 1;
+        disposed();
+      },
+    } as unknown as AxonSafehouseSession;
     let stdoutDuringCleanup: unknown;
     const result = await captured(() =>
-      runCustomRun(timedRun, {
+      runCustomRun(timedRun, false, {
         authenticate: async () => "verified",
-        prepareWorker: async (_context, _request, signal) => {
+        withSafehouse: async (context, operation) => {
+          try {
+            await operation({ ...context, axonSafehouse: session });
+          } finally {
+            session.dispose();
+          }
+        },
+        prepareWorker: async () => {
           process.stdout.write("added 120 packages in 3s\n");
-          await new Promise<void>((aborted) =>
-            signal.addEventListener(
-              "abort",
-              () => {
-                aborts += 1;
-                aborted();
-              },
-              { once: true },
-            ),
-          );
+          await disposal;
           stdoutDuringCleanup = process.stdout.write;
-          throw new Error("Setup was abandoned");
+          throw new Error("Axon Safehouse session was closed");
         },
         runWorker: async () => {
           throw new Error("The worker must not start after the deadline.");
@@ -1010,15 +1020,20 @@ describe("initialization deadline and stdout ownership", () => {
     expect(result.stdout).toHaveLength(1);
     expect(JSON.parse(result.stdout[0]!)).toMatchObject({ outcome: "timeout" });
     expect(result.stderr.join("")).toContain("added 120 packages");
-    expect(aborts).toBe(1);
+    expect(disposals).toBeGreaterThanOrEqual(1);
     expect(stdoutDuringCleanup).not.toBe(result.capture);
     expect(exits).toEqual([]);
   });
 
   test("once the worker starts, it owns the remaining deadline", async () => {
     const result = await captured(() =>
-      runCustomRun(timedRun, {
+      runCustomRun(timedRun, false, {
         authenticate: async () => "verified",
+        withSafehouse: async (context, operation) =>
+          operation({
+            ...context,
+            axonSafehouse: { disabled: false, dispose() {} } as unknown as AxonSafehouseSession,
+          }),
         prepareWorker: async () => ({ specification: {} as LaunchSpec, dispose() {} }),
         runWorker: async (_specification, request, options) => {
           await Bun.sleep(250);

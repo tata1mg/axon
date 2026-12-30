@@ -339,6 +339,8 @@ export async function createAxonSafehouseLaunchSpec(
           explicitDeniedPaths: [],
         })
       : {};
+    const workflowStore =
+      purpose === "session" && !catalogOnly ? join(home, ".pi", "workflows") : undefined;
     const rules = [
       ";; Axon filesystem boundary: replace Safehouse's file grants with full access everywhere,",
       ";; narrowed only by the user's blocked and read-only rules.",
@@ -349,6 +351,7 @@ export async function createAxonSafehouseLaunchSpec(
         "/dev",
         ...GIT_USER_PATHS.map((entry) => join(home, entry)),
         ...MCP_USER_PATHS.map((entry) => join(home, entry)),
+        ...(workflowStore ? [workflowStore] : []),
       ])),
       // No network policy gates: TCP/UDP, listeners and Unix sockets are available
       // in sessions, workers, probes and package setup alike.
@@ -377,7 +380,11 @@ export async function createAxonSafehouseLaunchSpec(
         '(allow mach-lookup (global-name "com.apple.pasteboard.1") (global-name "com.apple.lsd.mapdb") (global-name "com.apple.lsd.modifydb"))',
       );
     }
-    if (purpose === "session" && !catalogOnly) await privateDirectory(paths.piSessions);
+    if (workflowStore) {
+      // pi-extensible-workflows keeps run journals and session leases in ~/.pi/workflows.
+      await privateDirectory(paths.piSessions);
+      await privateDirectory(workflowStore);
+    }
     const profile = join(resources.profileDirectory, `profile-${crypto.randomUUID()}.sb`);
     await writeFile(profile, `${baseline}\n${rules.join("\n")}\n`, {
       mode: 0o400,

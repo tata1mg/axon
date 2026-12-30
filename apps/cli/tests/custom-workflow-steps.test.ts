@@ -823,6 +823,8 @@ describe("run registry and management", () => {
   const fakes = (requests: any[]) => ({
     paths: paths(),
     authenticate: async () => "verified",
+    withSafehouse: async (context: any, operation: any) =>
+      operation({ ...context, axonSafehouse: { disabled: false, dispose() {} } }),
     prepareWorker: async () => ({ specification: {} as never, dispose() {} }),
     runWorker: async (_spec: unknown, request: any, options: any) => {
       requests.push(request);
@@ -855,11 +857,11 @@ describe("run registry and management", () => {
     });
     await writeRunRecord(paths(), record({ cwd: "/elsewhere" }));
     const listed = await captured(() =>
-      runCustomRunManagement(["list", "--output", "json"], fakes([])),
+      runCustomRunManagement(["list", "--output", "json"], false, fakes([])),
     );
     expect(JSON.parse(listed.stdout).runs.map((run: any) => run.axonRunId)).toEqual([mine.id]);
     const status = await captured(() =>
-      runCustomRunManagement(["status", mine.engineRunId!, "--output", "json"], fakes([])),
+      runCustomRunManagement(["status", mine.engineRunId!, "--output", "json"], false, fakes([])),
     );
     expect(JSON.parse(status.stdout)).toMatchObject({
       axonRunId: mine.id,
@@ -870,7 +872,7 @@ describe("run registry and management", () => {
     const foreign = record({ cwd: "/elsewhere" });
     await writeRunRecord(paths(), foreign);
     const refused = await captured(() =>
-      runCustomRunManagement(["status", foreign.id, "--output", "json"], fakes([])),
+      runCustomRunManagement(["status", foreign.id, "--output", "json"], false, fakes([])),
     );
     expect(refused.exitCode).toBe(120);
     expect(JSON.parse(refused.stdout).error.message).toContain("--cwd");
@@ -881,12 +883,13 @@ describe("run registry and management", () => {
     await writeRunRecord(paths(), failed);
     const requests: any[] = [];
     expect(
-      (await captured(() => runCustomRunManagement(["retry", failed.id], fakes(requests))))
+      (await captured(() => runCustomRunManagement(["retry", failed.id], false, fakes(requests))))
         .exitCode,
     ).toBe(120);
     const retried = await captured(() =>
       runCustomRunManagement(
         ["retry", failed.id, "--yes", "--allow-host-steps", "--output", "json"],
+        false,
         fakes(requests),
       ),
     );
@@ -915,7 +918,7 @@ describe("run registry and management", () => {
     expect(
       (
         await captured(() =>
-          runCustomRunManagement(["retry", exhausted.id, "--yes"], fakes(requests)),
+          runCustomRunManagement(["retry", exhausted.id, "--yes"], false, fakes(requests)),
         )
       ).exitCode,
     ).toBe(120);
@@ -924,6 +927,7 @@ describe("run registry and management", () => {
         await captured(() =>
           runCustomRunManagement(
             ["resume", exhausted.id, "--yes", "--budget-file", "budget.json"],
+            false,
             fakes(requests),
           ),
         )
@@ -941,6 +945,7 @@ describe("run registry and management", () => {
           "--output",
           "json",
         ],
+        false,
         fakes(requests),
       ),
     );
@@ -974,6 +979,7 @@ describe("run registry and management", () => {
           "--input-json",
           '{"ticket":"T-9"}',
         ],
+        false,
         dependencies,
       ),
     );
@@ -984,7 +990,7 @@ describe("run registry and management", () => {
       background: true,
     });
     const owned = await captured(() =>
-      runCustomRun(["--background-owner", envelope.axonRunId], dependencies),
+      runCustomRun(["--background-owner", envelope.axonRunId], false, dependencies),
     );
     expect(requests.at(-1)).toMatchObject({
       task: "Ship it",
@@ -1004,8 +1010,11 @@ describe("run registry and management", () => {
     expect(await readRunResult(paths(), envelope.axonRunId)).toMatchObject({ result: "ok" });
     // The request (task text) is removed once the owner takes it; a second owner is refused.
     expect(
-      (await captured(() => runCustomRun(["--background-owner", envelope.axonRunId], dependencies)))
-        .exitCode,
+      (
+        await captured(() =>
+          runCustomRun(["--background-owner", envelope.axonRunId], false, dependencies),
+        )
+      ).exitCode,
     ).toBe(120);
   });
 
@@ -1018,7 +1027,7 @@ describe("run registry and management", () => {
     const live = running as RunRecord;
     await writeRunRecord(paths(), live);
     const stopped = await captured(() =>
-      runCustomRunManagement(["stop", live.id, "--output", "json"], {
+      runCustomRunManagement(["stop", live.id, "--output", "json"], false, {
         ...fakes([]),
         stopWaitMs: 300,
       }),
@@ -1032,7 +1041,7 @@ describe("run registry and management", () => {
     });
     await writeRunRecord(paths(), exited);
     const refused = await captured(() =>
-      runCustomRunManagement(["stop", exited.id, "--output", "json"], fakes([])),
+      runCustomRunManagement(["stop", exited.id, "--output", "json"], false, fakes([])),
     );
     expect(JSON.parse(refused.stdout).error.message).toContain("not active");
   });
