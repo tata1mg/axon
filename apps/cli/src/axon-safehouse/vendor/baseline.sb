@@ -165,58 +165,6 @@
 (allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center")                  ;; Notification center shared memory segment read by system frameworks.
 )
 
-;; #safehouse-test-id:resolved-built-in-path# Resolved target for built-in file-read* path from profiles/10-system-runtime.sb: /private/var/select/sh -> /bin/bash
-;; Generated ancestor directory literals for resolved built-in file-read* path: /bin/bash
-;;
-;; Why file-read* (not file-read-metadata) with literal (not subpath):
-;; Agents (notably Claude Code) call readdir() on every ancestor of the working
-;; directory during startup. If only file-read-metadata (stat) is granted, the
-;; agent cannot list directory contents, which causes it to blank PATH and break.
-;; Using 'literal' (not 'subpath') keeps this safe: it grants read access to the
-;; directory entry itself (i.e. listing its immediate children), but does NOT
-;; grant recursive read access to files or subdirectories under it.
-
-
-
-;; #safehouse-test-id:resolved-built-in-path# Resolved target for built-in file-read* path from profiles/10-system-runtime.sb: /private/etc/resolv.conf -> /private/var/run/resolv.conf
-;; Generated ancestor directory literals for resolved built-in file-read* path: /private/var/run/resolv.conf
-;;
-;; Why file-read* (not file-read-metadata) with literal (not subpath):
-;; Agents (notably Claude Code) call readdir() on every ancestor of the working
-;; directory during startup. If only file-read-metadata (stat) is granted, the
-;; agent cannot list directory contents, which causes it to blank PATH and break.
-;; Using 'literal' (not 'subpath') keeps this safe: it grants read access to the
-;; directory entry itself (i.e. listing its immediate children), but does NOT
-;; grant recursive read access to files or subdirectories under it.
-
-
-
-;; #safehouse-test-id:resolved-built-in-path# Resolved target for built-in file-read* path from profiles/10-system-runtime.sb: /private/etc/localtime -> /private/var/db/timezone/tz/2026f.1.0/zoneinfo/Asia/Kolkata
-;; Generated ancestor directory literals for resolved built-in file-read* path: /private/var/db/timezone/tz/2026f.1.0/zoneinfo/Asia/Kolkata
-;;
-;; Why file-read* (not file-read-metadata) with literal (not subpath):
-;; Agents (notably Claude Code) call readdir() on every ancestor of the working
-;; directory during startup. If only file-read-metadata (stat) is granted, the
-;; agent cannot list directory contents, which causes it to blank PATH and break.
-;; Using 'literal' (not 'subpath') keeps this safe: it grants read access to the
-;; directory entry itself (i.e. listing its immediate children), but does NOT
-;; grant recursive read access to files or subdirectories under it.
-
-
-
-;; #safehouse-test-id:resolved-built-in-path# Resolved target for built-in file-read* path from profiles/10-system-runtime.sb: /etc -> /private/etc
-;; Generated ancestor directory literals for resolved built-in file-read* path: /private/etc
-;;
-;; Why file-read* (not file-read-metadata) with literal (not subpath):
-;; Agents (notably Claude Code) call readdir() on every ancestor of the working
-;; directory during startup. If only file-read-metadata (stat) is granted, the
-;; agent cannot list directory contents, which causes it to blank PATH and break.
-;; Using 'literal' (not 'subpath') keeps this safe: it grants read access to the
-;; directory entry itself (i.e. listing its immediate children), but does NOT
-;; grant recursive read access to files or subdirectories under it.
-
-
-
 ;; Generated HOME ancestor metadata access for home-scoped runtime/toolchain discovery.
 ;; #safehouse-test-id:home-ancestor-metadata# Metadata-only ancestor directory literals for HOME path: __AXON_SAFEHOUSE_HOME_DIR__
 ;;

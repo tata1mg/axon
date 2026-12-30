@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { generateSafehouseBaseline } from "../scripts/safehouse-baseline.ts";
+import {
+  buildSafehouseBaselineTemplate,
+  generateSafehouseBaseline,
+} from "../scripts/safehouse-baseline.ts";
 import { checkVendoredSafehouse, updateVendoredSafehouse } from "../scripts/update-safehouse.ts";
 import {
   createSafehouseBaseline,
@@ -56,6 +59,24 @@ describe("prebuilt Safehouse baseline", () => {
       );
     },
   );
+
+  // Upstream resolves symlinks such as /etc/localtime on the machine that builds the baseline.
+  macOnly.each([
+    ["another timezone", "printf '/private/var/db/timezone/zoneinfo/UTC\\n'; return 0"],
+    ["no resolvable symlinks", "return 1"],
+  ])("does not depend on the building machine: %s", async (_name, resolution) => {
+    const signature = 'policy_render_resolve_builtin_absolute_path() {\n  local path="$1"\n';
+    const source = await Bun.file(vendoredScript).text();
+    expect(source).toContain(signature);
+    const script = join(root, "safehouse.sh");
+    await writeFile(
+      script,
+      source.replace(signature, () => `${signature}  ${resolution}\n`),
+    );
+    expect(await buildSafehouseBaselineTemplate(script)).toBe(
+      await Bun.file(join(vendoredScript, "..", "baseline.sb")).text(),
+    );
+  });
 
   macOnly("compiles as a Seatbelt policy", async () => {
     const profile = join(root, "profile.sb");

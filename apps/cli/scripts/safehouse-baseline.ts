@@ -42,11 +42,19 @@ async function generateSafehousePolicy(
   return policy;
 }
 
+/**
+ * Upstream adds file-read rules for the targets of symlinks on the generating machine, such as
+ * its timezone file. The filter drops those rules; drop the comments that introduce them too, or
+ * the baseline would differ between machines.
+ */
+const RESOLVED_PATH_COMMENTS = /^;; #safehouse-test-id:resolved-built-in-path#.*\n(?:;;.*\n)*\n*/gm;
+
 /** The filtered policy the vendored script produces for one existing home directory. */
 export async function generateSafehouseBaseline(script: string, home: string): Promise<string> {
   const temporary = await mkdtemp(join(tmpdir(), "axon-safehouse-policy-"));
   try {
-    return restrictSafehouseBaseline(await generateSafehousePolicy(script, home, temporary));
+    const policy = await generateSafehousePolicy(script, home, temporary);
+    return restrictSafehouseBaseline(policy).replace(RESOLVED_PATH_COMMENTS, "");
   } finally {
     await rm(temporary, { force: true, recursive: true });
   }
