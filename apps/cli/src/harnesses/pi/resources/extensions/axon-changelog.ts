@@ -22,6 +22,7 @@ export const AXON_RELEASES = [
     markdown: `## 1.5.1
 
 ### Changed
+- Updated Pi to 1.12.0.
 - MCP servers use Pi's built-in connector under Safehouse, so sessions start faster. Axon still adds the arguments that local \`chrome-devtools-mcp\` servers need inside Safehouse.
 
 ### Fixed
