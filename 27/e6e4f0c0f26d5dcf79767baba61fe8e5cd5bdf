@@ -1,0 +1,29 @@
+apps/cli/tests/litellm-client-provider.test.ts
+  s_b1413e3c5a2b7b::t_5d4808f9b648ad 43
+apps/cli/src/product/manifest.ts
+  s_b1413e3c5a2b7b::t_5d4808f9b648ad 188,202
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_b1413e3c5a2b7b::t_5d4808f9b648ad 25
+apps/cli/package.json
+  s_b1413e3c5a2b7b::t_5d4808f9b648ad 75
+apps/cli/tests/pi-package-setup.test.ts
+  s_b1413e3c5a2b7b::t_5d4808f9b648ad 236,238
+bun.lock
+  s_b1413e3c5a2b7b::t_360d22d84d4089 49,399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "27e6e4f0c0f26d5dcf79767baba61fe8e5cd5bdf",
+  "prompts": {},
+  "sessions": {
+    "s_b1413e3c5a2b7b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f8997113-fcdc-444d-9814-3d267a23cebb",
+        "model": "unknown"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
