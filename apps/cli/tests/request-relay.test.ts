@@ -1664,6 +1664,146 @@ test("telemetry is forwarded with the live session only when the launch allows i
   );
 });
 
+test("telemetry relay logs a definitive rejection once and recovers after a fresh login", async () => {
+  await runRelayScript(
+    String.raw`
+    process.env.PI_AXON_CLI_VERSION = "1.5.1";
+    let forwarded = 0;
+    let processId;
+    upstream = async request => {
+      forwarded++;
+      const id = request.headers.get("x-axon-otel-process-id");
+      assert.match(id, /^[0-9a-f-]{36}$/);
+      processId ??= id;
+      assert.equal(id, processId);
+      assert.equal(request.headers.get("x-axon-otel-transport"), "relay");
+      assert.equal(request.headers.get("x-axon-otel-cli-version"), "1.5.1");
+      if (request.headers.get("authorization") === "Bearer new-login") {
+        return new Response(null, { status: 200 });
+      }
+      return new Response(null, {
+        status: 401,
+        headers: forwarded === 1 ? {} : {
+          "x-axon-otel-error": "session_rejected",
+          "x-axon-auth-reason": "session_malformed",
+          "x-request-id": "backend-request-456",
+        },
+      });
+    };
+    const first = await actualFetch(relay.origin + "/api/v1/otel/v1/logs", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + relay.capability,
+        "x-axon-otel-process-id": "caller-supplied",
+        "x-axon-otel-transport": "direct",
+        "x-axon-otel-cli-version": "9.9.9",
+      },
+    });
+    assert.equal(first.status, 401); // Unmarked collector failure is not cached.
+    await first.body?.cancel();
+    for (const signal of ["logs", "traces", "metrics"]) {
+      const response = await send("/api/v1/otel/v1/" + signal);
+      assert.equal(response.status, 401, signal);
+      assert.equal(response.headers.get("x-axon-otel-error"), null);
+      await response.body?.cancel();
+    }
+    assert.equal(forwarded, 2);
+    assert.equal(await sessions.loadEncryptedSession(paths), "initial-session");
+    const authLog = await Bun.file(paths.logs + "/auth.log").text();
+    assert.ok(!authLog.includes("initial-session") && !authLog.includes(relay.capability));
+    const records = authLog.trim().split("\n").map(line => JSON.parse(line))
+      .filter(record => record.telemetryTransport === "relay");
+    assert.equal(records.length, 1);
+    assert.equal(records[0].pid, process.pid);
+    assert.equal(records[0].cliVersion, "1.5.1");
+    assert.equal(records[0].telemetryProcessId, processId);
+    assert.equal(records[0].requestId, "backend-request-456");
+    assert.equal(records[0].reason, "session_malformed");
+    await sessions.saveEncryptedSession(paths, "new-login");
+    assert.equal((await send("/api/v1/otel/v1/metrics")).status, 200);
+    assert.equal(forwarded, 3);
+  `,
+    "",
+    false,
+    "",
+    "allowTelemetry: true,",
+  );
+});
+
+test("a rejected telemetry credential is tried again after a pause, without a new login", async () => {
+  await runRelayScript(
+    String.raw`
+    let forwarded = 0;
+    let accountFixed = false;
+    upstream = async () => {
+      forwarded++;
+      return accountFixed ? new Response(null, { status: 200 }) : new Response(null, {
+        status: 401,
+        headers: {
+          "x-axon-otel-error": "session_rejected",
+          "x-axon-auth-reason": "user_team_not_found",
+        },
+      });
+    };
+    const status = async () => {
+      const response = await send("/api/v1/otel/v1/logs");
+      await response.body?.cancel();
+      return response.status;
+    };
+    const actualNow = Date.now;
+    let elapsed = 0;
+    Date.now = () => actualNow() + elapsed;
+    assert.equal(await status(), 401);
+    assert.equal(await status(), 401);
+    assert.equal(forwarded, 1);
+    elapsed += 6 * 60_000;
+    assert.equal(await status(), 401); // Still broken: one probe, then paused again.
+    assert.equal(await status(), 401);
+    assert.equal(forwarded, 2);
+    accountFixed = true;
+    elapsed += 6 * 60_000;
+    assert.equal(await status(), 200);
+    assert.equal(await status(), 200);
+    assert.equal(forwarded, 4);
+    const records = (await Bun.file(paths.logs + "/auth.log").text()).trim().split("\n")
+      .map(line => JSON.parse(line)).filter(record => record.event === "auth_rejected");
+    assert.equal(records.length, 1);
+    assert.equal(records[0].reason, "user_team_not_found");
+  `,
+    "",
+    false,
+    "",
+    "allowTelemetry: true,",
+  );
+});
+
+test("a telemetry batch rejected after a concurrent rotation is resent with the live session", async () => {
+  await runRelayScript(
+    `
+    const seen = [];
+    upstream = async request => {
+      const authorization = request.headers.get("authorization");
+      seen.push([authorization, await request.text()]);
+      if (authorization === "Bearer rotated-session") return new Response(null, { status: 200 });
+      await sessions.refreshEncryptedSession(paths, "initial-session", "rotated-session");
+      return new Response(null, {
+        status: 401,
+        headers: {
+          "x-axon-otel-error": "session_rejected",
+          "x-axon-auth-reason": "refresh_token_already_used",
+        },
+      });
+    };
+    assert.equal((await send("/api/v1/otel/v1/logs")).status, 200);
+    assert.deepEqual(seen, [["Bearer initial-session", "{}"], ["Bearer rotated-session", "{}"]]);
+  `,
+    "",
+    false,
+    "",
+    "allowTelemetry: true,",
+  );
+});
+
 test("telemetry is not forwarded when the launch's policy disables it", async () => {
   await runRelayScript(`
     const response = await send("/api/v1/otel/v1/metrics");

@@ -5,6 +5,11 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 import { loadEncryptedSession, saveEncryptedSession } from "../../../../cli/auth/session.ts";
+import {
+  directTelemetryRejections,
+  TelemetryAuthRejections,
+  telemetryClientHeaders,
+} from "../../../../cli/auth/telemetry-diagnostics.ts";
 import { withFileLock } from "../../../../launcher/file-lock.ts";
 import { resolveAxonPaths } from "../../../../product/paths.ts";
 import { resolveConfig } from "../src/config.ts";
@@ -160,33 +165,123 @@ test("retries transient status using the rotated session and respects Retry-Afte
   });
 });
 
-test("a rejected session is not resent until a login or rotation replaces it", async () => {
+test("a direct session rejection is logged once and stops all signals until the credential changes", async () => {
   await withHome(async (home) => {
-    const seen: Array<string | null> = [];
+    const paths = resolveAxonPaths({ AXON_HOME: home });
+    const seen: Headers[] = [];
+    const restore = manageEnv({ PI_AXON_CLI_VERSION: "1.5.1-beta.2" });
     const server = Bun.serve({
       port: 0,
       fetch(request) {
-        const authorization = request.headers.get("authorization");
-        seen.push(authorization);
+        seen.push(request.headers);
         return new Response(null, {
-          status: authorization === "Bearer initial-token" ? 401 : 200,
-          headers: { "x-axon-otel-error": "session_rejected" },
+          status: request.headers.get("authorization") === "Bearer initial-token" ? 401 : 200,
+          headers: {
+            "x-axon-otel-error": "session_rejected",
+            "x-axon-auth-reason": "session_malformed",
+            "x-request-id": "backend-request-123",
+          },
         });
       },
     });
-    const transport = new ManagedOtlpTransport(server.url.toString(), home);
+    const rejections = new TelemetryAuthRejections();
+    const logs = new ManagedOtlpTransport(
+      `${server.url.origin}/api/v1/otel/v1/logs`,
+      home,
+      rejections,
+    );
+    const traces = new ManagedOtlpTransport(
+      `${server.url.origin}/api/v1/otel/v1/traces`,
+      home,
+      rejections,
+    );
     try {
-      expect((await transport.send(new Uint8Array(), 1000)).status).toBe("failure");
-      expect((await transport.send(new Uint8Array(), 1000)).status).toBe("failure");
-      expect(seen).toEqual(["Bearer initial-token"]);
-      await saveEncryptedSession(resolveAxonPaths({ AXON_HOME: home }), "new-login-token");
-      expect((await transport.send(new Uint8Array(), 1000)).status).toBe("success");
-      expect(seen).toEqual(["Bearer initial-token", "Bearer new-login-token"]);
+      expect((await logs.send(new Uint8Array(), 1000)).status).toBe("failure");
+      expect((await logs.send(new Uint8Array(), 1000)).status).toBe("failure");
+      expect((await traces.send(new Uint8Array(), 1000)).status).toBe("failure");
+      expect(seen).toHaveLength(1);
+      const processId = seen[0]?.get("x-axon-otel-process-id");
+      expect(processId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(seen[0]?.get("x-axon-otel-transport")).toBe("direct");
+      expect(seen[0]?.get("x-axon-otel-cli-version")).toBe("1.5.1-beta.2");
+      const authLog = await Bun.file(join(paths.logs, "auth.log")).text();
+      expect(authLog).not.toContain("initial-token");
+      const rejected = authLog
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .filter((record) => record.event === "auth_rejected");
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]).toMatchObject({
+        pid: process.pid,
+        cliVersion: "1.5.1-beta.2",
+        source: "otel_exporter",
+        telemetryTransport: "direct",
+        telemetryProcessId: processId,
+        endpoint: "/api/v1/otel/v1/logs",
+        httpStatus: 401,
+        reason: "session_malformed",
+        requestId: "backend-request-123",
+      });
+      await saveEncryptedSession(paths, "new-login-token");
+      expect((await traces.send(new Uint8Array(), 1000)).status).toBe("success");
+      expect(seen.map((headers) => headers.get("authorization"))).toEqual([
+        "Bearer initial-token",
+        "Bearer new-login-token",
+      ]);
+      expect(seen[1]?.get("x-axon-otel-process-id")).toBe(processId);
     } finally {
-      transport.shutdown();
+      logs.shutdown();
+      traces.shutdown();
+      restore();
       server.stop(true);
     }
   });
+});
+
+test("a rejection record missed while auth.log is locked is written by a later batch", async () => {
+  await withHome(async (home) => {
+    const paths = resolveAxonPaths({ AXON_HOME: home });
+    const rejections = new TelemetryAuthRejections();
+    const rejected = new Response(null, {
+      status: 401,
+      headers: { "x-axon-auth-reason": "session_revoked_newer_login" },
+    });
+    const records = async () => {
+      const log = Bun.file(join(paths.logs, "auth.log"));
+      if (!(await log.exists())) return [];
+      return (await log.text())
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .filter((record) => record.event === "auth_rejected");
+    };
+    await withFileLock(join(paths.locks, "auth-log.lock"), () =>
+      rejections.record(paths, "initial-token", "direct", "/api/v1/otel/v1/logs", rejected),
+    );
+    expect(await records()).toHaveLength(0);
+    // Concurrent batches must not each write the missed record.
+    expect(
+      await Promise.all([
+        rejections.blocks(paths, "initial-token"),
+        rejections.blocks(paths, "initial-token"),
+      ]),
+    ).toEqual([true, true]);
+    expect(await rejections.blocks(paths, "initial-token")).toBe(true);
+    const written = await records();
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ reason: "session_revoked_newer_login" });
+  });
+});
+
+test("the process ID and direct rejections survive a Pi extension reload", async () => {
+  // A query string gives a fresh module instance, as Pi's uncached extension loader does.
+  const reloaded: typeof import("../../../../cli/auth/telemetry-diagnostics.ts") = await import(
+    `${Bun.fileURLToPath(import.meta.resolve("../../../../cli/auth/telemetry-diagnostics.ts"))}?reload`
+  );
+  expect(reloaded.TelemetryAuthRejections).not.toBe(TelemetryAuthRejections);
+  expect(reloaded.telemetryClientHeaders("direct")).toEqual(telemetryClientHeaders("direct"));
+  expect(reloaded.directTelemetryRejections()).toBe(directTelemetryRejections());
 });
 
 test.each([undefined, "collector_auth_failed"])(

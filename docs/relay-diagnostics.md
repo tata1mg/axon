@@ -28,7 +28,8 @@ They also include:
 body subsequently failed. MCP GET disconnects can therefore be distinguished
 from model POST failures by method and endpoint.
 
-HTTP 4xx/5xx responses produce an `upstream_response` record immediately. A 401
+HTTP 4xx/5xx responses produce an `upstream_response` record immediately, except
+for confirmed OTLP session rejections, which use `auth.log` (see below). A 401
 is recorded before session recovery/verification; it can be followed by a
 successful retry. For other HTTP errors, a consumed, complete textual/JSON body
 of at most **8 KiB** produces a second `upstream_response_body` record sharing
@@ -57,6 +58,30 @@ Successful request/response payloads and SSE transcripts are not saved. The rela
 does not parse application-level errors inside HTTP-200 SSE events. Deliberate
 request cancellation does not generate failure records. Client errors remain
 short and generic; detailed exceptions are not sent to Pi's terminal/history.
+
+## OTLP session rejections
+
+Axon records a confirmed telemetry session rejection in
+`${AXON_HOME}/logs/auth.log` (default `~/.axon/logs/auth.log`). The record
+includes `pid`, `cliVersion`, `telemetryTransport` (`direct` or `relay`),
+`telemetryProcessId`, the rejected signal's `endpoint`, the auth `reason`, and
+the backend `requestId` when available. The PID is local only;
+`telemetryProcessId` is a random per-process ID, shared across that process's
+uploads, not a user or machine ID. For relayed uploads it identifies the Axon
+launcher running the relay, not Pi's child process.
+
+In Last9, search the Axon backend `auth.reject` message for `request_id` or
+`otel_process_id`. The message also includes `otel_cli_version` and
+`otel_transport` when supplied by the client. Those fields are client-reported
+diagnostics and are not used for authentication or forwarded to the collector.
+
+A confirmed rejection is recorded once per credential and reason across all three
+signals in the exporter or relay. If `auth.log` is busy, the write is retried on
+a later batch. Batches using that credential are then held back for 5 minutes,
+after which one is tried again, so export recovers by itself once an account
+problem such as a missing team is fixed. Signing in or rotating to a new
+credential lets export resume at once; the relay also resends the rejected batch
+when another request has already rotated the credential. Collector failures do not pause export or clear the saved login.
 
 ## Credential protection and limits
 

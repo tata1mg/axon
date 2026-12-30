@@ -26,6 +26,12 @@ import {
   type SessionRecovery,
   type SessionRecoveryOptions,
 } from "./session-recovery.ts";
+import {
+  isTelemetrySessionRejection,
+  TELEMETRY_CLIENT_HEADERS,
+  TelemetryAuthRejections,
+  telemetryClientHeaders,
+} from "./telemetry-diagnostics.ts";
 import { type SessionVerificationStatus, verifyEncryptedSession } from "./verification.ts";
 import { waitForAuthWork } from "./wait-for-auth.ts";
 
@@ -43,6 +49,7 @@ const REMOVED_REQUEST_HEADERS = [
   "x-session-refresh-token",
   "x-auth-context",
   "x-encrypted-session-data",
+  ...Object.values(TELEMETRY_CLIENT_HEADERS),
 ];
 const REMOVED_RESPONSE_HEADERS = [
   "authorization",
@@ -227,6 +234,7 @@ async function forwardManagedRequest(
   recovery: SessionRecovery,
   diagnostic: RelayRequestDiagnostics,
   logLabel: string,
+  telemetryRejections?: TelemetryAuthRejections,
 ): Promise<Response> {
   // Only the bounded request body is replayable. Successful response/SSE bodies stay streaming.
   const body =
@@ -274,12 +282,18 @@ async function forwardManagedRequest(
       return loginRequired();
     }
 
+    if (await telemetryRejections?.blocks(paths, encryptedSession)) return loginRequired();
     diagnostic.attempt(attempt + 1);
     const headers = new Headers(request.headers);
     for (const name of REMOVED_REQUEST_HEADERS) headers.delete(name);
     headers.set("Authorization", `Bearer ${encryptedSession}`);
     headers.set("X-Harness-Id", "pi");
     headers.set("X-Request-Id", diagnostic.requestId);
+    if (telemetryRejections) {
+      for (const [name, value] of Object.entries(telemetryClientHeaders("relay"))) {
+        headers.set(name, value);
+      }
+    }
 
     let upstream: Response;
     try {
@@ -341,6 +355,23 @@ async function forwardManagedRequest(
       const retryAfter = upstream.headers.get("retry-after");
       if (retryAfter !== null) response.headers.set("Retry-After", retryAfter);
       return response;
+    }
+    if (telemetryRejections && isTelemetrySessionRejection(upstream)) {
+      const record = telemetryRejections.record(
+        paths,
+        encryptedSession,
+        "relay",
+        url.pathname,
+        upstream,
+        diagnostic.requestId,
+      );
+      await upstream.body?.cancel().catch(() => {});
+      await record;
+      // A concurrent request may have rotated this credential. The next pass reads the live one
+      // and stops there if it is still the rejected one.
+      if (attempt === 0) continue;
+      // Do not pass the rejection marker to Pi: its loopback capability remains valid.
+      return loginRequired();
     }
     // Only the Axon backend's auth layer sets this; a model provider's 401/403 does not.
     const errorSource = authReasonCode(upstream.headers.get("x-axon-error-source")) ?? null;
@@ -527,6 +558,7 @@ export function startAuthenticatedRequestRelay(
   const diagnostics = createRelayDiagnostics(paths);
   diagnostics.protectSecret(capability);
   const session = createRelaySession(paths, diagnostics.protectSecret);
+  const telemetryRejections = new TelemetryAuthRejections();
   const backupRelay = createBackupRelay(paths);
   // Both interactive surfaces need the access relay. Only TUI may open the terminal editor.
   // Without the invocation's policy check neither surface may offer grants.
@@ -648,6 +680,7 @@ export function startAuthenticatedRequestRelay(
           recovery,
           diagnostic,
           diagnostics.logLabel,
+          telemetryAllowed ? telemetryRejections : undefined,
         );
       } catch (error) {
         await diagnostic.failure("relay_handler", error);

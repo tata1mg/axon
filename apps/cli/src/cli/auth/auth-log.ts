@@ -55,6 +55,8 @@ export interface AuthEvent {
   /** URL path only, never a query string. */
   readonly endpoint?: string;
   readonly errorSource?: string | null;
+  readonly telemetryTransport?: "direct" | "relay";
+  readonly telemetryProcessId?: string;
 }
 
 const MAX_AUTH_LOG_BYTES = 1024 * 1024;
@@ -80,27 +82,30 @@ export function requestIdentifier(value: string | null | undefined): string | un
   return REQUEST_ID_PATTERN.test(value) ? value : "invalid";
 }
 
-function cliVersion(): string {
+export function authLogCliVersion(): string {
   // Compiled launchers define BUILD_VERSION; Pi extensions inherit the launcher's version.
   if (typeof BUILD_VERSION !== "undefined") return BUILD_VERSION;
   return process.env["PI_AXON_CLI_VERSION"] || "0.1.0-dev";
 }
 
-/** Best effort: never throws and waits at most a short lock timeout. */
-export async function logAuthEvent(paths: AxonPaths, event: AuthEvent): Promise<void> {
+/**
+ * Best effort: never throws and waits at most a short lock timeout.
+ * Resolves to whether the event was written.
+ */
+export async function logAuthEvent(paths: AxonPaths, event: AuthEvent): Promise<boolean> {
   try {
     const record: Record<string, unknown> = {
       schemaVersion: 1,
       timestamp: new Date().toISOString(),
       pid: process.pid,
-      cliVersion: cliVersion().slice(0, 64),
+      cliVersion: authLogCliVersion().slice(0, 64),
       host: detectLaunchHost(),
     };
     for (const [key, value] of Object.entries(event)) {
       if (value === undefined) continue;
       record[key] = key === "endpoint" && typeof value === "string" ? value.slice(0, 512) : value;
     }
-    await appendBoundedLog(
+    return await appendBoundedLog(
       join(paths.locks, "auth-log.lock"),
       join(paths.logs, "auth.log"),
       `${JSON.stringify(record)}\n`,
@@ -108,17 +113,18 @@ export async function logAuthEvent(paths: AxonPaths, event: AuthEvent): Promise<
     );
   } catch {
     // Diagnostics must never affect authentication.
+    return false;
   }
 }
 
 /** A server-issued rotation was discarded: a non-2xx response carried it, or saving it failed. */
-export function logDroppedRotation(
+export async function logDroppedRotation(
   paths: AxonPaths,
   source: AuthEventSource,
   usedSession: string,
   details: { readonly outcome: "http_error" | "save_failed"; readonly httpStatus?: number },
 ): Promise<void> {
-  return logAuthEvent(paths, {
+  await logAuthEvent(paths, {
     event: "rotation_dropped",
     source,
     fingerprint: fingerprint(usedSession),
