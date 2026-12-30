@@ -38,7 +38,7 @@ beforeEach(async () => {
   statePath = join(directory, "axon-changelog.json");
   savedEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
   process.env["PI_CODING_AGENT_DIR"] = directory;
-  process.env["PI_AXON_CLI_VERSION"] = "1.5.0";
+  process.env["PI_AXON_CLI_VERSION"] = "1.5.1";
   savedKeybindings = getKeybindings();
   initTheme("dark", false);
 });
@@ -229,7 +229,7 @@ describe("Axon startup release tracking", () => {
     expect(harness.appendEntry).not.toHaveBeenCalled();
     expect(await Bun.file(statePath).json()).toEqual({
       schemaVersion: 1,
-      lastSeenAxonVersion: "1.5.0",
+      lastSeenAxonVersion: "1.5.1",
     });
     expect((await lstat(statePath)).mode & 0o777).toBe(0o600);
     const inode = (await lstat(statePath)).ino;
@@ -242,9 +242,9 @@ describe("Axon startup release tracking", () => {
     const harness = setup();
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    // All entries newer than 1.4.0 are unseen, newest first.
+    // Every entry newer than 1.4.0 is unseen, newest first.
     expect(harness.appendEntry.mock.calls[0]?.[1].markdown).toBe(
-      ["1.5.0", "1.5.0-beta.1", "1.4.1"]
+      ["1.6.0-beta.1", "1.5.1", "1.5.0", "1.4.1"]
         .map(
           (release) => required(AXON_RELEASES.find(({ version }) => version === release)).markdown,
         )
@@ -252,7 +252,7 @@ describe("Axon startup release tracking", () => {
     );
     await harness.start();
     expect(harness.appendEntry).toHaveBeenCalledTimes(1);
-    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.5.0");
+    expect((await Bun.file(statePath).json()).lastSeenAxonVersion).toBe("1.5.1");
   });
 
   test("a beta user moving to stable sees only the merged stable entry, once", async () => {
@@ -349,8 +349,9 @@ test("latest applicable changelog entry matches the CLI release version", async 
 
 test("skipped releases include all unseen entries, newest first", () => {
   const versions = [
+    "1.6.0-beta.1",
+    "1.5.1",
     "1.5.0",
-    "1.5.0-beta.1",
     "1.4.1",
     "1.4.0",
     "1.3.1",

@@ -444,8 +444,7 @@ async function loadChildGuards(
         (command) =>
           command.name === "mcp" &&
           (command.sourceInfo.path === "builtin:mcp" ||
-            command.sourceInfo.path ===
-              fileURLToPath(new URL("./safehouse-mcp.ts", import.meta.url))),
+            command.sourceInfo.path === fileURLToPath(new URL("./chrome-mcp.ts", import.meta.url))),
       );
     if (hasMcpConnector) {
       for (const [name, config] of pendingServers) pi.registerMcpServer(name, config);
@@ -663,7 +662,8 @@ export default async function workflowProvider(pi: ExtensionAPI): Promise<void> 
           async prepare(configuration, context) {
             const name = context.options["axonAgent"];
             if (name === undefined) return;
-            if (typeof name !== "string") throw new Error("axonAgent must be a custom subagent name");
+            if (typeof name !== "string")
+              throw new Error("axonAgent must be a custom subagent name");
             if (context.signal.aborted) throw new Error("Workflow cancelled");
             const agent = agentDraft(await readAgent(name));
             const baseline = context.defaults.model;

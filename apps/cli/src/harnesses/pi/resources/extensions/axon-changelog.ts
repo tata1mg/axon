@@ -18,6 +18,34 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.6.0-beta.1",
+    markdown: `## 1.6.0-beta.1
+
+### New Features
+- **Custom subagents:** Create, edit, and independently run saved subagents with \`/custom-subagent\`, or launch them headlessly with \`axon pi run subagent <name>\`. Chat uses \`custom_subagent\` without creating a workflow.
+- **Custom workflows:** Build sequential and parallel workflows that reuse your saved custom subagents with \`/custom-workflow\`, or launch them headlessly with \`axon pi run workflow <name>\`.
+- Inspect and manage saved runs with \`axon pi workflow list\`, \`status\`, \`stop\`, \`retry\`, and \`resume\`. Headless runs support background execution, structured output, context files, timeouts, and workflow budgets.
+- Paseo supports saved agent and workflow dialogs; definitions are shared with terminal Axon sessions.
+
+### Changed
+- Saved workflows use the managed workflow runtime. Headless launch consent does not approve commands, checkpoints, budgets, or permission changes.
+
+### Fixed
+- Pi installer diagnostics go to stderr so headless text, JSON, and JSONL output stays clean.`,
+  },
+  {
+    version: "1.5.1",
+    markdown: `## 1.5.1
+
+### Changed
+- Updated Pi to 1.12.0 and the managed LiteLLM provider to 5.2.0.
+- MCP servers use Pi's built-in connector under Safehouse, so sessions start faster. Axon still adds the arguments that local \`chrome-devtools-mcp\` servers need inside Safehouse.
+
+### Fixed
+- Local Playwright MCP servers (\`@playwright/mcp\`) can open pages inside Safehouse instead of failing with "Target crashed". Set \`AXON_MCP_BROWSER_SANDBOX=strict\` in the server's env to opt out.
+- Axon starts faster on macOS and no longer fails with "Safehouse policy generation failed" when several sessions start at once. The Safehouse policy now ships prebuilt instead of being generated on every launch.`,
+  },
+  {
     version: "1.5.0",
     markdown: `## 1.5.0
 
@@ -32,23 +60,6 @@ export const AXON_RELEASES = [
 ### Fixed
 - Safehouse resolves denied paths relative to directories selected with \`cd\` or \`git -C\`, and recognizes delete and rename failures.
 - Access prompts offer only permissions the tool needs and macOS permits. Approved operations retry once only when the saved permissions cover every blocked step.`,
-  },
-  {
-    version: "1.5.0-beta.1",
-    markdown: `## 1.5.0-beta.1
-
-### New Features
-- **Custom subagents:** Create, edit, and independently run saved subagents with \`/custom-subagent\`, or launch them headlessly with \`axon pi run subagent <name>\`. Chat uses \`custom_subagent\` without creating a workflow.
-- **Custom workflows:** Build sequential and parallel workflows that reuse your saved custom subagents with \`/custom-workflow\`, or launch them headlessly with \`axon pi run workflow <name>\`.
-- Inspect and manage saved runs with \`axon pi workflow list\`, \`status\`, \`stop\`, \`retry\`, and \`resume\`. Headless runs support background execution, structured output, context files, timeouts, and workflow budgets.
-- Paseo supports saved agent and workflow dialogs; definitions are shared with terminal Axon sessions.
-
-### Changed
-- Saved workflows use the managed workflow runtime. Headless launch consent does not approve commands, checkpoints, budgets, or permission changes.
-
-### Fixed
-- Headless run deadlines also cancel session verification.
-- Pi installer diagnostics go to stderr so headless text, JSON, and JSONL output stays clean.`,
   },
   {
     version: "1.4.1",

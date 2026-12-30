@@ -30,8 +30,8 @@ declare module "*harnesses/pi/resources/extensions/web-search.ts" {
   export default assetPath;
 }
 
-// Vendored shell runtimes are embedded with Bun's file loader.
-declare module "*.sh" {
-  const assetPath: string;
-  export default assetPath;
+// The prebuilt Safehouse baseline is embedded with Bun's text loader.
+declare module "*.sb" {
+  const content: string;
+  export default content;
 }

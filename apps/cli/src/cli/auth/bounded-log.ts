@@ -15,16 +15,17 @@ export interface BoundedLogOptions {
  * Append one line to an owner-only, size-bounded log shared by concurrent Axon/Pi processes.
  * Best effort: a busy or unwritable log never throws, delays callers past the lock timeout, or
  * prints anything over a terminal another process may own. Node-compatible: Pi bundles use it.
+ * Resolves to whether the line was written, for callers that can retry later.
  */
 export async function appendBoundedLog(
   lockFile: string,
   logFile: string,
   line: string,
   options: BoundedLogOptions = {},
-): Promise<void> {
+): Promise<boolean> {
   const maxBytes = options.maxBytes ?? 1024 * 1024;
   try {
-    await withFileLock(
+    return await withFileLock(
       lockFile,
       async () => {
         const directory = dirname(logFile);
@@ -34,7 +35,7 @@ export async function appendBoundedLog(
           !directoryStatus.isDirectory() ||
           (process.getuid !== undefined && directoryStatus.uid !== process.getuid())
         ) {
-          return;
+          return false;
         }
         const openLog = () =>
           open(
@@ -54,7 +55,7 @@ export async function appendBoundedLog(
             status.nlink !== 1 ||
             (process.getuid !== undefined && status.uid !== process.getuid())
           ) {
-            return;
+            return false;
           }
           await file.chmod(0o600);
           if (status.size + Buffer.byteLength(line) > maxBytes) {
@@ -64,6 +65,7 @@ export async function appendBoundedLog(
           }
           await file.chmod(0o600);
           await file.writeFile(line, "utf8");
+          return true;
         } finally {
           await file.close();
         }
@@ -72,5 +74,6 @@ export async function appendBoundedLog(
     );
   } catch {
     // Best effort only; never log the logging failure or its potentially private path.
+    return false;
   }
 }

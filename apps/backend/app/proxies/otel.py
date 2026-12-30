@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import re
 import ssl
 import time
 import zlib
@@ -29,6 +30,12 @@ _MESSAGES = {
     "logs": ExportLogsServiceRequest,
 }
 _NO_STORE = {"Cache-Control": "no-store"}
+# Client-reported diagnostics for rejection logs/spans only, never identity or metric labels.
+_CLIENT_DIAGNOSTIC_FIELDS = {
+    "cli_version": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"),
+    "transport": re.compile(r"direct|relay"),
+    "process_id": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"),
+}
 logger = logging.getLogger(__name__)
 
 
@@ -322,9 +329,18 @@ def _session_refresh(request: Request) -> str | None:
     return refresh if _identity_text(refresh, 16384) and str(refresh).isascii() else None
 
 
+def _client_diagnostics(request: Request) -> dict[str, str]:
+    fields = {}
+    for field, pattern in _CLIENT_DIAGNOSTIC_FIELDS.items():
+        values = request.headers.getlist(f"x-axon-otel-{field.replace('_', '-')}")
+        if len(values) == 1 and len(values[0]) <= 64 and pattern.fullmatch(values[0]):
+            fields[f"otel_{field}"] = values[0]
+    return fields
+
+
 def _auth_error(request: Request, exc: AuthServiceError) -> HTTPException:
     detail = {401: "Authentication required", 403: "Access denied"}.get(exc.status_code, "Auth service is unavailable")
-    headers = auth_failure_headers(exc)
+    headers = auth_failure_headers(exc, diagnostics=_client_diagnostics(request))
     # Only backend session rejection may suppress subsequent client exports.
     # Collector statuses/headers must never masquerade as this auth signal. auth_data
     # is set once the session itself was accepted: a later identity failure must not

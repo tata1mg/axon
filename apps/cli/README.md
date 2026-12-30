@@ -20,7 +20,7 @@ This is a clean-install rename: previous product installations are not automatic
 - Standalone web search through the existing authenticated LiteLLM relay, with grounding, session attribution, and tool usage/cost reporting
 - `axon hub`: a local browser UI for user-level MCP servers, user-level skills, and the organization catalog (Discover), installing admin-published MCP servers with guided setup
 - Pi agent/session isolation under `${AXON_HOME}/pi`, with Pi version checks disabled and every Pi-documented provider API key removed from Pi only (LiteLLM variables are kept)
-- Exact Pi 1.11.0 pin: Axon uses only its isolated executable under `${AXON_HOME}/pi-runtime`, installed from Pi's release API with `npm ci`; the user's PATH Pi is never used or changed
+- Exact Pi 1.12.0 pin: Axon uses only its isolated executable under `${AXON_HOME}/pi-runtime`, installed from Pi's release API with `npm ci`; the user's PATH Pi is never used or changed
 - Content-addressed, checksum-verified Axon Pi resources injected through explicit Pi flags that reference the immutable runtime directory
 - Embedded required-package policy with exact, minimum, and Pi/user-managed floating versions
 - Locked package reconciliation, last-known-good exact fallback, and local-only warm checks
@@ -43,7 +43,7 @@ This is a clean-install rename: previous product installations are not automatic
 
 ## Installation
 
-Releases support macOS on Apple Silicon (`darwin-arm64`) and Intel (`darwin-x64`). The installer picks the build that runs natively, including from a Rosetta terminal on Apple Silicon, and each binary updates only to the same target. The launcher does not bundle Pi. The installer checks for Node.js 22.19 or newer and npm before installing `axon`; if either is unavailable, it offers to install or upgrade Node.js with Homebrew in an interactive terminal. Non-interactive installations require Node.js and npm to be installed first. `axon pi` installs and uses its own exact Pi 1.11.0 release on first use, independently of any user-installed Pi.
+Releases support macOS on Apple Silicon (`darwin-arm64`) and Intel (`darwin-x64`). The installer picks the build that runs natively, including from a Rosetta terminal on Apple Silicon, and each binary updates only to the same target. The launcher does not bundle Pi. The installer checks for Node.js 22.19 or newer and npm before installing `axon`; if either is unavailable, it offers to install or upgrade Node.js with Homebrew in an interactive terminal. Non-interactive installations require Node.js and npm to be installed first. `axon pi` installs and uses its own exact Pi 1.12.0 release on first use, independently of any user-installed Pi.
 
 Once the backend serves the public `/install.sh` endpoint (rendered from this repository's [`install.sh`](install.sh) using its configured release URL), install with:
 
@@ -204,7 +204,7 @@ private sibling `config.json.axon-backup.<timestamp>.<id>` file before changing 
 Restart Paseo after setup and select **Axon** when starting a new chat. Setup does not choose
 a model or create an agent profile, and it never restarts Paseo or interrupts running agents.
 
-In an Axon chat, use `/custom-agent` to create, edit, or run saved agents and
+In an Axon chat, use `/custom-subagent` to create, edit, or run saved subagents and
 `/custom-workflow` to create, inspect, or run saved workflows. Definitions are shared with
 terminal Axon sessions. Paseo shows model, thinking, tool access, workflow input, and
 approval choices as chat dialogs. When Paseo cannot prefill an editor, choose the text
@@ -261,10 +261,13 @@ On macOS, when Orca.app is in `/Applications` or `~/Applications`, setup also cr
 **`~/Applications/Orca (Axon).app`** with Orca’s icon. With only the `orca` CLI on PATH,
 setup skips it and prints the environment variable to set instead. Open the launcher from
 Finder or drag it to the Dock.
-Quit Orca with **Cmd+Q** first. The launcher sets `PI_CODING_AGENT_DIR` on the new Orca
-process so **Agent Session History** points to Axon’s sessions instead of regular Pi’s.
-Select **Agent Session History → All** and refresh. The **Workspace** and **Project**
-views may omit Axon’s flat session files. Setup does not copy transcripts.
+Quit Orca with **Cmd+Q** first. The launcher sets `PI_CODING_AGENT_DIR` to the shared
+Pi folder (`~/.axon/pi` by default) on both stable and beta builds. Orca’s native Chat
+`/mcp` panel can read `mcp.json` there, and **Agent Session History → All** can discover
+transcripts in `sessions/`. The `/mcp` panel lists configured servers, not live connection status
+from the Axon process. Use `/axon-hub` to manage Axon’s MCP config.
+The **Workspace** and **Project** history views may omit flat Axon session files.
+Setup does not copy MCP config or transcripts.
 
 On macOS, setup also turns off Orca telemetry for every Orca launch, including from the
 Dock, Finder, or a terminal. It runs `launchctl setenv` with `ORCA_TELEMETRY_DISABLED=1`
@@ -290,8 +293,9 @@ model label can still show the previous model after Axon switches to the recomme
 
 Rerunning setup leaves an identical, intact launcher in place. It refuses to overwrite a
 different or incomplete app at that path, for example one with a missing `Info.plist` or
-a broken code signature. To stop using the overrides, launch Orca normally; you can
-remove **Orca (Axon)** from Finder and the Dock if you no longer need it.
+a broken code signature. If you have an older Axon launcher that points at `pi/sessions`,
+move it aside before rerunning setup to get the updated launcher. To stop using the launcher,
+open Orca normally; you can remove **Orca (Axon)** from Finder and the Dock.
 
 ### Using Axon from other apps
 
@@ -330,7 +334,7 @@ RPC launches (`axon pi --mode rpc`, as used by Paseo) are the exception for a mi
 
 Launcher-owned `setup pi --sync-packages`, `doctor`, `paths`, and `harnesses` retain a local saved-session preflight: if absent, interactive online invocations offer browser login, while scripted runs fail with login guidance. Launcher help/version, auth, update, uninstall, and local `setup orca`, `setup paseo`, and `setup t3code` remain exempt from that preflight. API routes still validate saved sessions server-side.
 
-Online non-administrative Pi launches (including scripted modes) fetch `/api/v1/cli/config` using that session, capped at 700 ms and 16 KiB, even when telemetry/search are locally disabled. Accepted backend telemetry/search and partial compaction/recommender/provider preferences override inherited environment values. Managed telemetry has no supported local opt-out; unavailable or absent policies retain documented environment fallback, never changing authenticated search routing. Offline and administrative launches skip the request. There is no config disk cache and no public bootstrap/config endpoint. See [client configuration](docs/plans/cli-client-config.md) and [backend configuration](../backend/README.md#cli-client-configuration).
+Online non-administrative Pi launches (including scripted modes) fetch `/api/v1/cli/config` using that session, capped at 1 second and 16 KiB, even when telemetry/search are locally disabled. Accepted backend telemetry/search and partial compaction/recommender/provider preferences override inherited environment values. Managed telemetry has no supported local opt-out; unavailable or absent policies retain documented environment fallback, never changing authenticated search routing. Offline and administrative launches skip the request. There is no config disk cache and no public bootstrap/config endpoint. See [client configuration](docs/plans/cli-client-config.md) and [backend configuration](../backend/README.md#cli-client-configuration).
 
 ### Session backups
 
@@ -382,7 +386,7 @@ all settings. `PI_WEB_SEARCH_MODE` and `PI_WEB_SEARCH_SEARCH_TOOL` are obsolete.
 
 ### Pi installation bootstrap
 
-`axon pi` uses **only** the Axon-managed executable at `${AXON_HOME}/pi-runtime/1.6.1/node_modules/.bin/pi`. It verifies the installed package and reported executable version, installs that exact version on demand if missing, and never reads or modifies `pi` on `PATH`, regardless of its version. This also applies to forwarded Pi administration (`install`, `auth`, `mcp`, etc.). `axon pi update` (including `--extensions`) is blocked before launching Pi; use `pi update` directly for a separate global installation. Axon's own required-package reconciliation still works through its pinned executable.
+`axon pi` uses **only** the Axon-managed executable at `${AXON_HOME}/pi-runtime/<version>/node_modules/.bin/pi`. It verifies the installed package and reported executable version, installs that exact version on demand if missing, and never reads or modifies `pi` on `PATH`, regardless of its version. This also applies to forwarded Pi administration (`install`, `auth`, `mcp`, etc.). `axon pi update` (including `--extensions`) is blocked before launching Pi; use `pi update` directly for a separate global installation. Axon's own required-package reconciliation still works through its pinned executable.
 
 The official `https://pi.dev/install.sh` cannot pin a version, requires an interactive terminal, and may edit shell profiles, so Axon does not run it. Instead it follows the same steps as Pi's own managed `pi update`: it downloads `package.json` and `package-lock.json` for the exact version from `https://pi.dev/api/installer/releases/<version>/`, plus the release metadata from `https://pi.dev/api/installer/releases/<version>`, validates that all three describe `@earendil-works/pi-coding-agent@<version>`, merges the first-party tarball SHA-512 hashes from the metadata into the lockfile (the published lockfile omits them) so that every resolved tarball is integrity-checked, runs `npm ci --ignore-scripts --omit=dev --include=optional` in a staging directory under a same-user lock, verifies the installed package version and launcher, and atomically renames the tree into place. Shell profiles and `PATH` are never modified.
 

@@ -586,7 +586,9 @@ test("Paseo RPC can save and run custom definitions, including option, approval 
       }),
     );
 
-    await prompt("/custom-subagent run rpc-reviewer Standalone review", [["Run rpc-reviewer?", true]]);
+    await prompt("/custom-subagent run rpc-reviewer Standalone review", [
+      ["Run rpc-reviewer?", true],
+    ]);
     const standalone = await rpc.until(
       (frame) =>
         frame.type === "message_end" &&

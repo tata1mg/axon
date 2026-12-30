@@ -72,7 +72,7 @@ async function readCommandOutput(
   return Buffer.concat(chunks).toString("utf8") + notice;
 }
 
-/** One authorization, runtime verification and baseline for the whole Axon invocation. */
+/** One authorization and baseline for the whole Axon invocation. */
 export async function createAxonSafehouseSession(
   context: LaunchContext,
   suppliedAuthorization?: AxonSafehouseAuthorization,

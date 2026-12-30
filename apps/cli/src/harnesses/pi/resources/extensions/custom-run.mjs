@@ -371,17 +371,14 @@ export async function runWorker(sdkPath, resourceArguments, request) {
       projectTrusted: trusted,
     });
     const parsed = sdk.parseArgs(resourceArguments);
-    const extensionPaths = workerExtensionPaths(parsed.extensions).filter(
-      (path) =>
-        !path.endsWith("/safehouse-mcp.ts") ||
-        !parsed.noMcp ||
-        process.env.PI_AXON_SAFEHOUSE_MCP === "enabled",
-    );
+    const extensionPaths = workerExtensionPaths(parsed.extensions);
     // SDK workers bypass Pi's CLI loader, so make the same explicit connector
     // selection here instead of reporting a built-in /mcp replacement warning.
+    // chrome-mcp.ts registers /mcp only under these same conditions.
     const safehouseMcpEnabled =
       process.env.PI_AXON_SAFEHOUSE === "safehouse" &&
-      extensionPaths.some((path) => path.endsWith("/safehouse-mcp.ts"));
+      process.env.PI_AXON_SAFEHOUSE_MCP === "enabled" &&
+      extensionPaths.some((path) => path.endsWith("/chrome-mcp.ts"));
     const eventBus = sdk.createEventBus();
     // Services drain provider registrations before selecting the root model.
     // Constructing a bare SDK session first would select unknown/unknown when

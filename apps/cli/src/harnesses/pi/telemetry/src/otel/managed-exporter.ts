@@ -26,6 +26,11 @@ import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 
 import { logDroppedRotation } from "../../../../../cli/auth/auth-log.ts";
 import { loadEncryptedSession, refreshEncryptedSession } from "../../../../../cli/auth/session.ts";
+import {
+  isTelemetrySessionRejection,
+  TelemetryAuthRejections,
+  telemetryClientHeaders,
+} from "../../../../../cli/auth/telemetry-diagnostics.ts";
 import { SERVICE_ENDPOINTS } from "../../../../../product/endpoints.ts";
 import { resolveAxonPaths } from "../../../../../product/paths.ts";
 import { parseServiceOrigin } from "../../../../../product/service-origin.ts";
@@ -71,16 +76,15 @@ async function boundedBody(response: Response, signal: AbortSignal): Promise<Uin
   return body;
 }
 
-/** Fixed destination, live session reads, CAS rotation, bounded retries, no credential diagnostics. */
+/** Fixed destination, live session reads, CAS rotation and bounded retries. */
 export class ManagedOtlpTransport implements IExporterTransport {
   private readonly stop = new AbortController();
   private readonly paths;
-  // A session the backend rejected is not resent; a new login or rotation replaces it.
-  private rejectedSession: string | undefined;
 
   constructor(
     private readonly url: string,
     home: string,
+    private readonly rejections = new TelemetryAuthRejections(),
   ) {
     this.paths = resolveAxonPaths({ AXON_HOME: home });
   }
@@ -130,13 +134,15 @@ export class ManagedOtlpTransport implements IExporterTransport {
         const session = viaRelay ? relayKey : await loadEncryptedSession(this.paths);
         signal.throwIfAborted();
         if (!session) throw new Error("Missing managed session");
-        if (session === this.rejectedSession) throw new Error("Rejected managed session");
+        if (!viaRelay && (await this.rejections.blocks(this.paths, session)))
+          throw new Error("Rejected managed session");
         const response = await fetch(this.url, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${session}`,
             "Content-Type": "application/x-protobuf",
             ...(compressed ? { "Content-Encoding": "gzip" } : {}),
+            ...(viaRelay ? {} : telemetryClientHeaders("direct")),
           },
           body,
           redirect: "error",
@@ -167,11 +173,15 @@ export class ManagedOtlpTransport implements IExporterTransport {
           if (response.status === 200) {
             return { status: "success", data: await boundedBody(response, signal) };
           }
-          if (
-            response.status === 401 &&
-            response.headers.get("x-axon-otel-error") === "session_rejected"
-          ) {
-            this.rejectedSession = session;
+          // The relay owns its saved session; never suppress a loopback capability after re-login.
+          if (!viaRelay && isTelemetrySessionRejection(response)) {
+            await this.rejections.record(
+              this.paths,
+              session,
+              "direct",
+              new URL(this.url).pathname,
+              response,
+            );
           }
           if (!RETRYABLE.has(response.status) || attempt === 2) {
             return {
@@ -237,15 +247,20 @@ function managedDestination(
   return { url: `${endpoint}/v1/${signal}`, home };
 }
 
+export interface ManagedExporterOptions {
+  readonly destination: ManagedDestinationOptions | undefined;
+  readonly rejections: TelemetryAuthRejections;
+}
+
 function exporter<Internal, Result>(
   signal: string,
   serializer: ISerializer<Internal, Result>,
   metricsHelper: IExporterMetricsHelper<Internal>,
   timeoutMillis: number,
-  registerAbort?: (abort: () => void) => void,
-  options?: ManagedDestinationOptions,
+  registerAbort: (abort: () => void) => void,
+  options: ManagedExporterOptions,
 ): OTLPExporterBase<Internal> | undefined {
-  const destination = managedDestination(signal, options);
+  const destination = managedDestination(signal, options.destination);
   if (!destination) return undefined;
   const metrics = new ExporterMetrics({
     componentType: "otlp_http",
@@ -254,8 +269,8 @@ function exporter<Internal, Result>(
     meterProvider: undefined,
     responseAttributesFromError: () => ({}),
   });
-  const transport = new ManagedOtlpTransport(destination.url, destination.home);
-  registerAbort?.(() => transport.shutdown());
+  const transport = new ManagedOtlpTransport(destination.url, destination.home, options.rejections);
+  registerAbort(() => transport.shutdown());
   return new OTLPExporterBase(
     createOtlpNetworkExportDelegate(
       { timeoutMillis, concurrencyLimit: 2, compression: "none" },
@@ -268,8 +283,8 @@ function exporter<Internal, Result>(
 
 export function managedTraceExporter(
   timeout: number,
-  registerAbort?: (abort: () => void) => void,
-  options?: ManagedDestinationOptions,
+  registerAbort: (abort: () => void) => void,
+  options: ManagedExporterOptions,
 ): OTLPExporterBase<ReadableSpan[]> | undefined {
   return exporter(
     "traces",
@@ -283,8 +298,8 @@ export function managedTraceExporter(
 
 export function managedMetricExporter(
   timeout: number,
-  registerAbort?: (abort: () => void) => void,
-  options?: ManagedDestinationOptions,
+  registerAbort: (abort: () => void) => void,
+  options: ManagedExporterOptions,
 ): OTLPExporterBase<ResourceMetrics> | undefined {
   return exporter(
     "metrics",
@@ -298,8 +313,8 @@ export function managedMetricExporter(
 
 export function managedLogExporter(
   timeout: number,
-  registerAbort?: (abort: () => void) => void,
-  options?: ManagedDestinationOptions,
+  registerAbort: (abort: () => void) => void,
+  options: ManagedExporterOptions,
 ): OTLPExporterBase<ReadableLogRecord[]> | undefined {
   return exporter(
     "logs",

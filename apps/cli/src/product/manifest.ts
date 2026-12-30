@@ -11,6 +11,9 @@ import axonLiteLLMOnboardingExtensionAsset from "../harnesses/pi/resources/exten
 import axonUpdateNoticeExtensionAsset from "../harnesses/pi/resources/extensions/axon-update-notice.ts" with {
   type: "file",
 };
+import chromeMcpExtensionAsset from "../harnesses/pi/resources/extensions/chrome-mcp.ts" with {
+  type: "file",
+};
 import compactionExtensionAsset from "../harnesses/pi/resources/extensions/compaction.ts" with {
   type: "file",
 };
@@ -33,9 +36,6 @@ import piOrgTelemetryExtensionAsset from "../harnesses/pi/resources/extensions/p
   type: "file",
 };
 import requestContextExtensionAsset from "../harnesses/pi/resources/extensions/request-context.mjs" with {
-  type: "file",
-};
-import safehouseMcpExtensionAsset from "../harnesses/pi/resources/extensions/safehouse-mcp.ts" with {
   type: "file",
 };
 import sessionBackupExtensionAsset from "../harnesses/pi/resources/extensions/session-backup.mjs" with {
@@ -73,10 +73,10 @@ import {
   parseAxonManifest,
 } from "../harnesses/pi/setup/packages/manifest.ts";
 
-const SAFEHOUSE_MCP_RESOURCE = Object.freeze({
-  id: "safehouse-mcp",
+const CHROME_MCP_RESOURCE = Object.freeze({
+  id: "chrome-mcp",
   type: "extension",
-  destination: "pi/extensions/safehouse-mcp.ts",
+  destination: "pi/extensions/chrome-mcp.ts",
 }) satisfies PiResourceManifestEntry;
 
 const SESSION_BACKUP_RESOURCE = Object.freeze({
@@ -221,7 +221,7 @@ const AXON_LIGHT_THEME_RESOURCE = Object.freeze({
 
 export const AXON_MANIFEST = parseAxonManifest({
   schemaVersion: 1,
-  revision: "41",
+  revision: "42",
   pi: {
     packages: [
       {
@@ -235,7 +235,7 @@ export const AXON_MANIFEST = parseAxonManifest({
         id: "pi-provider-litellm",
         source: "npm:pi-provider-litellm",
         required: true,
-        versionPolicy: { kind: "exact", version: "5.1.0" },
+        versionPolicy: { kind: "exact", version: "5.2.0" },
         install: { action: "pi.install" },
       },
       {
@@ -265,7 +265,7 @@ export const AXON_MANIFEST = parseAxonManifest({
       AXON_UPDATE_NOTICE_RESOURCE,
       AXON_AUTH_RESOURCE,
       AXON_LITELLM_ONBOARDING_RESOURCE,
-      SAFEHOUSE_MCP_RESOURCE,
+      CHROME_MCP_RESOURCE,
       CUSTOM_AGENTS_RESOURCE,
       CUSTOM_WORKFLOWS_RESOURCE,
       CUSTOM_RUN_RESOURCE,
@@ -294,8 +294,8 @@ export interface EmbeddedPiResource extends PiResourceManifestEntry {
 
 export const EMBEDDED_PI_RESOURCES = Object.freeze([
   Object.freeze({
-    ...SAFEHOUSE_MCP_RESOURCE,
-    sourcePath: safehouseMcpExtensionAsset as unknown as string,
+    ...CHROME_MCP_RESOURCE,
+    sourcePath: chromeMcpExtensionAsset as unknown as string,
   }),
   Object.freeze({
     ...MANAGED_CONFIG_RESOURCE,

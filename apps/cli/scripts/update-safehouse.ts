@@ -1,17 +1,24 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { sha256 } from "../src/hash.ts";
+import { buildSafehouseBaselineTemplate } from "./safehouse-baseline.ts";
 
 /**
- * Vendors the upstream Agent Safehouse release script into the CLI.
+ * Vendors the upstream Agent Safehouse release script and the policy baseline built from it.
+ * Only the baseline ships in the CLI: running the script on every launch took seconds.
  *
- *   bun run safehouse:update <version>   download, verify against the GitHub digest, rewrite pins
- *   bun run safehouse:check              offline: vendored files agree with runtime.ts pins
+ *   bun run safehouse:update <version>   macOS: download, verify against the GitHub digest,
+ *                                        rebuild the baseline, rewrite pins
+ *   bun run safehouse:check              offline: vendored files agree with runtime.ts pins and,
+ *                                        on macOS, the baseline matches the script's output
  */
 const REPOSITORY = "eugene1g/agent-safehouse";
 const ASSET_NAME = "safehouse.sh";
 const RUNTIME_SOURCE = "src/axon-safehouse/runtime.ts";
 const VENDORED_SCRIPT = "src/axon-safehouse/vendor/safehouse.sh";
+const VENDORED_BASELINE = "src/axon-safehouse/vendor/baseline.sb";
 const VENDORED_LICENSE = "src/axon-safehouse/vendor/LICENSE";
 const VERSION_PATTERN = /^export const SAFEHOUSE_VERSION = "([^"]+)";$/m;
 const SHA256_PATTERN = /^export const SAFEHOUSE_SHA256 = "([0-9a-f]{64})";$/m;
@@ -94,6 +101,19 @@ export async function checkVendoredSafehouse(options: SafehouseVendorOptions = {
   if (!license.includes("Apache License")) {
     throw new Error(`${VENDORED_LICENSE} is missing the upstream Apache-2.0 license`);
   }
+  const baseline = await Bun.file(join(repositoryRoot, VENDORED_BASELINE))
+    .text()
+    .catch(() => "");
+  // The upstream script needs macOS; both CI runners that build releases are macOS.
+  if (
+    baseline === "" ||
+    (process.platform === "darwin" &&
+      baseline !== (await buildSafehouseBaselineTemplate(join(repositoryRoot, VENDORED_SCRIPT))))
+  ) {
+    throw new Error(
+      `${VENDORED_BASELINE} does not match ${VENDORED_SCRIPT}; run \`bun run safehouse:update ${pins.version}\``,
+    );
+  }
   console.log(`Verified vendored Agent Safehouse ${pins.version}.`);
 }
 
@@ -160,10 +180,25 @@ export async function updateVendoredSafehouse(
     );
   }
 
+  if (process.platform !== "darwin") {
+    throw new Error("safehouse:update builds the policy baseline and must run on macOS");
+  }
+  // Build the baseline from the verified download before changing any committed file.
+  const staging = await mkdtemp(join(tmpdir(), "axon-safehouse-update-"));
+  let baseline: string;
+  try {
+    const stagedScript = join(staging, ASSET_NAME);
+    await Bun.write(stagedScript, script);
+    baseline = await buildSafehouseBaselineTemplate(stagedScript);
+  } finally {
+    await rm(staging, { force: true, recursive: true });
+  }
+
   const source = pins.source
     .replace(VERSION_PATTERN, `export const SAFEHOUSE_VERSION = "${version}";`)
     .replace(SHA256_PATTERN, `export const SAFEHOUSE_SHA256 = "${digest}";`);
   await Bun.write(join(repositoryRoot, VENDORED_SCRIPT), script);
+  await Bun.write(join(repositoryRoot, VENDORED_BASELINE), baseline);
   await Bun.write(join(repositoryRoot, VENDORED_LICENSE), license);
   await Bun.write(join(repositoryRoot, RUNTIME_SOURCE), source);
   console.log(
