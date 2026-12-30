@@ -1,0 +1,48 @@
+apps/cli/src/harnesses/pi/resources/skills/axon/SKILL.md
+  s_85a918e48d1a75::t_7ebb13d90328f6 83
+apps/cli/src/updater/startup.ts
+  s_85a918e48d1a75::t_2d88e339d080fa 11,212-213
+apps/cli/src/cli/dispatch.ts
+  s_85a918e48d1a75::t_7ebb13d90328f6 18,116,125,137
+apps/cli/tests/startup-timing.test.ts
+  s_85a918e48d1a75::t_2d88e339d080fa 1-85
+apps/cli/src/harnesses/pi/resources/extensions/axon.ts
+  s_85a918e48d1a75::t_7ebb13d90328f6 1432-1433
+apps/cli/src/launcher/launch-harness.ts
+  s_85a918e48d1a75::t_7ebb13d90328f6 19,103,132,175-176,199-200,250-251,291-295
+apps/cli/src/logging/process-logger.cjs
+  s_85a918e48d1a75::t_7ebb13d90328f6 292,302,307-318
+apps/cli/README.md
+  s_85a918e48d1a75::t_7ebb13d90328f6 480-485,487-488
+  s_85a918e48d1a75::t_2d88e339d080fa 486
+apps/cli/src/launcher/spawn-harness.ts
+  s_85a918e48d1a75::t_7ebb13d90328f6 3,84-86
+apps/cli/src/index.ts
+  s_85a918e48d1a75::t_7ebb13d90328f6 11,40-41
+apps/cli/src/logging/startup-timing.ts
+  s_85a918e48d1a75::t_7ebb13d90328f6 1-51,53-63
+  s_85a918e48d1a75::t_2d88e339d080fa 52
+apps/cli/src/logging/logger.ts
+  s_85a918e48d1a75::t_7ebb13d90328f6 15,75,121
+apps/cli/src/launcher/certificates.ts
+  s_85a918e48d1a75::t_7ebb13d90328f6 204-207
+  s_85a918e48d1a75::t_2d88e339d080fa 8
+apps/cli/src/logging/process-logger-preload.cjs
+  s_85a918e48d1a75::t_2d88e339d080fa 293,303,308-319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dc8ff5bcc145ae2bbb361ff0d931add855305277",
+  "prompts": {},
+  "sessions": {
+    "s_85a918e48d1a75": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "87ebc9ec-3303-44c6-b570-8f2ab3042b65",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
