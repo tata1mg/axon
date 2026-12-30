@@ -233,9 +233,9 @@ describe("Pi package manifest", () => {
       },
       {
         id: "pi-provider-litellm",
-        installTarget: "npm:pi-provider-litellm@5.1.0",
+        installTarget: "npm:pi-provider-litellm@5.2.0",
         updateOwner: "axon",
-        versionPolicy: { kind: "exact", version: "5.1.0" },
+        versionPolicy: { kind: "exact", version: "5.2.0" },
       },
       {
         id: "pi-review",

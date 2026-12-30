@@ -46,7 +46,7 @@
         "@types/proper-lockfile": "4.1.4",
         "@types/react": "19.3.0",
         "@types/react-dom": "19.3.0",
-        "pi-provider-litellm": "5.1.0",
+        "pi-provider-litellm": "5.2.0",
         "react": "19.3.1",
         "react-dom": "19.3.1",
         "typescript": "^7.0.2",
@@ -396,7 +396,7 @@
 
     "path-key": ["path-key@3.1.1", "", {}, "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q=="],
 
-    "pi-provider-litellm": ["pi-provider-litellm@5.1.0", "", { "peerDependencies": { "@earendil-works/pi-ai": ">=1.9.1", "@earendil-works/pi-coding-agent": ">=1.9.1" }, "optionalPeers": ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"] }, "sha512-v/CRU85qVPDrkB8pX+/TjxgCo+OeIv/xjgicBbBvDDk+sYfvlkacId5yRnhnLAoAOIK71iv3tj/okSpyuv3dAQ=="],
+    "pi-provider-litellm": ["pi-provider-litellm@5.2.0", "", { "peerDependencies": { "@earendil-works/pi-ai": ">=1.4.0", "@earendil-works/pi-coding-agent": ">=1.4.0" }, "optionalPeers": ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"] }, "sha512-pePrzcoKIuRoflQXvyZs9iMtLrbMaK2OaucT+YY+iDXcSAq/Xi3Iw7c+VrINal+nKFObmeXFfT24GpCTIE4yTw=="],
 
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
 
