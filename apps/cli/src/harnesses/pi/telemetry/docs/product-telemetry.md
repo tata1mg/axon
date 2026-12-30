@@ -72,7 +72,7 @@ After activation they enter log/trace batches using the same backend-managed del
 and queue size as Pi (`BATCH_SCHEDULE_DELAY_MS`, `MAX_EXPORT_BATCH_SIZE`, `MAX_QUEUE_SIZE`).
 Inherited local batch tuning cannot override managed policy. Full batches export early; remaining
 records flush at command/harness completion.
-Config fetch has the existing 700 ms deadline; export shutdown waiting is bounded to two seconds.
+Config fetch has a 1-second deadline; export shutdown waiting is bounded to two seconds.
 Failures preserve the command's original outcome. Events are not persisted to a disk spool.
 
 Managed Pi extensions communicate through the allowlisted `axon:telemetry` event bus. Telemetry

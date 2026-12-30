@@ -18,6 +18,18 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.5.1",
+    markdown: `## 1.5.1
+
+### Changed
+- Updated Pi to 1.12.0 and the managed LiteLLM provider to 5.2.0.
+- MCP servers use Pi's built-in connector under Safehouse, so sessions start faster. Axon still adds the arguments that local \`chrome-devtools-mcp\` servers need inside Safehouse.
+
+### Fixed
+- Local Playwright MCP servers (\`@playwright/mcp\`) can open pages inside Safehouse instead of failing with "Target crashed". Set \`AXON_MCP_BROWSER_SANDBOX=strict\` in the server's env to opt out.
+- Axon starts faster on macOS and no longer fails with "Safehouse policy generation failed" when several sessions start at once. The Safehouse policy now ships prebuilt instead of being generated on every launch.`,
+  },
+  {
     version: "1.5.0",
     markdown: `## 1.5.0
 

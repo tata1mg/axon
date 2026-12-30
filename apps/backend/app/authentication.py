@@ -1,6 +1,7 @@
 """Reusable Axon session guard for API routes and ASGI proxies."""
 
 import logging
+from collections.abc import Mapping
 
 from fastapi import HTTPException, Request, Response
 from opentelemetry import trace
@@ -20,28 +21,38 @@ AUTH_REASON_HEADER = "x-axon-auth-reason"
 AUTH_ERROR_SOURCE_HEADER = "x-axon-error-source"
 
 
-def record_auth_failure(reason: str, status_code: int, latency_ms: float | None = None) -> None:
-    """Log one sanitized line per auth failure; never credentials, emails, or upstream bodies."""
+def record_auth_failure(
+    reason: str,
+    status_code: int,
+    latency_ms: float | None = None,
+    *,
+    diagnostics: Mapping[str, str] | None = None,
+) -> None:
+    """Log one auth failure with optional prevalidated diagnostic fields, never credentials or bodies."""
     rejected = status_code < 500
     outcome = "reject" if rejected else "unavailable"
     span = trace.get_current_span()
     span.set_attribute("auth.reason", reason)
     span.set_attribute("auth.outcome", outcome)
+    diagnostic_fields = (diagnostics or {}).items()
+    for key, value in diagnostic_fields:
+        span.set_attribute(f"auth.{key}", value)
     logger.log(
         logging.WARNING if rejected else logging.ERROR,
-        "auth.%s reason=%s status=%d request_id=%s route=%s auth_latency_ms=%s",
+        "auth.%s reason=%s status=%d request_id=%s route=%s auth_latency_ms=%s%s",
         outcome,
         reason,
         status_code,
         REQUEST_ID.get() or "none",
         ROUTE_TEMPLATE.get() or "none",
         latency_ms if latency_ms is not None else "none",
+        "".join(f" {key}={value}" for key, value in diagnostic_fields),
     )
 
 
-def auth_failure_headers(exc: AuthServiceError) -> dict[str, str]:
+def auth_failure_headers(exc: AuthServiceError, *, diagnostics: Mapping[str, str] | None = None) -> dict[str, str]:
     """Record an auth failure and return the headers for its error response."""
-    record_auth_failure(exc.reason, exc.status_code, exc.latency_ms)
+    record_auth_failure(exc.reason, exc.status_code, exc.latency_ms, diagnostics=diagnostics)
     headers = {"Cache-Control": "no-store", AUTH_REASON_HEADER: exc.reason, AUTH_ERROR_SOURCE_HEADER: "auth"}
     if exc.session_refresh_token:
         # Entitlement can fail after authentication rotated. Keep the rejection,

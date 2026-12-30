@@ -25,8 +25,7 @@ import {
 import { createGitHubCredentialBridge, type GitHubCredentialBridge } from "./github.ts";
 import { type NetworkProxy, startNetworkProxy } from "./package-proxy.ts";
 import { type AxonSafehouseAuthorization, axonSafehouseFailure } from "./policy.ts";
-import { restrictSafehouseBaseline } from "./profile.ts";
-import { ensureSafehouseRuntime, generateSafehousePolicy } from "./runtime.ts";
+import { createSafehouseBaseline } from "./runtime.ts";
 import { recordSafehouseEvent } from "./telemetry.ts";
 
 export interface AxonSafehouseResources {
@@ -98,12 +97,11 @@ export async function removeAbandonedRuns(directories: readonly string[]): Promi
   }
 }
 
-/** Verify/download once and share the immutable baseline across an Axon invocation. */
+/** Share one immutable baseline and private run directory across an Axon invocation. */
 export async function createAxonSafehouseResources(
   paths: AxonPaths,
   environment: NodeJS.ProcessEnv,
 ): Promise<AxonSafehouseResources> {
-  const runtime = await ensureSafehouseRuntime(paths);
   const runs = join(paths.home, "axon-safehouse", "runs");
   await privateDirectory(runs);
   await removeAbandonedRuns([runs, filesystemControlDirectories(paths).profiles]);
@@ -113,14 +111,13 @@ export async function createAxonSafehouseResources(
     basename(runDirectory),
   );
   const networkProxies = new Map<string, Promise<NetworkProxy>>();
-  const github = createGitHubCredentialBridge(runDirectory, await canonicalPath(homedir()));
+  const home = await canonicalPath(homedir());
+  const github = createGitHubCredentialBridge(runDirectory, home);
   try {
     const temporary = join(runDirectory, "tmp");
     await privateDirectory(temporary);
     await privateDirectory(profileDirectory);
-    const baseline = restrictSafehouseBaseline(
-      await generateSafehousePolicy(runtime, await canonicalPath(homedir()), runDirectory),
-    );
+    const baseline = createSafehouseBaseline(home);
     const certificateEnvironment = await createSandboxCertificateEnvironment(
       environment,
       paths.home,

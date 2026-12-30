@@ -346,7 +346,7 @@ describe("launcher dispatch", () => {
     expect(activeRuntime).not.toBe("current");
     expect(stdout.arguments).toEqual([
       "--extension",
-      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "safehouse-mcp.ts"),
+      join(axonHome, "runtime", activeRuntime, "pi", "extensions", "chrome-mcp.ts"),
       "--extension",
       join(axonHome, "runtime", activeRuntime, "pi", "extensions", "managed-config.ts"),
       "--extension",

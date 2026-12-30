@@ -13,7 +13,7 @@ import {
 import { emitProductEvent } from "../telemetry/product-events.ts";
 import { isEncryptedSession } from "./auth/session.ts";
 
-export const CLIENT_CONFIG_TIMEOUT_MS = 700;
+export const CLIENT_CONFIG_TIMEOUT_MS = 1_000;
 const MAX_CONFIG_BYTES = 16 * 1024;
 
 // Sections are z.object, not z.strictObject: fields this release does not know are dropped, never

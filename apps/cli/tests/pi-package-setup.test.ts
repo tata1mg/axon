@@ -233,9 +233,9 @@ describe("Pi package manifest", () => {
       },
       {
         id: "pi-provider-litellm",
-        installTarget: "npm:pi-provider-litellm@5.1.0",
+        installTarget: "npm:pi-provider-litellm@5.2.0",
         updateOwner: "axon",
-        versionPolicy: { kind: "exact", version: "5.1.0" },
+        versionPolicy: { kind: "exact", version: "5.2.0" },
       },
       {
         id: "pi-review",
@@ -1011,7 +1011,7 @@ describe("package and resource locks", () => {
     expect(first.arguments).toHaveLength(EMBEDDED_PI_RESOURCES.length * 2);
     const materializedPaths = first.arguments.filter((_argument, index) => index % 2 === 1);
     expect(materializedPaths.map((path) => path.split("/").at(-1))).toEqual([
-      "safehouse-mcp.ts",
+      "chrome-mcp.ts",
       "managed-config.ts",
       "tui-default-model.ts",
       "axon.ts",

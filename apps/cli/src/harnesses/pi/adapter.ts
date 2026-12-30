@@ -85,7 +85,7 @@ export function createPiAdapter(): HarnessAdapter {
       const safehouseMcpEnabled =
         setup.invocationKind !== "administrative" &&
         context.axonSafehouse?.disabled !== true &&
-        resourceArguments.some((argument) => argument.endsWith("/safehouse-mcp.ts")) &&
+        resourceArguments.some((argument) => argument.endsWith("/chrome-mcp.ts")) &&
         !piOptionTokens(userArguments).includes("--no-mcp");
       // Select one connector explicitly instead of making Pi omit its built-in
       // after a /mcp collision, which produces a startup extension warning.

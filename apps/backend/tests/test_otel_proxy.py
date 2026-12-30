@@ -16,6 +16,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 from app import authentication
 from app.clients.auth_service import AuthDataResponse, AuthServiceError
 from app.core.cli_config import OtelProxySettings, parse_cli_telemetry, parse_otel_proxy
+from app.observability.middleware import BackendObservabilityMiddleware
 from app.proxies import otel
 
 
@@ -124,6 +125,9 @@ def test_auth_identity_replaces_all_client_identity(
             "Content-Type": "application/x-protobuf",
             "Cookie": "private",
             "X-Auth-Context": "spoofed",
+            "x-axon-otel-cli-version": "1.5.1",
+            "x-axon-otel-transport": "direct",
+            "x-axon-otel-process-id": "b152c008-9fd5-4287-b425-b6c93f5d48c1",
         }
         if compressed:
             body = gzip.compress(body)
@@ -144,6 +148,7 @@ def test_auth_identity_replaces_all_client_identity(
         assert request.headers["authorization"] == "Bearer collector-secret"
         assert "cookie" not in request.headers and "x-auth-context" not in request.headers
         assert "content-encoding" not in request.headers
+        assert not any(name.startswith("x-axon-otel-") for name in request.headers)
         message.ParseFromString(request.content)
         for group in attributes(message):
             assert group["user.id"] == "42"
@@ -197,6 +202,54 @@ def test_auth_failure_never_forwards_or_leaks(monkeypatch: pytest.MonkeyPatch, c
         assert response.headers["x-axon-auth-reason"] == "unknown"
         assert "credential" not in response.text
         assert not seen
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_telemetry_auth_log_correlates_valid_client_diagnostics_only(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, valid: bool
+) -> None:
+    async def run() -> None:
+        process_id = "b152c008-9fd5-4287-b425-b6c93f5d48c1"
+        app, upstream, seen, _ = setup(monkeypatch, AuthClient(error=401))
+        app.add_middleware(BackendObservabilityMiddleware, access_log=False)
+        headers = [("authorization", "Bearer session-secret"), ("x-request-id", "otel-request-123")]
+        if valid:
+            headers += [
+                ("x-axon-otel-cli-version", "1.5.1-beta.2+build.4"),
+                ("x-axon-otel-transport", "relay"),
+                ("x-axon-otel-process-id", process_id),
+            ]
+        else:
+            headers += [
+                ("x-axon-otel-cli-version", "1.5.1"),
+                ("x-axon-otel-cli-version", "1.5.2"),
+                ("x-axon-otel-transport", "direct credential=untrusted-marker"),
+                ("x-axon-otel-process-id", "not-uuid-untrusted-marker"),
+            ]
+        async with (
+            upstream,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://backend.test") as client,
+        ):
+            response = await client.post("/api/v1/otel/v1/logs", content=b"invalid", headers=headers)
+        assert not seen
+        assert response.status_code == 401
+        assert response.headers["x-request-id"] == "otel-request-123"
+        assert "x-axon-otel-process-id" not in response.headers
+        messages = [r.getMessage() for r in caplog.records if r.name == "app.authentication"]
+        assert len(messages) == 1
+        assert "request_id=otel-request-123 route=/api/v1/otel/v1/logs" in messages[0]
+        assert "session-secret" not in messages[0] and "untrusted-marker" not in messages[0]
+        if valid:
+            assert (
+                f"otel_cli_version=1.5.1-beta.2+build.4 otel_transport=relay otel_process_id={process_id}"
+                in messages[0]
+            )
+        else:
+            assert "otel_cli_version=" not in messages[0]
+            assert "otel_transport=" not in messages[0]
+            assert "otel_process_id=" not in messages[0]
 
     asyncio.run(run())
 

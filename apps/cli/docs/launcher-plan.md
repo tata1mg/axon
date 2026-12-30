@@ -121,7 +121,7 @@ No launcher- or updater-owned failure uses a code below 64. Child exit codes are
 
 ### Startup network contract
 
-The shared startup path performs a local first-run session check before normal Pi/setup/doctor/paths/harnesses commands. Missing-session interactive online runs complete browser onboarding before command work; scripted/CI/offline missing-session runs fail with guidance. Help/auth/update/uninstall and Pi administration are exempt. Interactive online Pi also consumes optional telemetry config with a 700 ms deadline; config failure never blocks launch. The updater rules below remain a proposal; see [shipplan.md](shipplan.md) for current release behavior.
+The shared startup path performs a local first-run session check before normal Pi/setup/doctor/paths/harnesses commands. Missing-session interactive online runs complete browser onboarding before command work; scripted/CI/offline missing-session runs fail with guidance. Help/auth/update/uninstall and Pi administration are exempt. Interactive online Pi also consumes optional telemetry config with a 1-second deadline; config failure never blocks launch. The updater rules below remain a proposal; see [shipplan.md](shipplan.md) for current release behavior.
 
 - Read and enforce the cached signed manifest first.
 - Refresh after the command in a detached worker.
@@ -471,7 +471,7 @@ Rules:
 
 There is no persistent post-auth application phase. The implemented [client configuration](plans/cli-client-config.md) uses authenticated `GET /api/v1/cli/config` only for interactive online Pi telemetry. Browser login stays separate; normal commands run first-time onboarding only when no saved session exists.
 
-The optional config request has a 700 ms deadline and 16 KiB response limit, ignores unknown fields, refuses redirects, and has no disk cache. Valid remote telemetry settings override environment exporter/sampler/interval settings, except local disable and offline mode. Clear conflicting per-signal destinations and inherited collector headers/TLS identity overrides before configuring a remote sink. Config failure falls back without blocking launch.
+The optional config request has a 1-second deadline and 16 KiB response limit, ignores unknown fields, refuses redirects, and has no disk cache. Valid remote telemetry settings override environment exporter/sampler/interval settings, except local disable and offline mode. Clear conflicting per-signal destinations and inherited collector headers/TLS identity overrides before configuring a remote sink. Config failure falls back without blocking launch.
 
 Release policy, service origin, Pi/package pins, and managed provider endpoints are not remotely configurable. Never pass an arbitrary settings/environment map to Pi. Installer/update/recovery remain independent of client config. Account display and other consumers are deferred.
 

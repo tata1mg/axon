@@ -40,6 +40,7 @@ import {
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
 } from "@opentelemetry/semantic-conventions";
+import { directTelemetryRejections } from "../../../../../cli/auth/telemetry-diagnostics.ts";
 import {
   ATTR_HOST_ARCH,
   ATTR_IDENTITY_SOURCE,
@@ -71,6 +72,7 @@ import type {
 import { GEN_AI_HISTOGRAMS, SESSION_HISTOGRAMS } from "./instruments.ts";
 import {
   type ManagedDestinationOptions,
+  type ManagedExporterOptions,
   managedLogExporter,
   managedMetricExporter,
   managedTraceExporter,
@@ -398,7 +400,7 @@ export class OtelMetricSink implements MetricSink {
 function createTraceExporter(
   config: OrgTelemetryConfig,
   registerAbort: (abort: () => void) => void,
-  managed?: ManagedDestinationOptions,
+  managed: ManagedExporterOptions,
 ): SpanExporter {
   return (
     managedTraceExporter(config.exportTimeoutMs, registerAbort, managed) ??
@@ -411,7 +413,7 @@ function createTraceExporter(
 function createMetricExporter(
   config: OrgTelemetryConfig,
   registerAbort: (abort: () => void) => void,
-  managed?: ManagedDestinationOptions,
+  managed: ManagedExporterOptions,
 ): PushMetricExporter {
   return (
     managedMetricExporter(config.exportTimeoutMs, registerAbort, managed) ??
@@ -424,7 +426,7 @@ function createMetricExporter(
 function createLogExporter(
   config: OrgTelemetryConfig,
   registerAbort: (abort: () => void) => void,
-  managed?: ManagedDestinationOptions,
+  managed: ManagedExporterOptions,
 ): LogRecordExporter {
   return (
     managedLogExporter(config.exportTimeoutMs, registerAbort, managed) ??
@@ -508,8 +510,9 @@ export function createOtelRuntime(
     aborts.push(abort);
   };
   let shutdownPromise: Promise<void> | undefined;
+  const managed = { destination: options.managed, rejections: directTelemetryRejections() };
   const metricExporter = new ReportingMetricExporter(
-    createMetricExporter(config, registerAbort, options.managed),
+    createMetricExporter(config, registerAbort, managed),
     health,
   );
   const metricReader = new PeriodicExportingMetricReader({
@@ -529,7 +532,7 @@ export function createOtelRuntime(
 
   const spanProcessor = new BatchSpanProcessor({
     exporter: new ReportingSpanExporter(
-      new SizeBoundedSpanExporter(createTraceExporter(config, registerAbort, options.managed)),
+      new SizeBoundedSpanExporter(createTraceExporter(config, registerAbort, managed)),
       health,
     ),
     maxQueueSize: config.maxQueueSize,
@@ -559,10 +562,7 @@ export function createOtelRuntime(
   });
 
   const logProcessor = new BatchLogRecordProcessor({
-    exporter: new ReportingLogExporter(
-      createLogExporter(config, registerAbort, options.managed),
-      health,
-    ),
+    exporter: new ReportingLogExporter(createLogExporter(config, registerAbort, managed), health),
     maxQueueSize: config.maxQueueSize,
     maxExportBatchSize: config.maxExportBatchSize,
     scheduledDelayMillis: config.scheduledDelayMs,
