@@ -1,0 +1,31 @@
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_b1413e3c5a2b7b::t_ea7ebfd607b5b5 25
+apps/cli/src/harnesses/pi/telemetry/docs/telemetry-schema.md
+  s_b1413e3c5a2b7b::t_ea7ebfd607b5b5 3
+apps/cli/package.json
+  s_b1413e3c5a2b7b::t_ea7ebfd607b5b5 53-54
+apps/cli/pi-version.json
+  s_b1413e3c5a2b7b::t_ea7ebfd607b5b5 2
+apps/cli/README.md
+  s_b1413e3c5a2b7b::t_ea7ebfd607b5b5 23,46,382
+apps/cli/src/harnesses/pi/telemetry/docs/limitations.md
+  s_b1413e3c5a2b7b::t_ea7ebfd607b5b5 15
+bun.lock
+  s_b1413e3c5a2b7b::t_a1c5bd3054bc3f 27-28,121,123,125,127,129,131,133,135,423
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "361154f8bf4d2716f874823f61265f1611526fd5",
+  "prompts": {},
+  "sessions": {
+    "s_b1413e3c5a2b7b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f8997113-fcdc-444d-9814-3d267a23cebb",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
