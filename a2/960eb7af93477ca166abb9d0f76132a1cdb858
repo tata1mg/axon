@@ -1,0 +1,39 @@
+apps/cli/src/axon-safehouse/filesystem.ts
+  s_e6e9b375be4f7d::t_90d2869474eb36 43-44
+apps/cli/src/axon-safehouse/launch.ts
+  s_e6e9b375be4f7d::t_7670c986f6e250 342-343,354,383-387
+apps/cli/src/cli/commands/custom-run.ts
+  s_e6e9b375be4f7d::t_ffe833eb3dfbf2 6,12,566,573,575-578,598,624-625,630-633,635-639,676,682,811-813,822-861,1026,1039-1041,1159,1313-1315,1409-1411,1477
+apps/cli/src/cli/dispatch.ts
+  s_e6e9b375be4f7d::t_8ccd690faf3924 105,114
+apps/cli/src/harnesses/pi/resources/extensions/axon-changelog.ts
+  s_e6e9b375be4f7d::t_9000f8f22d9a0a 32
+apps/cli/src/harnesses/pi/resources/extensions/custom-workflows.ts
+  s_e6e9b375be4f7d::t_4f47fb10382a73 963
+apps/cli/tests/axon-changelog.test.ts
+  s_e6e9b375be4f7d::t_d6e6edd9a83150 247
+apps/cli/tests/axon-safehouse-launch.test.ts
+  s_e6e9b375be4f7d::t_bc511da62a155e 2,303-308
+apps/cli/tests/custom-run-safehouse.test.ts
+  s_e6e9b375be4f7d::t_c922b9bc9bf74d 1-205
+apps/cli/tests/custom-run.test.ts
+  s_e6e9b375be4f7d::t_e8d2f6c771e752 37,436-437,965,981,983-994,997,999-1006,1008,1010,1023,1030,1032-1036
+apps/cli/tests/custom-workflow-steps.test.ts
+  s_e6e9b375be4f7d::t_5633132977bdc7 826-827,860,864,875,886,892,921,930,948,982,993,1013-1017,1030,1044
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a2960eb7af93477ca166abb9d0f76132a1cdb858",
+  "prompts": {},
+  "sessions": {
+    "s_e6e9b375be4f7d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e416294d-9d1d-4e8c-a23b-cc84c8306832",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Vaibhav Meena <vaibhav.meena@1mg.com>"
+    }
+  }
+}
