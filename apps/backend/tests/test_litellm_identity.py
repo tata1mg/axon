@@ -78,11 +78,8 @@ class IdentityAPI:
         if path == "/user/new":
             return self._create_user(payload)
         if path == "/user/update":
-            assert set(payload) == {"user_id", "metadata"}
-            if self.persist_user_update:
-                record = self.users[payload["user_id"]]
-                record["metadata"] = {**record.get("metadata", {}), **payload["metadata"]}
-        elif path == "/team/new":
+            return self._update_user(payload)
+        if path == "/team/new":
             self.teams[payload["team_id"]] = deepcopy(payload)
         elif path == "/team/member_add":
             if self.persist_membership:
@@ -136,6 +133,16 @@ class IdentityAPI:
                     {"user_id": native_id, "role": membership["user_role"]}
                 )
         return httpx.Response(200, json={"user_id": native_id})
+
+    def _update_user(self, payload: dict[str, Any]) -> httpx.Response:
+        assert set(payload) in ({"user_id", "metadata"}, {"user_id", "user_role"})
+        if self.persist_user_update:
+            record = self.users[payload["user_id"]]
+            if "metadata" in payload:
+                record["metadata"] = {**record.get("metadata", {}), **payload["metadata"]}
+            else:
+                record["user_role"] = payload["user_role"]
+        return httpx.Response(200, json={})
 
     def _generate_key(self, payload: dict[str, Any]) -> None:
         key_hash = hashlib.sha256(payload["key"].encode()).hexdigest()
@@ -379,7 +386,7 @@ def test_onboarding_creates_new_users_as_viewers(settings: LiteLLMSettings, user
 
 @pytest.mark.parametrize("role", ["internal_user", "internal_user_viewer"])
 @pytest.mark.parametrize("mapped", [False, True])
-def test_onboarding_never_changes_an_existing_users_role(
+def test_onboarding_ensures_existing_internal_users_are_viewers(
     settings: LiteLLMSettings, user: AuthenticatedUser, role: str, mapped: bool
 ) -> None:
     api = IdentityAPI()
@@ -392,10 +399,13 @@ def test_onboarding_never_changes_an_existing_users_role(
     }
     api.users[NATIVE_USER_ID] = deepcopy(existing)
     record = asyncio.run(onboard(settings, user, api, NATIVE_USER_ID if mapped else None))
-    assert record["user_role"] == role
-    assert api.users[NATIVE_USER_ID] == existing
+    assert record["user_role"] == "internal_user_viewer"
+    assert api.users[NATIVE_USER_ID] == {**existing, "user_role": "internal_user_viewer"}
     assert not api.posted("/user/new")
-    assert not role_updates(api)
+    if role == "internal_user":
+        assert role_updates(api) == [{"user_id": NATIVE_USER_ID, "user_role": "internal_user_viewer"}]
+    else:
+        assert not role_updates(api)
 
 
 @pytest.mark.parametrize("role", ["proxy_admin", "proxy_admin_viewer", None])
