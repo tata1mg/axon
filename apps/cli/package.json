@@ -1,6 +1,6 @@
 {
   "name": "axon-cli",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Native Axon launcher for Pi (axon)",
   "private": true,
   "type": "module",

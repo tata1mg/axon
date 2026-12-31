@@ -69,18 +69,19 @@ queue, or scheduled retries are involved**; links are generated inline and shown
 | Situation at TUI startup (`POST /api/v1/litellm/onboarding/ensure`) | Result |
 | --- | --- |
 | New user (no LiteLLM account) | Create the native user as `internal_user_viewer`, create an invite, record it, show the link. |
-| Existing LiteLLM user without a record | Bind/verify ownership, create an invite, record it, show the link. **The existing role is never changed.** |
+| Existing eligible LiteLLM user without a record | Bind/verify ownership, create an invite without changing the account's role, record it, show the link. |
 | User with a recorded, unaccepted invite | One `GET /invitation/info` call; if still pending and unexpired, the same link is shown again (never regenerated). |
 | Invite reported accepted | The user's managed key joins `ACCESS_GROUP_IDS`, then `invitation_accepted_at` is stored once; later startups make no LiteLLM invitation calls and show no card. |
 | Recorded invite expired unused | No link; a card offers `/axon-litellm invite`. |
 | Previous automatic attempt failed (`status=failed`) | Retried on the next startup. |
 
-Users can always generate a fresh link with `/axon-litellm invite` (or the `/axon-litellm` menu),
+Eligible users can generate a fresh link with `/axon-litellm invite` (or the `/axon-litellm` menu),
 which calls `POST /api/v1/litellm/onboarding/invitation`. Other TUI commands: `/axon-litellm dashboard`,
 `/axon-litellm open`, `/axon-litellm copy`, and `/axon-litellm dismiss`. `GET /api/v1/litellm/onboarding` reads only the
 local record and never returns a link. Blocked, privileged (`proxy_admin`, ...), or foreign-owned
-LiteLLM accounts are never changed and report `attention_required`. Only users created by
-onboarding get `internal_user_viewer`; invitations never send `user_role` for an existing account.
+LiteLLM accounts are not changed by invite generation and report `attention_required`. New accounts
+are created as `internal_user_viewer`. Generating or reissuing an invite does not change an existing
+account's role.
 
 The per-user record lives in `META_HARNESS_litellm_dashboard_invitations` (migration
 `20261215120000_create_litellm_dashboard_invitations.sql`): `status` (`creating`/`created`/`failed`),
@@ -228,7 +229,7 @@ This does not impose a total-generation deadline or new upload/downstream-send t
 
 ### Provisioning users into an existing LiteLLM team
 
-With `IDENTITY_SYNC_ENABLED: true`, set `LITELLM.TEAM_ID` to an **existing LiteLLM team ID** and `TEAM_ROLE` to `"user"` (default) or `"admin"`. This assigns all provisioned Axon users to that team and binds their backend-only virtual keys to it. `TEAM_ROLE` is the **team membership role**, not the global LiteLLM user role, which remains `internal_user`. Grant `admin` only if those users should manage the team.
+With `IDENTITY_SYNC_ENABLED: true`, set `LITELLM.TEAM_ID` to an **existing LiteLLM team ID** and `TEAM_ROLE` to `"user"` (default) or `"admin"`. This assigns all provisioned Axon users to that team and binds their backend-only virtual keys to it. `TEAM_ROLE` is the **team membership role**, not the global LiteLLM user role. Grant `admin` only if those users should manage the team.
 
 ```json
 "TEAM_ID": "your-existing-litellm-team-id",

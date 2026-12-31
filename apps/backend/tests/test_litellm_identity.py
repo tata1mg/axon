@@ -78,11 +78,8 @@ class IdentityAPI:
         if path == "/user/new":
             return self._create_user(payload)
         if path == "/user/update":
-            assert set(payload) == {"user_id", "metadata"}
-            if self.persist_user_update:
-                record = self.users[payload["user_id"]]
-                record["metadata"] = {**record.get("metadata", {}), **payload["metadata"]}
-        elif path == "/team/new":
+            return self._update_user(payload)
+        if path == "/team/new":
             self.teams[payload["team_id"]] = deepcopy(payload)
         elif path == "/team/member_add":
             if self.persist_membership:
@@ -136,6 +133,13 @@ class IdentityAPI:
                     {"user_id": native_id, "role": membership["user_role"]}
                 )
         return httpx.Response(200, json={"user_id": native_id})
+
+    def _update_user(self, payload: dict[str, Any]) -> httpx.Response:
+        assert set(payload) == {"user_id", "metadata"}
+        if self.persist_user_update:
+            record = self.users[payload["user_id"]]
+            record["metadata"] = {**record.get("metadata", {}), **payload["metadata"]}
+        return httpx.Response(200, json={})
 
     def _generate_key(self, payload: dict[str, Any]) -> None:
         key_hash = hashlib.sha256(payload["key"].encode()).hexdigest()
@@ -365,21 +369,17 @@ async def onboard(
         ).onboarding_user(user, native_user_id)
 
 
-def role_updates(api: IdentityAPI) -> list[dict[str, Any]]:
-    return [payload for payload in api.posted("/user/update") if "user_role" in payload]
-
-
 def test_onboarding_creates_new_users_as_viewers(settings: LiteLLMSettings, user: AuthenticatedUser) -> None:
     api = IdentityAPI()
     record = asyncio.run(onboard(settings, user, api))
     assert api.posted("/user/new")[0]["user_role"] == "internal_user_viewer"
     assert record["user_role"] == "internal_user_viewer"
-    assert not role_updates(api)
+    assert not api.posted("/user/update")
 
 
 @pytest.mark.parametrize("role", ["internal_user", "internal_user_viewer"])
 @pytest.mark.parametrize("mapped", [False, True])
-def test_onboarding_never_changes_an_existing_users_role(
+def test_onboarding_preserves_existing_user_roles(
     settings: LiteLLMSettings, user: AuthenticatedUser, role: str, mapped: bool
 ) -> None:
     api = IdentityAPI()
@@ -395,7 +395,7 @@ def test_onboarding_never_changes_an_existing_users_role(
     assert record["user_role"] == role
     assert api.users[NATIVE_USER_ID] == existing
     assert not api.posted("/user/new")
-    assert not role_updates(api)
+    assert not api.posted("/user/update")
 
 
 @pytest.mark.parametrize("role", ["proxy_admin", "proxy_admin_viewer", None])

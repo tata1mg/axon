@@ -26,6 +26,8 @@ _PREVIOUS_MANAGED_KEY_ROUTES = (
 )
 logger = logging.getLogger(__name__)
 _USER_METADATA_KEY = "axon_user_id"
+_INTERNAL_USER_ROLE = "internal_user"
+_INTERNAL_USER_VIEWER_ROLE = "internal_user_viewer"
 _USER_LOOKUP_PAGE_SIZE = 100
 _MAX_USER_LOOKUP_PAGES = 10
 
@@ -195,7 +197,7 @@ class LiteLLMIdentityClient:
             payload: dict[str, Any] = {
                 "user_email": email,
                 "user_alias": user.user_name,
-                "user_role": "internal_user_viewer" if self.settings.onboarding.enabled else "internal_user",
+                "user_role": _INTERNAL_USER_VIEWER_ROLE if self.settings.onboarding.enabled else _INTERNAL_USER_ROLE,
                 "auto_create_key": False,
                 "send_invite_email": False,
                 "metadata": {
@@ -219,15 +221,14 @@ class LiteLLMIdentityClient:
                 record = await self._user_by_email(email)
                 if record is None:
                     raise LiteLLMIdentityError("LiteLLM did not persist the user email")
+                if record.get("user_role") != payload["user_role"]:
+                    raise LiteLLMIdentityError("LiteLLM did not persist the requested new user role")
         if record.get("blocked") is True:
             raise LiteLLMIdentityError("LiteLLM user is disabled", status_code=403)
         return await self._ensure_user_metadata(record, email, str(user.user_id))
 
     async def onboarding_user(self, user: AuthenticatedUser, native_user_id: str | None = None) -> dict[str, Any]:
-        """Resolve or create the verified user for an invitation without changing an existing role.
-
-        Only users created here receive ``internal_user_viewer``; existing accounts keep their role.
-        """
+        """Resolve a verified user for an invitation without changing any existing role."""
         email = user.user_email.strip().casefold()
         async with self._lock:
             record = (
@@ -251,16 +252,17 @@ class LiteLLMIdentityClient:
             team = await self._existing_team(self.settings.team_id)
             record = await self._ensure_user(user, email, self.settings.team_id)
             self._check_onboarding_owner(record, user)
-            if native_user_id is not None and record["user_id"] != native_user_id:
+            resolved_user_id = record["user_id"]
+            if native_user_id is not None and resolved_user_id != native_user_id:
                 raise LiteLLMOnboardingError("identity_conflict")
-            await self._ensure_membership(team, record["user_id"], self.settings.team_id)
-            return await self._verify_onboarding_user(record, user)
+            await self._ensure_membership(team, resolved_user_id, self.settings.team_id)
+            return await self._verify_onboarding_user(resolved_user_id, user, expected_role=record["user_role"])
 
-    async def _verify_onboarding_user(self, record: dict[str, Any], user: AuthenticatedUser) -> dict[str, Any]:
-        # Invitations inherit the native user's role; there is no role on the
-        # invitation itself. Never send user_role here: existing roles are preserved.
+    async def _verify_onboarding_user(
+        self, native_user_id: str, user: AuthenticatedUser, *, expected_role: str
+    ) -> dict[str, Any]:
         updated = await self._lookup(
-            "/user/info", {"user_id": record["user_id"]}, "user_info", {"user_id": record["user_id"]}
+            "/user/info", {"user_id": native_user_id}, "user_info", {"user_id": native_user_id}
         )
         if updated is None:
             raise LiteLLMOnboardingError("mapped_user_missing")
@@ -269,15 +271,15 @@ class LiteLLMIdentityClient:
         owner_matches = self._auth_user_reference(updated) == str(user.user_id)
         if not email_matches or not owner_matches:
             raise LiteLLMOnboardingError("identity_conflict")
-        if updated.get("user_role") != record.get("user_role"):
-            # Changed concurrently (e.g. by an operator); re-resolve on the next request.
+        if updated.get("user_role") != expected_role:
+            # The role changed concurrently. Re-resolve the user on the next request.
             raise LiteLLMOnboardingError("user_role_changed")
         return updated
 
     def _check_onboarding_owner(self, record: dict[str, Any], user: AuthenticatedUser) -> None:
         if record.get("blocked") is True:
             raise LiteLLMOnboardingError("user_blocked")
-        if record.get("user_role") not in {"internal_user", "internal_user_viewer"}:
+        if record.get("user_role") not in {_INTERNAL_USER_ROLE, _INTERNAL_USER_VIEWER_ROLE}:
             raise LiteLLMOnboardingError("privileged_role_review_required")
         # An unbound account may be adopted only through the exact verified email;
         # _ensure_user then persists and verifies the Axon ownership metadata.
