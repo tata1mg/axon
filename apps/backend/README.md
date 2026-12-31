@@ -69,19 +69,19 @@ queue, or scheduled retries are involved**; links are generated inline and shown
 | Situation at TUI startup (`POST /api/v1/litellm/onboarding/ensure`) | Result |
 | --- | --- |
 | New user (no LiteLLM account) | Create the native user as `internal_user_viewer`, create an invite, record it, show the link. |
-| Existing LiteLLM user without a record | Bind/verify ownership, change `internal_user` to `internal_user_viewer` if needed, create an invite, record it, show the link. |
+| Existing eligible LiteLLM user without a record | Bind/verify ownership, create an invite without changing the account's role, record it, show the link. |
 | User with a recorded, unaccepted invite | One `GET /invitation/info` call; if still pending and unexpired, the same link is shown again (never regenerated). |
 | Invite reported accepted | The user's managed key joins `ACCESS_GROUP_IDS`, then `invitation_accepted_at` is stored once; later startups make no LiteLLM invitation calls and show no card. |
 | Recorded invite expired unused | No link; a card offers `/axon-litellm invite`. |
 | Previous automatic attempt failed (`status=failed`) | Retried on the next startup. |
 
-Users can always generate a fresh link with `/axon-litellm invite` (or the `/axon-litellm` menu),
+Eligible users can generate a fresh link with `/axon-litellm invite` (or the `/axon-litellm` menu),
 which calls `POST /api/v1/litellm/onboarding/invitation`. Other TUI commands: `/axon-litellm dashboard`,
 `/axon-litellm open`, `/axon-litellm copy`, and `/axon-litellm dismiss`. `GET /api/v1/litellm/onboarding` reads only the
 local record and never returns a link. Blocked, privileged (`proxy_admin`, ...), or foreign-owned
-LiteLLM accounts are not changed by invite generation and report `attention_required`. New and
-reissued invites use the native user's `internal_user_viewer` role. Already-recorded invites are
-not migrated when their status is checked.
+LiteLLM accounts are not changed by invite generation and report `attention_required`. New accounts
+are created as `internal_user_viewer`. Generating or reissuing an invite does not change an existing
+account's role.
 
 The per-user record lives in `META_HARNESS_litellm_dashboard_invitations` (migration
 `20261215120000_create_litellm_dashboard_invitations.sql`): `status` (`creating`/`created`/`failed`),

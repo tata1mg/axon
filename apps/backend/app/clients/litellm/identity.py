@@ -221,12 +221,14 @@ class LiteLLMIdentityClient:
                 record = await self._user_by_email(email)
                 if record is None:
                     raise LiteLLMIdentityError("LiteLLM did not persist the user email")
+                if record.get("user_role") != payload["user_role"]:
+                    raise LiteLLMIdentityError("LiteLLM did not persist the requested new user role")
         if record.get("blocked") is True:
             raise LiteLLMIdentityError("LiteLLM user is disabled", status_code=403)
         return await self._ensure_user_metadata(record, email, str(user.user_id))
 
     async def onboarding_user(self, user: AuthenticatedUser, native_user_id: str | None = None) -> dict[str, Any]:
-        """Resolve a verified user and ensure view-only access before creating an invitation."""
+        """Resolve a verified user for an invitation without changing any existing role."""
         email = user.user_email.strip().casefold()
         async with self._lock:
             record = (
@@ -254,16 +256,7 @@ class LiteLLMIdentityClient:
             if native_user_id is not None and resolved_user_id != native_user_id:
                 raise LiteLLMOnboardingError("identity_conflict")
             await self._ensure_membership(team, resolved_user_id, self.settings.team_id)
-            verified = await self._verify_onboarding_user(resolved_user_id, user, expected_role=record["user_role"])
-            if verified["user_role"] != _INTERNAL_USER_ROLE:
-                return verified
-
-            # The invite inherits the native role. LiteLLM has no conditional role write,
-            # so use the freshly verified role and confirm the update before creating the invite.
-            await self._request(
-                "POST", "/user/update", payload={"user_id": resolved_user_id, "user_role": _INTERNAL_USER_VIEWER_ROLE}
-            )
-            return await self._verify_onboarding_user(resolved_user_id, user, expected_role=_INTERNAL_USER_VIEWER_ROLE)
+            return await self._verify_onboarding_user(resolved_user_id, user, expected_role=record["user_role"])
 
     async def _verify_onboarding_user(
         self, native_user_id: str, user: AuthenticatedUser, *, expected_role: str
@@ -279,7 +272,7 @@ class LiteLLMIdentityClient:
         if not email_matches or not owner_matches:
             raise LiteLLMOnboardingError("identity_conflict")
         if updated.get("user_role") != expected_role:
-            # The role changed concurrently or the requested update did not persist.
+            # The role changed concurrently. Re-resolve the user on the next request.
             raise LiteLLMOnboardingError("user_role_changed")
         return updated
 
