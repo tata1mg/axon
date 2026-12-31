@@ -1,0 +1,20 @@
+scripts/migrate_litellm_viewer_roles.py
+  s_d7226d2f79a3b2::t_4a17a0e7b6a2ca 1-123,127-180
+  s_d7226d2f79a3b2::t_ecffcc8460ab00 124-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5e86da65496c27318029fe6f9fdd6405e726d168",
+  "prompts": {},
+  "sessions": {
+    "s_d7226d2f79a3b2": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "522914",
+        "model": "OPENROUTER_GPT_6_POINT_2_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
