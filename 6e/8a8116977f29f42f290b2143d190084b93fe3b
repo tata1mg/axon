@@ -1,0 +1,25 @@
+apps/backend/README.md
+  s_d7226d2f79a3b2::t_fc7deb647c28c8 72,82-84,232
+apps/backend/tests/test_litellm_identity.py
+  s_d7226d2f79a3b2::t_bb1ab95d74eefe 81-82,137-146,405-408
+  s_d7226d2f79a3b2::t_7664cd2d8b6062 389,402-403
+apps/backend/app/clients/litellm/identity.py
+  s_d7226d2f79a3b2::t_f68a2b91fe1d4e 29-30,200,229,253-254,256-266,268-270,281-282,289
+  s_d7226d2f79a3b2::t_2b1920e88b4c35 272
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6e8a8116977f29f42f290b2143d190084b93fe3b",
+  "prompts": {},
+  "sessions": {
+    "s_d7226d2f79a3b2": {
+      "agent_id": {
+        "tool": "DeputyDev",
+        "id": "522914",
+        "model": "OPENROUTER_GPT_6_POINT_2_SOL"
+      },
+      "human_author": "Pratham verma <pratham.verma@1mg.com>"
+    }
+  }
+}
