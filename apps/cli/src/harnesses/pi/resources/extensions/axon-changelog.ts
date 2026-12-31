@@ -18,6 +18,18 @@ const STATE_FILE = "axon-changelog.json";
 /** Axon's release notes, newest first. Keep these independent of Pi's releases. */
 export const AXON_RELEASES = [
   {
+    version: "1.5.2",
+    markdown: `## 1.5.2
+
+### New Features
+- Operators can use \`scripts/migrate_litellm_viewer_roles.py\` to preview and migrate existing LiteLLM internal users to view-only. The script makes no changes without \`--apply\` and leaves admin roles alone.
+
+### Fixed
+- With Axon backend 0.5.3, new and reissued LiteLLM dashboard invites switch existing \`internal_user\` accounts to \`internal_user_viewer\` before issuing the link. Proxy admin roles are unchanged. Checking an existing invite does not change the account's role.
+- Axon allows up to one second for the startup configuration request to complete.
+- Telemetry pauses uploads for rejected session credentials and can retry after your credentials change.`,
+  },
+  {
     version: "1.5.1",
     markdown: `## 1.5.1
 
